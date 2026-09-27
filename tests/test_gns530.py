@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from navmath import Point, angle_diff, destination, great_circle_nm  # noqa: E402
+from navmath import Point, angle_diff, destination, great_circle_nm, initial_bearing  # noqa: E402
 from navdata.model import (  # noqa: E402
     Airport,
     LegType,
@@ -509,6 +509,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     took a separate PROC-menu round trip after loading. Per the Pilot's
     Guide (p.61 step 5), "Activate?" at the Load?/Activate? step loads AND
     starts flying it immediately - no second PROC key press needed."""
+    gp.update(Point(40.7, -74.3), 0.0, 120.0)         # off the enroute course, like a vector
     gp.begin_proc_select()
     gp.handle_event(_fms(pressed=("ENT",)))          # SELECT APPROACH
     gp.handle_event(_fms(pressed=("ENT",)))          # pick I05
@@ -520,7 +521,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     assert gp._proc_dialog is None
     idents = [w.ident for w in gp.fpl.waypoints]
     assert idents[-3:] == ["ALFA", "BRAVO", "CHAR"]
-    assert gp.fpl.to_wp.ident == "ALFA"              # already flying the IAF
+    assert gp.dto is not None and gp.dto.target.ident == "ALFA"  # direct to the IAF
     assert not gp.suspended
 
 
@@ -570,6 +571,7 @@ def test_proc_select_loadact_back_skips_to_proc_when_trans_had_no_choices(gp):
 def test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded(gp):
     gp.load_procedure("KEND", "I05", "ALFA")
     assert gp._approach_active
+    gp.update(Point(40.7, -74.3), 0.0, 120.0)         # off the enroute course, like a vector
     gp.suspended = True
     gp.begin_proc_select()
     opts = gp._proc_dialog.options
@@ -578,7 +580,32 @@ def test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded(gp):
     gp.handle_event(_fms(pressed=("ENT",)))
     assert gp._proc_dialog is None
     assert not gp.suspended
-    assert gp.fpl.to_wp.ident == "BRAVO"             # steered straight to the FAF
+    assert gp.dto is not None and gp.dto.target.ident == "BRAVO"  # direct to the FAF
+
+
+def test_activate_approach_flies_direct_from_present_position_not_the_stale_leg(gp):
+    """Reported directly from playtesting: "the trainer has the aircraft
+    join the leg, but the correct behavior should be to go direct from
+    current location to the IAF." Confirmed against the Pilot's Guide
+    sec.6 p.6-2: "Activating the approach overrides the 'enroute' portion
+    of the active flight plan, proceeding directly to the 'approach'
+    portion." That's a Direct-To (present position -> IAF), not the plan's
+    own "Activate Leg?" (which flies the leg's course from whatever fix
+    precedes the IAF, sec.5 p.5-10/5-15) - the two are visibly different
+    once the aircraft has left the enroute leg, e.g. after being vectored,
+    which is the normal case when an approach gets activated."""
+    gp.load_procedure("KEND", "I05", "ALFA")
+    off_course = Point(40.6, -74.6)                  # well off the ALFA->KEND enroute leg
+    gp.update(off_course, 0.0, 120.0)
+    gp.begin_proc_select()
+    opts = gp._proc_dialog.options
+    gp._proc_dialog.sel = opts.index("ACTIVATE APPROACH")
+    gp.handle_event(_fms(pressed=("ENT",)))
+    assert gp.dto is not None
+    assert gp.dto.target.ident == "ALFA"              # the IAF
+    assert gp.dto.origin == off_course                # from present position...
+    expected_course = initial_bearing(off_course, ALFA)
+    assert gp.dto.course == pytest.approx(expected_course)  # ...not the prior leg's course
 
 
 def test_proc_menu_lists_activate_approach_before_activate_vtf(gp):

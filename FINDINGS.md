@@ -1744,6 +1744,47 @@ approximated). `tests/test_navdata_query.py::test_airport_size_class_matches_the
 `tests/test_render.py::test_nearby_declutters_small_airports_and_includes_ndb_vordme`, and
 `::test_map_draws_every_new_nearby_symbol_kind_without_error`.
 
+### F79 - PROC > Activate Approach/Vectors-To-Final joined the stale enroute leg instead of steering direct to the IAF
+
+Reported directly ("the trainer has the aircraft join the leg, but the correct behaviour should be
+to go direct from current location to the IAF or selected fix, rather than join the leg, which has
+caused issues"). Checked against the Pilot's Guide (sec.6 p.6-2, extracted directly from
+`static.garmin.com/pumac/GNS530_PilotsGuide.pdf` rather than trusting the paraphrase already in this
+file) before changing anything: *"Once an approach is selected, it may be activated for navigation
+from the Procedures Page. Activating the approach overrides the 'enroute' portion of the active
+flight plan, proceeding directly to the 'approach' portion (for a full approach, directly to the
+initial approach fix)."* Real-world pilot accounts of the 400/500-series (e.g. the Pilots of America
+thread on this exact question) independently confirm the practical behaviour: "Activate Approach"
+gives Direct-To guidance to the IAF from wherever the aircraft actually is, which is precisely why
+pilots are warned to keep the autopilot in heading mode before activating if they don't want an
+unexpected turn back toward the IAF.
+
+This is a materially different feature from the flight plan's own "Activate Leg?" (sec.5 p.5-10/
+p.5-15, DCT-twice or MNU), which *is* correctly a leg-join - navigating the plan's own course from
+whichever fix precedes the highlighted one, explicitly *not* present position to the fix (see F46,
+and `GpsNav._activate_leg`'s own docstring: "Unlike a Direct-To the course is the plan's own leg,
+not present position -> fix"). `GpsNav._activate_approach` (the PROC menu's Activate Approach /
+Activate Vectors-To-Final handler) was calling `fpl.activate_leg(target)` - literally the Activate-
+Leg mechanism - instead of `direct_to(target)`. The two are indistinguishable while the aircraft is
+still on the enroute course, which is why this shipped unnoticed; they diverge exactly in the
+scenario that matters most for a real approach activation - after ATC vectors the aircraft off that
+course - which is what the report described.
+
+**Fix:** `_activate_approach` now calls `self.direct_to(wps[target])` (present position -> IAF/FAF,
+frozen course, same mechanism every other Direct-To in the trainer already uses and F73 confirmed
+correct) instead of `self.fpl.activate_leg(target)`. `direct_to` already resumes ordinary flight-plan
+sequencing once the fix is reached, so the rest of the approach (procedure turn, FAF, missed) flies
+exactly as before - only the initial course to the IAF/FAF changed. Vectors-to-Final keeps its
+existing simplification of steering direct to the FAF rather than modelling the true extended-
+inbound-course intercept described on p.6-3 ("provides guidance to intercept the final course,
+before reaching the FAF") - a real, documented gap, but a separate scope decision from this bug and
+not part of what was reported.
+`tests/test_gns530.py::test_activate_approach_flies_direct_from_present_position_not_the_stale_leg`
+(new) plus `test_proc_select_activate_loads_and_activates_in_one_pass` and
+`test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded` (updated to assert on `gp.dto`
+instead of `gp.fpl.to_wp`, and to establish a realistic off-course position first, matching how a
+real GPS always has a position by the time PROC is pressed).
+
 ## Deferred — milestone-scale, tracked in WORKING.md
 
 These are real gaps against the manual but each is a multi-day feature, not a
