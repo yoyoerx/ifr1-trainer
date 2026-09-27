@@ -2458,8 +2458,31 @@ class GpsNav:
         return self.fpl.active >= iaf
 
     def _activate_approach(self, *, vtf: bool) -> None:
-        """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer to
-        the first approach fix (the FAF for VTF, else the first IAF)."""
+        """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer
+        direct from present position to the first approach fix (the FAF for
+        VTF, else the first IAF).
+
+        This is a Direct-To, not an "Activate Leg?" - Pilot's Guide sec.6
+        p.6-2: "Once an approach is selected, it may be activated for
+        navigation from the Procedures Page. Activating the approach
+        overrides the 'enroute' portion of the active flight plan,
+        proceeding directly to the 'approach' portion (for a full approach,
+        directly to the initial approach fix)." Unlike the plan's own
+        "Activate Leg?" (sec.5 p.5-10/5-15, which flies the leg's course
+        from whatever fix precedes the highlighted one - a deliberate
+        point-to-point join, F46/F66), an approach is normally activated
+        well after the aircraft has left its enroute course (typically
+        after being vectored off it), so joining the leg from a now-stale
+        prior fix would send the aircraft to intercept a course it isn't
+        anywhere near. Reported directly from playtesting: the trainer
+        joined the leg (prior fix -> IAF) instead of steering direct to the
+        IAF, which is wrong once the aircraft has diverged from that leg
+        (e.g. after vectors) - matches the guide's own contrast between the
+        two features and the previous fpl.activate_leg() call here, which
+        was actually the Activate-Leg mechanism, not Activate Approach.
+        `direct_to` already resumes normal flight-plan sequencing once the
+        IAF/FAF is reached (its own docstring), so the rest of the approach
+        flies exactly as before."""
         wps = self.fpl.waypoints
         faf = next((i for i, w in enumerate(wps) if w.is_faf), None)
         iaf = next((i for i, w in enumerate(wps) if w.is_iaf), None)
@@ -2467,10 +2490,10 @@ class GpsNav:
         if target is None or target < 1:
             self.messages.append("NO APPROACH LOADED")
             return
-        self.dto = None
         self.suspended = False
         self._susp_at = None
-        self.fpl.activate_leg(target)
+        self._hold_state = None
+        self.direct_to(wps[target])
         self.messages.append(
             "VECTORS-TO-FINAL" if vtf else f"APPROACH ACTIVE: {wps[target].ident}")
 
