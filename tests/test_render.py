@@ -1015,18 +1015,23 @@ def test_on_key_shift_pageup_pagedown_changes_page_group(db):
 def test_reload_cached_winds_aloft_applies_a_fresher_profile_to_the_sim(db, monkeypatch):
     from windsaloft import WindsAloftProfile
     w = _bare_world(db)
-    w._wx_region, w._wx_station = "BOS", "BOS"
+    w._wx_station = "KBOS"
     fresh = WindsAloftProfile.uniform(270.0, 40.0)
-    monkeypatch.setattr(main_mod, "_load_cached_winds_aloft", lambda region, station: fresh)
+    monkeypatch.setattr(main_mod, "_load_cached_winds_aloft", lambda station: fresh)
     w._reload_cached_winds_aloft()
     assert w.sim.winds_aloft is fresh
 
 
+def test_wx_station_point_resolves_a_navaid_from_nav_data(db):
+    assert main_mod._wx_station_point(db, "omn") == ("OMN", 40.3, -73.8)
+    assert main_mod._wx_station_point(db, "QQQQQ") is None
+
+
 def test_reload_cached_winds_aloft_is_a_noop_when_nothing_is_cached(db, monkeypatch):
     w = _bare_world(db)
-    w._wx_region, w._wx_station = "BOS", "BOS"
+    w._wx_station = "KBOS"
     before = w.sim.winds_aloft
-    monkeypatch.setattr(main_mod, "_load_cached_winds_aloft", lambda region, station: None)
+    monkeypatch.setattr(main_mod, "_load_cached_winds_aloft", lambda station: None)
     w._reload_cached_winds_aloft()
     assert w.sim.winds_aloft is before
 

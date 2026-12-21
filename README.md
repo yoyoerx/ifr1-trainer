@@ -370,26 +370,40 @@ temperature (optional) Celsius. `--wind DIR/SPD` still works as the uniform
 fallback when `--winds-aloft` is not given.
 
 For a live forecast instead of hand-typed numbers, `datasrc/wx.py` fetches +
-caches FAA/NWS aviation weather (METAR, TAF, and the winds/temps-aloft "FD"
-product) the same way `datasrc/faa.py` fetches nav data — a separate, cached,
+caches aviation weather (METAR, TAF, and a winds/temps-aloft forecast) the
+same way `datasrc/faa.py` fetches nav data — a separate, cached,
 offline CLI; nothing here runs inside the trainer loop:
 
 ```
 python -m datasrc.wx metar KLNS KJFK        # current METARs
 python -m datasrc.wx taf KLNS               # current TAF
-python -m datasrc.wx winds-aloft BOS        # NWS FD region forecast
+python -m datasrc.wx winds-aloft KBOS       # winds/temps aloft over one station
+python -m datasrc.wx winds-aloft XYZ --lat 41.5 --lon -72.1   # any point
 python -m datasrc.wx status                 # what's cached, and how stale
 
-python main.py --wx-region BOS --wx-station BOS   # fly the cached forecast
+python main.py --wx-station KBOS            # fly the cached forecast
 ```
 
-`--wx-region`/`--wx-station` read whatever the most recent `winds-aloft` fetch
-cached (`data/wx/windtemp/<REGION>_latest.json`) — a one-off manual fetch
-doesn't auto-refresh (see `--wx-auto-refresh` below for that). `winds-aloft`
-takes one of AWC's 6 CONUS FD **regions** — `BOS MIA CHI DFW SLC SFO` — not a
-station/airport ident (`KBWI`, `BWI`, etc. will 400); `--wx-station` is then
-any station **within** that region's forecast table (e.g. `BOS`'s table also
-covers `JFK`, `ALB`, `BUF`, ...).
+**Where winds aloft come from now.** The NWS stopped issuing the coded
+winds/temps-aloft tables (FB, formerly FD) for CONUS, Alaska and Hawaii on
+**3 Nov 2026**, when the NAM model behind them was retired (NWS SCN 26-47);
+AWC's `windtemp` API no longer returns them. AWC points pilots to the GFA
+wind/temperature layer instead, but that is graphical only, with no API. So
+`winds-aloft` now asks [Open-Meteo](https://open-meteo.com/en/docs/gfs-api)
+(free, no key, non-commercial use) for NOAA's own model output (HRRR for the
+first couple of days in CONUS, then GFS) on 20 pressure levels over the
+station, and interpolates it to the familiar FB altitudes: 3000, 6000, 9000,
+12000 ft MSL and FL180, 240, 300, 340, 390. As on the FB table, a level
+within 1500 ft of the ground is left out. Each fetch caches the next 24
+hourly forecasts (`data/wx/windtemp/<STATION>_latest.json`) and the trainer
+flies the hour nearest the current time, so one fetch stays good for a day.
+`--model` forces a specific Open-Meteo model id.
+
+The station can be any airport, VOR, NDB or fix in the cached FAA nav data
+(it's only used for its position); `--lat/--lon` skip the lookup. A one-off
+manual fetch doesn't auto-refresh (see `--wx-auto-refresh` below for that).
+`--wx-region` is obsolete and ignored; a config file that still sets it
+just prints a note.
 
 Once `metar`/`taf` have been fetched, the GNS **AUX group has a Weather page**
 that shows the raw METAR and TAF for the flight plan's airports — departure,
@@ -414,14 +428,14 @@ By default weather is a manual, one-off fetch — the trainer never talks to
 the network on its own, same as the AIRAC nav-data cache. Add
 `--wx-auto-refresh` to change that: it starts a background thread that keeps
 re-fetching METAR/TAF for whatever airports are currently in the flight plan
-(and, with `--wx-region`, the winds-aloft forecast too), each on its own
+(and, with `--wx-station`, the winds-aloft forecast too), each on its own
 schedule, and writes to the same local cache the Weather page and
-`--wx-region`/`--wx-station` already read — so nothing else needs to change,
+`--wx-station` already read — so nothing else needs to change,
 the numbers just get newer on their own:
 
 ```
 python main.py --plan "KBOS ... KJFK" --wx-auto-refresh
-python main.py --plan "KBOS ... KJFK" --wx-region BOS --wx-station BOS --wx-auto-refresh
+python main.py --plan "KBOS ... KJFK" --wx-station KBOS --wx-auto-refresh
 ```
 
 Default intervals (override with `--wx-metar-minutes` / `--wx-taf-minutes` /
@@ -431,7 +445,7 @@ Default intervals (override with `--wx-metar-minutes` / `--wx-taf-minutes` /
 |---|---|---|
 | METAR | 20 min | frequent enough to catch a SPECI reasonably promptly, without hammering a free public API |
 | TAF | 60 min | TAFs are issued ~4x/day plus occasional amendments; hourly is generous |
-| Winds/temps aloft (FD) | 60 min | also issued ~4x/day for a 6/12/24 h window |
+| Winds/temps aloft | 60 min | the model updates hourly at best, and each fetch already holds 24 hourly forecasts |
 
 It fetches once immediately on start (so the Weather page isn't empty for
 the first 20 minutes), then on schedule; a fetch is retried on the intervals
@@ -440,7 +454,7 @@ up, and any failure is silent past the console — check
 `python -m datasrc.wx status` if numbers seem stale. The background thread
 is stopped cleanly on exit and never blocks the ~30 Hz render/physics loop —
 all the actual HTTP work happens off the main thread. If the active
-winds-aloft profile came from `--wx-region`/`--wx-station` (not a hand-typed
+winds-aloft profile came from `--wx-station` (not a hand-typed
 `--winds-aloft`), a fresh fetch is applied to the sim automatically too.
 
 ## X-Plane data back-port (optional, `faa2xp`)

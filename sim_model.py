@@ -99,7 +99,7 @@ class SimModel:
         self.tas = float(tas_kt)
         self.wind_from = norm360(wind_from_deg)
         self.wind_kt = float(wind_kt)
-        # a multi-altitude forecast (--winds-aloft / a fetched FD report) takes
+        # a multi-altitude forecast (--winds-aloft / a fetched winds-aloft forecast) takes
         # over from the uniform wind_from/wind_kt above once set - see
         # windsaloft.WindsAloftProfile and _wind_solve/_step_speed below.
         self.winds_aloft = winds_aloft
