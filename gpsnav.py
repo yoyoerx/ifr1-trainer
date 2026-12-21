@@ -2453,9 +2453,10 @@ class GpsNav:
         map_i = next((i for i, w in enumerate(wps) if w.is_map), None)
         if iaf is None:
             return False
-        if map_i is not None and self.fpl.active > map_i:
+        active = self._active_index()
+        if map_i is not None and active > map_i:
             return False
-        return self.fpl.active >= iaf
+        return active >= iaf
 
     def _activate_approach(self, *, vtf: bool) -> None:
         """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer
@@ -2977,6 +2978,17 @@ class GpsNav:
         dev = _clampf(-(angle - gpa) / _GP_FULL_SCALE_DEG, -1.0, 1.0)
         return GlidePath(True, dev, service, gpa, alt_ft - path_ft)
 
+    def _active_index(self) -> int:
+        """The flight-plan index of the waypoint actually being flown to: a
+        Direct-To a fix that is in the plan makes that fix the active one,
+        even though ``fpl.active`` still names the leg flown before it (it
+        only moves once the Direct-To fix is reached and sequencing resumes).
+        PROC > Activate Approach / Vectors-To-Final are such Direct-Tos
+        (sec.6 p.6-2), so approach-phase checks read this, not ``fpl.active``."""
+        if self.dto is not None and self.dto.fpl_index >= 0:
+            return self.dto.fpl_index
+        return self.fpl.active
+
     def _dist_to_faf(self, pos: Point) -> float | None:
         """Great-circle nm to the loaded approach's FAF while actually flying
         the leg that ends there, or ``0.0`` once it has already been
@@ -2993,11 +3005,18 @@ class GpsNav:
         I08, LRP->DALAC happens to track within ~0.3 nm of POLCU (the FAF)
         well before DALAC's hold has even been reached - which armed and
         then un-armed the 0.30 nm scale on a leg that has nothing to do with
-        the final approach segment. ``None`` also when no FAF is in the plan."""
+        the final approach segment. ``None`` also when no FAF is in the plan.
+
+        A Direct-To a flight-plan fix counts as flying the leg that ends
+        there: PROC > Vectors-To-Final is a Direct-To the FAF (sec.6 p.6-2)
+        and leaves ``fpl.active`` on whatever enroute leg came before it, so
+        reading ``fpl.active`` alone kept the approach CDI scale and the
+        LPV / L/VNAV glidepath from arming inside 2 nm of the FAF on a VTF."""
         faf_i = next((i for i, w in enumerate(self.fpl.waypoints) if w.is_faf), None)
-        if faf_i is None or self.fpl.active < faf_i:
+        active = self._active_index()
+        if faf_i is None or active < faf_i:
             return None
-        if self.fpl.active > faf_i:
+        if active > faf_i:
             return 0.0
         return great_circle_nm(pos, self.fpl.waypoints[faf_i].pos)
 
