@@ -14,9 +14,20 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
-from navmath import Point  # noqa: E402
-from navdata.model import NavDatabase, VhfNavaid, Waypoint  # noqa: E402
-from gpsnav import GpsNav, Variant, VARIANT_430, VARIANT_530  # noqa: E402
+from navmath import Point, angle_diff, destination, great_circle_nm, initial_bearing  # noqa: E402
+from navdata.model import (  # noqa: E402
+    Airport,
+    LegType,
+    NavDatabase,
+    PathPoint,
+    Procedure,
+    ProcedureLeg,
+    Runway,
+    VhfNavaid,
+    Waypoint,
+)
+from gpsnav import GpsNav, Variant, VARIANT_430, VARIANT_530, VARIANT_530W  # noqa: E402
+from ifr1 import Event, Mode  # noqa: E402
 from gns530 import Gns530  # noqa: E402
 from gns430 import Gns430  # noqa: E402
 import render as render_mod  # noqa: E402
@@ -122,3 +133,197 @@ def test_430_gps_layout_draws_and_truncates(db):
         assert render_mod.visible_fpl_rows(len(g.fpl), g.variant.screen_rows) == 5
     finally:
         pygame.quit()
+
+
+# --------------------------------------------------------------------------- #
+# PROC > Activate Approach / Vectors-To-Final on a real-world RNAV approach
+# --------------------------------------------------------------------------- #
+# KFDK RNAV (GPS) RWY 23 (CIFP "R23-Z"), MULRR transition, transcribed from the
+# FAA CIFP for AIRAC 2611 so the test runs without the gitignored nav data.
+# Pilot's Guide sec.6 p.6-2: activating an approach "proceed[s] directly to the
+# 'approach' portion (for a full approach, directly to the initial approach
+# fix)" - a Direct-To from present position, not a join of the stale prior leg.
+KFDK_FIX = {
+    "BINNS": Point(39.78506111111111, -77.01099444444445),   # enroute fix before the IAF
+    "MULRR": Point(39.63142222222222, -77.33569722222222),   # IAF
+    "GISGE": Point(39.559955555555554, -77.21453055555556),  # IAF / IF
+    "SHUEY": Point(39.48205277777778, -77.30060277777777),   # FAF
+    "BIYAS": Point(39.3742, -77.41938055555556),
+    "FEDIT": Point(39.29250277777778, -77.29651666666666),
+}
+KFDK_EMI = Point(39.49500833333333, -76.97857222222223)
+KFDK_RW23 = Point(39.4205, -77.36843888888889)               # LTP, elev 283 ft
+KFDK_FPAP = Point(39.40625277777777, -77.38412222222223)
+
+
+def _kfdk_db():
+    d = NavDatabase(source="test")
+    for ident, pos in KFDK_FIX.items():
+        d.add_waypoint(Waypoint(ident, pos))
+    d.add_vhf(VhfNavaid("EMI", KFDK_EMI, 117.9, magvar_deg=-8.0, nav_class="VTHW"))
+    d.add_airport(Airport("KFDK", Point(39.41702222222222, -77.37473333333332), elev_ft=309,
+                          runways={"RW23": Runway("RW23", KFDK_RW23, 228.0, length_ft=5819,
+                                                  elev_ft=283)}))
+    T = LegType
+    d.add_procedure(Procedure(
+        airport="KFDK", ident="R23-Z", kind="approach", route_type="R",
+        transitions={
+            "MULRR": (ProcedureLeg(10, T.IF, fix_ident="MULRR", is_iaf=True),
+                      ProcedureLeg(20, T.TF, fix_ident="GISGE", is_iaf=True, alt_desc="+", alt1_ft=2800)),
+            "": (ProcedureLeg(10, T.IF, fix_ident="GISGE", alt_desc="+", alt1_ft=2800),
+                 ProcedureLeg(20, T.TF, fix_ident="SHUEY", is_faf=True, alt_desc="+", alt1_ft=1900),
+                 ProcedureLeg(30, T.TF, fix_ident="RW23", is_map=True, is_flyover=True, alt1_ft=333,
+                              vertical_angle_deg=-3.0),
+                 ProcedureLeg(40, T.CA, course_mag=228.5, alt_desc="+", alt1_ft=690),
+                 ProcedureLeg(50, T.DF, fix_ident="BIYAS"),
+                 ProcedureLeg(60, T.TF, fix_ident="FEDIT"),
+                 ProcedureLeg(70, T.TF, fix_ident="EMI", is_flyover=True, alt_desc="+", alt1_ft=3000),
+                 ProcedureLeg(80, T.HM, fix_ident="EMI", turn="R", course_mag=297.6, distance_nm=6.0,
+                              alt_desc="+", alt1_ft=3000)),
+        }))
+    d.path_points[("KFDK", "R23-Z")] = PathPoint("KFDK", "R23-Z", "RW23", "W23A", KFDK_RW23, 3.0, 50.0,
+                                                 KFDK_FPAP, 106.75)
+    d.approach_service[("KFDK", "R23-Z")] = frozenset({"LPV", "LNAV/VNAV", "LNAV"})
+    return d
+
+
+def _kfdk(variant=VARIANT_530W):
+    """EMI -> BINNS -> KFDK with RNAV 23 (MULRR transition) loaded, still flying
+    the enroute EMI -> BINNS leg (the approach not yet activated)."""
+    g = GpsNav(_kfdk_db(), variant=variant)
+    assert g.load_flight_plan(["EMI", "BINNS"]) == []
+    assert g.load_procedure("KFDK", "R23-Z", "MULRR") > 0
+    idents = [w.ident for w in g.fpl.waypoints]
+    assert idents[:6] == ["EMI", "BINNS", "MULRR", "GISGE", "SHUEY", "RW23"]
+    assert g.fpl.to_wp.ident == "BINNS"
+    return g
+
+
+def _proc_activate(g, option):
+    """PROC key > highlight ``option`` > ENT, the way the pilot does it."""
+    assert g.begin_proc_select()
+    opts = g._proc_dialog.options
+    g._proc_dialog.sel = opts.index(option)
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
+    assert g._proc_dialog is None
+
+
+def _final_course():
+    return initial_bearing(KFDK_FIX["SHUEY"], KFDK_RW23)
+
+
+def _on_gp_alt(pos, offset_ft=0.0):
+    """Altitude on the W23A 3.00 deg glidepath (283 ft LTP + 50 ft TCH) at ``pos``."""
+    import math
+    d = great_circle_nm(pos, KFDK_RW23)
+    return 283.0 + 50.0 + d * 6076.115 * math.tan(math.radians(3.0)) + offset_ft
+
+
+def test_kfdk_activate_approach_goes_direct_to_the_iaf_from_present_position():
+    g = _kfdk()
+    vectored = destination(KFDK_FIX["MULRR"], 120.0, 12.0)      # vectored well south of BINNS->MULRR
+    g.update(vectored, 270.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE APPROACH")
+    assert g.dto is not None and g.dto.target.ident == "MULRR"
+    assert g.dto.origin == vectored
+    assert g.dto.course == pytest.approx(initial_bearing(vectored, KFDK_FIX["MULRR"]))
+    stale_leg = initial_bearing(KFDK_FIX["BINNS"], KFDK_FIX["MULRR"])
+    assert abs(angle_diff(g.dto.course, stale_leg)) > 30.0       # not the BINNS->MULRR course
+    assert g._restart_confirm is None                            # first activation: no Restart? window
+    assert not g.suspended
+    assert "APPROACH ACTIVE: MULRR" in g.peek_messages()
+    ns = g.update(destination(vectored, g.dto.course, 1.0), g.dto.course, 120.0, 1.0)
+    assert ns.to_ident == "MULRR" and abs(ns.xtk_nm) < 0.05     # centred on the direct course
+
+
+def test_kfdk_activate_approach_resumes_the_procedure_after_the_iaf():
+    g = _kfdk()
+    start = destination(KFDK_FIX["MULRR"], 120.0, 12.0)
+    g.update(start, 270.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE APPROACH")
+    crs = g.dto.course
+    g.update(destination(KFDK_FIX["MULRR"], crs, 0.2), crs, 120.0, 1.0)   # just past MULRR
+    assert g.dto is None
+    assert g.fpl.from_wp.ident == "MULRR" and g.fpl.to_wp.ident == "GISGE"
+
+
+def test_kfdk_vectors_to_final_goes_direct_to_the_faf_from_present_position():
+    g = _kfdk()
+    base = destination(KFDK_FIX["SHUEY"], _final_course() + 180.0 + 60.0, 6.0)   # a vector onto final
+    g.update(base, 220.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    assert g.dto is not None and g.dto.target.ident == "SHUEY"
+    assert g.dto.origin == base
+    assert g.dto.course == pytest.approx(initial_bearing(base, KFDK_FIX["SHUEY"]))
+    assert "VECTORS-TO-FINAL" in g.peek_messages()
+    crs = g.dto.course
+    g.update(destination(KFDK_FIX["SHUEY"], crs, 0.2), crs, 120.0, 1.0)  # past the FAF
+    assert g.dto is None and g.fpl.to_wp.ident == "RW23"                # on to the runway
+
+
+def _fly_toward(g, fix, crs, dists):
+    out = []
+    for d in dists:
+        pos = destination(fix, crs + 180.0, d)
+        ns = g.update(pos, crs, 120.0, 1.0)
+        out.append((ns.service, g.glidepath(_on_gp_alt(pos)).valid, ns.cdi_scale_nm))
+    return out
+
+
+def test_kfdk_lpv_arms_within_2nm_of_the_faf_after_vectors_to_final():
+    """Regression: VTF is a Direct-To the FAF, which leaves ``fpl.active`` on the
+    enroute leg; the 2 nm-from-FAF check must still see the FAF leg as active,
+    or LPV never annunciates and the glidepath stays flagged until the FAF."""
+    g = _kfdk()
+    base = destination(KFDK_FIX["SHUEY"], _final_course() + 180.0 + 30.0, 8.0)
+    g.update(base, 220.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    crs = g.dto.course
+    (far_svc, far_gp, far_scale), (near_svc, near_gp, near_scale) = _fly_toward(
+        g, KFDK_FIX["SHUEY"], crs, (4.0, 1.5))
+    assert far_svc == "TERM" and not far_gp                      # outside 2 nm: not armed yet
+    assert near_svc == "LPV" and near_gp                         # inside 2 nm: LPV, glidepath live
+    assert near_scale < far_scale                                # CDI tightening toward approach scale
+    pos = destination(KFDK_FIX["SHUEY"], crs + 180.0, 1.5)
+    assert g.glidepath(_on_gp_alt(pos, -200.0)).vdev > 0.3       # below the path: fly up
+
+
+def test_kfdk_lpv_arms_within_2nm_of_the_faf_on_the_full_approach():
+    g = _kfdk()
+    start = destination(KFDK_FIX["MULRR"], 300.0, 5.0)
+    g.update(start, 120.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE APPROACH")
+    crs = g.dto.course
+    g.update(destination(KFDK_FIX["MULRR"], crs, 0.2), crs, 120.0, 1.0)   # sequence MULRR
+    leg = initial_bearing(KFDK_FIX["MULRR"], KFDK_FIX["GISGE"])
+    g.update(destination(KFDK_FIX["GISGE"], leg, 0.2), leg, 120.0, 1.0)  # sequence GISGE
+    assert g.fpl.to_wp.ident == "SHUEY"
+    leg = initial_bearing(KFDK_FIX["GISGE"], KFDK_FIX["SHUEY"])
+    (far_svc, far_gp, _), (near_svc, near_gp, _) = _fly_toward(g, KFDK_FIX["SHUEY"], leg, (4.0, 1.5))
+    assert far_svc == "TERM" and not far_gp
+    assert near_svc == "LPV" and near_gp
+
+
+def test_kfdk_vtf_on_a_non_waas_530_still_goes_direct_but_has_no_glidepath():
+    g = _kfdk(VARIANT_530)
+    base = destination(KFDK_FIX["SHUEY"], _final_course() + 180.0 + 30.0, 8.0)
+    g.update(base, 220.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    assert g.dto is not None and g.dto.target.ident == "SHUEY" and g.dto.origin == base
+    pos = destination(KFDK_FIX["SHUEY"], g.dto.course + 180.0, 1.5)
+    ns = g.update(pos, g.dto.course, 120.0, 1.0)
+    assert ns.service == "" and not g.glidepath(_on_gp_alt(pos)).valid
+
+
+def test_kfdk_reactivating_after_activate_approach_asks_to_restart():
+    """Regression: PROC > Activate Approach is now a Direct-To the IAF, which
+    leaves ``fpl.active`` on the enroute leg; pressing Activate again before
+    the MAP must still count as "the approach currently being flown" and show
+    the Restart Approach confirmation (Pilot's Guide p.62)."""
+    g = _kfdk()
+    vectored = destination(KFDK_FIX["MULRR"], 120.0, 12.0)
+    g.update(vectored, 270.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE APPROACH")
+    assert g._restart_confirm is None and g.dto.target.ident == "MULRR"
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    assert g._restart_confirm == {"vtf": True}
