@@ -27,6 +27,7 @@ Magnetic display variation is applied downstream in ``instruments.py``.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -35,6 +36,11 @@ from enum import Enum
 from navmath import (
     along_track_nm,
     angle_diff,
+    arc_length_nm,
+    arc_progress_deg,
+    arc_sweep_deg,
+    arc_track,
+    arc_xtk_nm,
     cross_track_nm,
     destination,
     great_circle_nm,
@@ -45,7 +51,7 @@ from navmath import (
     reciprocal,
     turn_anticipation_nm,
 )
-from navdata.model import LegType, NavDatabase, Point
+from navdata.model import Airspace, LegType, NavDatabase, Point
 
 try:  # ifr1 imports `hid`; keep gpsnav importable (and testable) without it
     from ifr1 import Event, Mode
@@ -72,6 +78,8 @@ __all__ = [
     "FplMenu",
     "VnavProfile",
     "VnavStatus",
+    "GlidePath",
+    "VARIANT_530W",
     "NavState",
     "PageCursor",
     "Variant",
@@ -86,10 +94,30 @@ def _clampf(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
 
 
+_STEEP_TURN_LEAD_S = 60.0         # Pilot's Guide p.175: the message comes "approximately one minute" ahead
+_COURSE_SELECT_MSG_DEG = 10.0   # Pilot's Guide p.175: "Set course to" only if the selected course differs by more than this
 # distance (nm) inside which a fly-over / final fix is considered "reached"
 _FIX_CAPTURE_NM = 0.30
 # how far ahead of a sequence point the "WPT" alert starts (seconds of flight)
 _WPT_ALERT_SEC = 10.0
+# a hold's inbound leg (see _step_hold): once actual distance-to-fix has
+# opened back up by this much past its closest point of approach, the
+# aircraft is past the fix and moving away - treat the CPA as "reached"
+# rather than waiting indefinitely for an exact _FIX_CAPTURE_NM hit that a
+# wide entry (e.g. a teardrop's ~210 deg return turn) may never quite land.
+# Inbound turn hands back to normal intercept steering (nav_intercept_deg,
+# clamped to +-45 deg either side of the raw DTK) once within this many
+# degrees of the true inbound course. Must stay under 45 deg: normal
+# steering has no memory of which way the aircraft was already turning, so
+# it always takes whatever it computes as the shortest path to its target
+# heading - if this threshold ever let go while more than 45 deg off, that
+# target (inbound +-45 deg intercept) could land on the FAR side of the
+# aircraft's current track, and "shortest path there" would be a turn
+# REVERSAL partway through the hold's own return turn (playtest report: a
+# left-turn teardrop entry correctly turned left, then flipped to right
+# turns about halfway around). 100 deg was nowhere near safe.
+_HOLD_TURN_DONE_DEG = 15.0
+_HOLD_CPA_MARGIN_NM = 1.0
 
 # GPS CDI full-scale (each side), by phase of flight - GNS 530 Pilot's Guide
 # 190-00181-00 sec.3.3 / 10.4: 5.0 nm enroute, 1.0 nm terminal, 0.30 nm approach.
@@ -102,6 +130,9 @@ _CDI_APPROACH_NM = 0.30
 # outbound), symmetric with the arrival-side ramp.
 _CDI_TERMINAL_ARM_NM = 30.0
 _CDI_APPROACH_ARM_NM = 2.0
+# AUX > Setup > CDI/Alarms: Auto (phase-of-flight, the default/only mode
+# until now) or a fixed ceiling the scale never widens past - `None` is Auto.
+_CDI_ALARM_CHOICES: tuple[float | None, ...] = (None, _CDI_ENROUTE_NM, _CDI_TERMINAL_NM, _CDI_APPROACH_NM)
 # the scale slews toward its target rather than stepping (sec.6.2 "gradual ...
 # transition"): 5.0 -> 1.0 nm in ~30 s.
 _CDI_RAMP_NM_PER_S = (5.0 - 1.0) / 30.0
@@ -149,6 +180,18 @@ class PlanWaypoint:
     hold_turn: str = "R"
     hold_leg_min: float | None = None    # time-based outbound leg length
     hold_leg_nm: float | None = None     # DME-based outbound leg length (overrides time)
+    # A DME / constant-radius arc (ARINC AF / RF) ENDING at this fix: the leg from
+    # the previous fix is flown around ``arc_centre`` (``arc_turn`` R = clockwise),
+    # not as a straight line. The radius is centre -> this fix.
+    arc_centre: Point | None = None
+    arc_turn: str = "R"
+    # Which loaded procedure (if any) this leg belongs to - "" for a plain
+    # enroute fix. Lets the FPL page group/annotate procedure legs and remove
+    # a whole procedure at once (Pilot's Guide sec.4 p.58-59: "Remove
+    # Approach?"/"Remove Arrival?"/"Remove Departure?", and the CLR-key
+    # shortcut on a procedure's title).
+    proc_kind: str = ""          # approach | star | sid
+    proc_ident: str = ""
 
     @classmethod
     def from_entry(cls, entry, **flags) -> "PlanWaypoint":
@@ -265,6 +308,32 @@ class NavState:
     next_dtk: float | None = None      # DTK of the leg after the sequence
     cdi_scale_nm: float | None = None  # GPS CDI full-scale each side (5.0/1.0/0.30)
     annunciators: tuple[str, ...] = ()  # SUSP / OBS / WPT / LOI ...
+    service: str = ""                  # WAAS unit only: ENR / TERM / LPV / L/VNAV / LP / LNAV (level of service)
+
+
+@dataclass(frozen=True, slots=True)
+class GlidePath:
+    """The WAAS unit's vertical guidance (an LPV / L/VNAV glidepath), the same convention as an ILS
+    glideslope: ``vdev`` -1..+1, **+ = below the path = fly up**."""
+
+    valid: bool = False
+    vdev: float = 0.0
+    service: str = ""            # "LPV" | "L/VNAV" | "LNAV+V" | "LP+V" (the last two are advisory)
+    gpa_deg: float = 0.0
+    height_error_ft: float = 0.0  # + = above the path
+
+
+# vertical full-scale of the GPS glidepath needle: the trainer assumes the ILS-equivalent +/-0.7 deg (the 500W
+# Pilot's Guide says the LPV "can be flown identically to a standard ILS" but gives no vertical scale)
+_GP_FULL_SCALE_DEG = 0.7
+# The 530W's SBAS condition, a training control (the trainer has no GPS integrity data): the guide describes what
+# the unit does when integrity falls, not when it does (500W Pilot's Guide p.114-115, messages sec.).
+SBAS_STATES = ("OK", "ADV LOST", "DEGRADED", "LOSS")
+_DOWNGRADE_LEAD_S = 60.0           # "Approach downgraded" comes 60 s before the FAF
+_MISSED_STRAIGHT_DEG = 30.0        # a missed approach turning more than this onto its first waypoint annunciates TERM, not MAPR
+_ADVISORY_TCH_FT = 50.0            # LNAV+V / LP+V threshold crossing height (not published; trainer's assumption)
+_WAAS_ENROUTE_NM = 2.0             # 500W Pilot's Guide: ENR 2.0 nm, TERM 1.0 nm, approach 0.3 nm
+_MAP_FULL_SCALE_NM = 350.0 / 6076.115   # "CDI scaling continues to tighten from 0.3 NM to 350 feet" at the MAP
 
 
 # --------------------------------------------------------------------------- #
@@ -273,11 +342,82 @@ class NavState:
 PAGE_GROUPS: dict[str, list[str]] = {
     "NAV": ["Default NAV", "Map", "NAV/COM", "Position", "Flight Plan",
             "Flight Plan Catalog", "VNAV"],
-    "WPT": ["Airport", "Intersection", "NDB", "VOR"],
+    "WPT": ["Airport", "Airport Runway", "Airport Freq", "Intersection", "NDB", "VOR"],
     "AUX": ["Trip Planning", "Utility", "Setup", "Nav Data", "Weather", "Charts"],
-    "NRST": ["Nearest APT", "Nearest VOR", "Nearest NDB", "Nearest INT"],
+    "NRST": ["Nearest APT", "Nearest INT", "Nearest NDB", "Nearest VOR", "Nearest User",
+             "Nearest ARTCC", "Nearest FSS", "Nearest Airspace"],   # guide order, p.113
 }
 _GROUP_ORDER = list(PAGE_GROUPS)
+# each WPT sub-page resolves only its own category (Pilot's Guide sec.4.2:
+# the Airport/Intersection/NDB/VOR pages are separate lookups) - the value
+# matches navdata.NavDatabase.find/nearest_fix's ``kind`` argument.
+_NRST_OPENABLE = frozenset({"Nearest APT", "Nearest VOR", "Nearest NDB", "Nearest INT"})
+_WPT_PAGES = ("Airport", "Airport Runway", "Airport Freq", "Intersection", "NDB", "VOR")
+_WPT_PAGE_KIND = {"Airport": "airport", "Airport Runway": "airport", "Airport Freq": "airport", "Intersection": "waypoint",
+                  "NDB": "ndb", "VOR": "vhf"}
+
+
+# --------------------------------------------------------------------------- #
+# frequencies the pages can put in the standby COM / VLOC window (Pilot's Guide sec.1 "Auto-Tuning", p.23-25)
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class FreqEntry:
+    """One tunable frequency: ``radio`` is "COM" or "VLOC" (which standby field ENT fills)."""
+    label: str
+    mhz: float
+    radio: str
+    note: str = ""            # "RX" = receive only (the guide's ATIS example)
+
+
+# the Airport Frequency page lists "ATIS, clearance delivery, ground control, tower, unicom, approach and departure"
+# (p.95) plus the CTAF the Nearest Airport page shows; ILS / LOC frequencies follow
+_COM_LISTING = (("ATIS", "ATIS"), ("CLNC", "CLEARANCE"), ("GND", "GROUND"), ("TWR", "TOWER"),
+                ("CTAF", "CTAF"), ("UNICOM", "UNICOM"), ("APP", "APPROACH"), ("DEP", "DEPARTURE"))
+
+
+# Nearest Airspace Page alert conditions and their MSG-queue wording (Pilot's Guide p.121-122), most severe
+# first - "inside" wins over "near_ahead" wins over "near" wins over "ahead".
+_AIRSPACE_SEVERITY = {"ahead": 1, "near": 2, "near_ahead": 3, "inside": 4}
+_AIRSPACE_ALERT_MSG = {
+    "ahead": "Airspace ahead - less than 10 minutes",
+    "near_ahead": "Airspace near and ahead",
+    "near": "Near airspace less than 2nm",
+    "inside": "Inside Airspace",
+}
+
+
+def airport_frequencies(db, apt) -> list[FreqEntry]:
+    """The Airport Frequency / NAV/COM list for one airport: its COM frequencies, then each runway's ILS/LOC."""
+    out: list[FreqEntry] = []
+    for use, label in _COM_LISTING:
+        for mhz in apt.comms.get(use, []):
+            out.append(FreqEntry(label, mhz, "COM", "RX" if use == "ATIS" else ""))
+    for ident, rwy in sorted(apt.runways.items()):
+        if rwy.ils_ident:
+            for n in db.vhf.get(rwy.ils_ident, [])[:1]:
+                out.append(FreqEntry(f"{'ILS' if rwy.ils_category else 'LOC'} {rwy.number}", n.freq_mhz, "VLOC"))
+    return out
+
+
+# the Airport Location / Nearest Airport "Approach" field: ILS, MLS, LOC, LDA, SDF, GPS, VOR, RNAV ("RNV"), LORAN,
+# NDB, TACAN, ... (p.91), best first; keyed by the ARINC 424 approach-ident prefix. A CIFP "R" (RNAV (GPS)) is a GPS approach.
+_APPROACH_KIND = {"I": "ILS", "L": "LOC", "B": "LOC", "X": "LDA", "U": "SDF", "R": "GPS", "P": "GPS", "J": "GPS",
+                  "V": "VOR", "S": "VOR", "D": "VOR", "H": "RNV", "N": "NDB", "Q": "NDB", "T": "TCN"}
+_APPROACH_RANK = ("ILS", "LOC", "LDA", "SDF", "GPS", "VOR", "RNV", "NDB", "TCN")
+
+
+def best_approach(db, ident: str) -> str:
+    """Best available instrument approach at an airport, "VFR" when it has none (p.91)."""
+    kinds = {_APPROACH_KIND[i[:1]] for i in db.approach_idents(ident) if i[:1] in _APPROACH_KIND}
+    return next((k for k in _APPROACH_RANK if k in kinds), "VFR")
+
+
+def airport_com_freq(apt) -> FreqEntry | None:
+    """What the Nearest Airport page shows: "Tower or CTAF Frequency" (p.116)."""
+    for use, label in (("TWR", "TOWER"), ("CTAF", "CTAF"), ("UNICOM", "UNICOM")):
+        if apt.comms.get(use):
+            return FreqEntry(label, apt.comms[use][0], "COM")
+    return None
 
 
 @dataclass
@@ -289,6 +429,12 @@ class PageCursor:
     page: int = 0
     cursor_on: bool = False
     field: int = 0
+    # last page shown in each OTHER group, keyed by group index - the real
+    # 530 is "sticky": leaving a group and coming back returns to whichever
+    # page you were last on there, it doesn't reset to page 1 every time.
+    # (dataclasses.field, fully qualified: this class's own `field` attribute
+    # above shadows the bare name by the time this line executes.)
+    _last_page: dict = dataclasses.field(default_factory=dict)
 
     @property
     def group_name(self) -> str:
@@ -306,8 +452,10 @@ class PageCursor:
         if self.cursor_on:
             self.field = max(0, self.field + (1 if delta > 0 else -1))
         else:
+            self._last_page[self.group] = self.page
             self.group = max(0, min(len(_GROUP_ORDER) - 1, self.group + delta))
-            self.page = 0
+            n = len(PAGE_GROUPS[self.group_name])
+            self.page = min(self._last_page.get(self.group, 0), n - 1)
 
     def on_inner(self, delta: int) -> None:
         """Small knob: page within the group (no wrap)."""
@@ -359,6 +507,9 @@ class DirectToEntry:
     chars: list[str] = field(default_factory=lambda: [" "] * _IDENT_LEN)
     cursor: int = 0
     confirming: bool = False   # True once ENT has confirmed the ident -> "Activate?"
+    # set when DCT was pressed with the Flight Plan cursor on a leg's TO waypoint:
+    # a second DCT press turns this dialog into the "Activate Leg?" window
+    leg_row: int | None = None
 
     @classmethod
     def seeded(cls, ident: str = "") -> "DirectToEntry":
@@ -394,15 +545,27 @@ _PROC_MENU_KIND = {_PROC_APPROACH: "approach", _PROC_ARRIVAL: "star",
 
 @dataclass
 class ProcSelect:
-    """Modal state behind the PROC key: a small three-step wizard
-    (menu -> pick procedure -> pick transition) that ends in
-    :meth:`GpsNav.load_procedure`. Only display state lives here - the
-    database lookups are :class:`GpsNav`'s job."""
+    """Modal state behind the PROC key: a wizard (menu -> pick procedure ->
+    pick transition -> Load?/Activate?) that ends in
+    :meth:`GpsNav.load_procedure` (and, for "Activate?", `_activate_approach`
+    right after). Only display state lives here - the database lookups are
+    :class:`GpsNav`'s job.
+
+    The final Load?/Activate? step mirrors the Pilot's Guide (190-00181-00
+    Rev. H) sec.5 verbatim, p.61 step 5: "Rotate the large right knob to
+    highlight 'Load?' or 'Activate?' (approaches only) and press ENT.
+    ('Load?' adds the procedure to the flight plan without immediately using
+    it for navigation guidance... 'Activate?' adds the procedure to the
+    flight plan and begins navigating [it].)" - SIDs/STARs only ever offer
+    "Load?" at this step (arrivals/departures are activated later, the same
+    way any other flight-plan leg is)."""
 
     airport: str = ""
-    step: str = "MENU"                    # MENU | PROC | TRANS
-    kind: str = ""                        # approach | star | sid  (step PROC/TRANS)
-    proc_ident: str = ""                  # chosen procedure (step TRANS)
+    step: str = "MENU"                    # MENU | PROC | TRANS | LOADACT
+    kind: str = ""                        # approach | star | sid  (step PROC on)
+    proc_ident: str = ""                  # chosen procedure (step TRANS on)
+    transition: str | None = None         # chosen transition (step LOADACT)
+    has_trans_step: bool = True           # False if TRANS was skipped (no choices)
     options: list[str] = field(default_factory=list)
     sel: int = 0
 
@@ -420,7 +583,9 @@ class ProcSelect:
             return f"PROCEDURES  {self.airport}".rstrip()
         if self.step == "PROC":
             return f"{self.airport}  {self.kind.upper()}"
-        return f"{self.proc_ident}  TRANSITION"
+        if self.step == "TRANS":
+            return f"{self.proc_ident}  TRANSITION"
+        return f"{self.proc_ident}  LOAD/ACTIVATE"
 
 
 # --------------------------------------------------------------------------- #
@@ -438,6 +603,7 @@ class FplMenu:
 
     options: list[str] = field(default_factory=lambda: list(_FPL_MENU))
     sel: int = 0
+    leg_row: int | None = None      # the FPL waypoint the cursor was on (ACTIVATE LEG)
 
     def move(self, delta: int) -> None:
         if delta and self.options:
@@ -448,23 +614,48 @@ class FplMenu:
         return self.options[self.sel] if 0 <= self.sel < len(self.options) else ""
 
 
+@dataclass
+class AirspaceInfo:
+    """The Airspace Information Page + its Frequency Page (Pilot's Guide p.122-123): ENT on a highlighted
+    Nearest Airspace Page row opens this - a modal overlay, like ``FplMenu``/the Direct-To dialog. The airspace
+    itself is held by reference (not looked up by ident+class) so a duplicate-ident shelf - Class B areas are
+    published as several overlapping records, one per altitude tier - keeps its own floor/ceiling correctly."""
+
+    airspace: Airspace
+    sel: int = 0            # 0 = "View Frequencies?", 1 = "Done?" (scrolled together, p.123 steps 6-7)
+    freqs_open: bool = False
+    freq_sel: int = 0       # 0..len(freqs)-1 = a frequency; len(freqs) = the Frequency Page's own "Done?" row
+
+
 # --------------------------------------------------------------------------- #
-# VNAV - a straight-line descent profile to a flight-plan fix
+# VNAV - a straight-line descent/climb profile to a flight-plan fix
 # --------------------------------------------------------------------------- #
-_VNAV_MIN_ANGLE = 1.0
-_VNAV_MAX_ANGLE = 6.0
+# The real GNS 530's VNAV page (Pilot's Guide sec.10/11, "Vertical
+# Navigation") programs a vertical SPEED ("VS Profile" / "Vertical Speed
+# Desired", ft/min - default a 400 fpm descent rate), not a flight-path
+# angle - there is no angle field on the real unit at all. The live "VSR"
+# (Vertical Speed Required) readout is what tells the pilot the rate needed
+# right now to stay on that profile; this trainer's earlier angle_deg field
+# was a misremembered invention, not the real GNS 530 behavior - corrected
+# per playtest feedback (round 5), cross-checked against the Pilot's Guide's
+# actual field labels.
+_VNAV_MIN_VS_FPM = -2000.0
+_VNAV_MAX_VS_FPM = 2000.0
+_VNAV_DEFAULT_VS_FPM = -400.0
+_VNAV_MIN_GS_KT = 35.0          # Pilot's Guide: VNAV needs > 35 kt groundspeed
 _FT_PER_NM = 6076.115949
 
 
 @dataclass(frozen=True, slots=True)
 class VnavProfile:
     """The pilot-entered VNAV target: cross ``target_ident`` at
-    ``target_alt_ft`` on a ``angle_deg`` path (Pilot's Guide sec.9 VNAV -
-    this trainer's version has no "distance before" offset field)."""
+    ``target_alt_ft``, descending/climbing at ``vs_fpm`` (+ = climb,
+    - = descend - Pilot's Guide's "VS Profile"/"Vertical Speed Desired"
+    field; this trainer's version has no "distance before" offset field)."""
 
     target_ident: str = ""
     target_alt_ft: float = 0.0
-    angle_deg: float = 3.0
+    vs_fpm: float = _VNAV_DEFAULT_VS_FPM
     armed: bool = False
 
 
@@ -474,16 +665,18 @@ class VnavStatus:
     from `update()`/`NavState` because altitude isn't otherwise part of this
     core's state (`update()` only ever sees pos/track/gs)."""
 
-    valid: bool = False                      # armed, target resolved, ahead of us
+    valid: bool = False                      # armed, target resolved, ahead of us, GS usable
     target_ident: str = ""
     target_alt_ft: float = 0.0
-    angle_deg: float = 3.0
+    vs_fpm: float = _VNAV_DEFAULT_VS_FPM
     distance_to_target_nm: float | None = None
     required_alt_ft: float | None = None     # ideal altitude at the present position
     tod_distance_nm: float | None = None     # distance-to-go needed to fly the profile
     distance_to_tod_nm: float | None = None  # + = TOD ahead; - = past TOD, should descend
     deviation_ft: float | None = None        # actual - required; + = above the path
     alert: bool = False                      # within 1 nm of the top of descent
+    required_vs_fpm: float | None = None     # VSR - live rate needed right now, independent of vs_fpm
+    time_to_tod_min: float | None = None     # ETE to the top of descent at current GS
 
 
 # --------------------------------------------------------------------------- #
@@ -505,6 +698,10 @@ class Variant:
     bezel_aspect: float             # faceplate width / height
     screen_frac: tuple[float, float, float, float]  # screen cutout (x0,y0,x1,y1)
     pages: dict[str, list[str]] = field(default_factory=lambda: PAGE_GROUPS)
+    # A WAAS/SBAS unit (GNS 530W): en-route CDI 2.0 nm, angular final-approach scaling, LPV / L/VNAV
+    # vertical guidance and level-of-service annunciations (500W Series Pilot's Guide 190-00357-00).
+    # The state machine reads this as a capability flag, not a fork of its logic.
+    waas: bool = False
 
 
 # The real GNS 530 faceplate is 165 x 120 mm; the 430 is 165 x 69 mm (same
@@ -517,6 +714,17 @@ VARIANT_530 = Variant(
     bezel_dir="garmin-gns-530",
     bezel_aspect=165.0 / 120.0,
     screen_frac=(0.163, 0.050, 0.838, 0.765),
+)
+
+VARIANT_530W = Variant(
+    name="GNS 530W",
+    short="530",                    # same faceplate / softkey layout as the 530
+    screen_rows=12,
+    screen_px=(320, 234),
+    bezel_dir="garmin-gns-530",
+    bezel_aspect=165.0 / 120.0,
+    screen_frac=(0.163, 0.050, 0.838, 0.765),
+    waas=True,
 )
 
 VARIANT_430 = Variant(
@@ -548,12 +756,26 @@ class GpsNav:
         self.cdi_source = "GPS"
         self.cursor = PageCursor()
         self.messages: list[str] = []
+        self._course_msg: str | None = None     # the live "Set course to ###" message, if posted
+        self._steep_key: tuple | None = None    # the leg "Steep turn ahead" was last posted for
         self._dto_dialog: DirectToEntry | None = None
         self._proc_dialog: ProcSelect | None = None   # PROC key selector overlay
         self._proc_airport = ""                        # airport of the last-loaded procedure
         self.wpt_entry = DirectToEntry.seeded("")   # WPT-page identifier lookup
         self.nrst_sel = 0                            # selection row on a NRST page
+        self._wpt_return: tuple[int, int] | None = None   # (group, page) to CLR back to from a WPT page opened off a NRST row
+        self.nrst_col = 0                            # 0 = identifier, 1 = frequency (Nearest APT / VOR)
+        self.nrst_facility = 0                       # ARTCC/FSS: which of the 5 nearest (small knob, p.119)
+        self.nrst_freq_sel = 0                        # ARTCC/FSS: highlighted frequency within that facility (large knob)
+        self.wpt_field = 0                           # WPT pages: 0 = identifier, 1 = frequency list
+        self.wpt_sel = 0                             # ... the highlighted frequency
+        self.navcom_apt = 0                          # NAV/COM page: which flight-plan airport
+        self.navcom_sel = -1                         # -1 = the airport field, >=0 a frequency row
+        self.tune_requests: list[tuple[str, float, str]] = []   # ("COM"|"VLOC", MHz, label) for main.py
         self._fpl_edit: dict | None = None           # {"row": int, "buf": DirectToEntry?}
+        self._leg_confirm: dict | None = None        # "Activate Leg?" window: {"row": int}
+        self._remove_confirm: dict | None = None     # "REMOVE WAYPOINT"/"Remove Approach?" etc.: {"kind": ..., "row": int|None}
+        self._restart_confirm: dict | None = None    # "Restart Approach?" window (PROC reactivating a flown approach): {"vtf": bool}
         self._pending_menu = False       # MNU pressed; menu content is render-tier
         self._fpl_menu: FplMenu | None = None    # MNU pop-up: Flight Plan / Catalog page
         self.fpl_catalog: list[FlightPlan | None] = [None] * CATALOG_SIZE  # FPL 01-19
@@ -561,17 +783,41 @@ class GpsNav:
         self.vnav = VnavProfile()                    # the VNAV page's pilot-entered target
         self.vnav_field = 0                          # 0=target 1=altitude 2=angle
         self.wx_sel = 0                               # selected station on the Weather page
+        self.wx_scroll = 0                            # line offset into that station's METAR/TAF text
         self.chart_airport_sel = 0                    # selected airport on the Charts page
         self.chart_sel = 0                            # selected chart within that airport
         self._expiry_warned = False
         self._approach_active = False    # an approach procedure is loaded
         self.approach_freq: float | None = None   # VLOC freq the GNS loads to standby
         self.approach_ref: str = ""               # ... its ident (ILS / VOR)
+        # A localizer has a fixed course (OBS is ignored once VLOC is tuned to
+        # one) - a VOR/NDB-referenced approach does not, and needs a pilot-set
+        # OBS/course card same as any other VOR radial. Only ever True via
+        # `_approach_vloc_freq`'s ILS path (a runway's own `ils_ident`), so
+        # `main.World._auto_vloc`'s GPS->VLOC CDI auto-switch (500W Pilot's
+        # Guide p.117-118: "When the ILS approach is activated... the GNS
+        # 530W automatically switches") can gate on it and only apply where
+        # the guide actually documents it.
+        self.approach_is_localizer: bool = False
         self._auto_vloc_done = False              # one-shot GPS->VLOC CDI switch
         self._susp_at: tuple | None = None  # (active, ident) we auto-suspended at
+        self._airspace_alert_key: tuple | None = None   # (ident, category) of the last airspace alert posted
+        self._airspace_info: AirspaceInfo | None = None  # Airspace Information Page modal (F65)
         self._hold_state: dict | None = None  # in-progress holding-pattern circuit
+        self.cdi_alarm_max_nm: float | None = None  # AUX>Setup>CDI/Alarms override; None = Auto
         self._cdi_scale = _CDI_ENROUTE_NM  # live (slewed) GPS CDI full-scale, nm
+        self._cdi_scale_init = False       # snap once instead of slewing from the
+                                            # enroute default seeded above (a fresh
+                                            # start near the departure airport should
+                                            # read 1.0 nm immediately, not visibly
+                                            # ramp 5.0 -> 1.0 over the first few seconds)
         self._nav = NavState()
+        self._path = None                        # PathPoint of the loaded RNAV approach (WAAS vertical data)
+        self._service: frozenset = frozenset()   # the levels of service that approach publishes
+        self._advisory = None                    # (runway ident, descent angle deg) for LNAV+V / LP+V
+        self.sbas = "OK"                         # 530W: OK | ADV LOST | DEGRADED | LOSS (see SBAS_STATES)
+        self._downgraded = False                 # "Approach downgraded - Use LNAV minima" has happened
+        self._aborted = False                    # "Abort Approach - Loss of Navigation" has happened
         # last ownship sample (set by update())
         self._pos: Point | None = None
         self._track = 0.0
@@ -587,10 +833,13 @@ class GpsNav:
         self._approach_active = False
         self.approach_freq = None
         self.approach_ref = ""
+        self.approach_is_localizer = False
         self._auto_vloc_done = False
         self._susp_at = None
         self._hold_state = None
         self._proc_airport = ""
+        self._path, self._service, self._advisory = None, frozenset(), None
+        self._downgraded = self._aborted = False
         self.vnav = VnavProfile()
         missing: list[str] = []
         anchor = ref
@@ -622,10 +871,22 @@ class GpsNav:
         if not append:
             self.fpl.clear()
             self._approach_active = False
-        is_appr = getattr(proc, "kind", "") == "approach"
+        kind = getattr(proc, "kind", "")
+        if append and kind:
+            # "Select Approach?"/"Select Arrival?"/"Select Departure?" replace
+            # the current procedure of that kind rather than stacking a second
+            # copy of it onto the flight plan (Pilot's Guide sec.4 p.56-57:
+            # "or replace the current approach/arrival/departure with a new
+            # selection").
+            self.remove_procedure(kind)
+        is_appr = kind == "approach"
         if is_appr:
             self._approach_active = True
             self._auto_vloc_done = False
+            self._path = getattr(self.db, "path_points", {}).get((airport, ident))
+            self._service = getattr(self.db, "approach_service", {}).get((airport, ident), frozenset())
+            self._advisory = self._advisory_angle(proc)
+            self._downgraded = self._aborted = False
         apt = self.db.airport(airport)
         anchor = (self.fpl.waypoints[-1].pos if self.fpl.waypoints
                   else (apt.pos if apt is not None else None))
@@ -634,6 +895,8 @@ class GpsNav:
         legs = proc.assemble(transition)
         for leg in legs:
             for wp, brg in self._expand_leg(leg, anchor, prev_true, apt):
+                if kind:
+                    wp = replace(wp, proc_kind=kind, proc_ident=ident)
                 last = self.fpl.waypoints[-1] if self.fpl.waypoints else None
                 if last is not None and last.ident == wp.ident and not wp.synthetic:
                     self.fpl.waypoints[-1] = replace(   # IF then HF at the same fix
@@ -646,7 +909,9 @@ class GpsNav:
                                            else last.hold_inbound_true),
                         hold_turn=(wp.hold_turn if wp.hold else last.hold_turn),
                         hold_leg_min=(wp.hold_leg_min if wp.hold else last.hold_leg_min),
-                        hold_leg_nm=(wp.hold_leg_nm if wp.hold else last.hold_leg_nm))
+                        hold_leg_nm=(wp.hold_leg_nm if wp.hold else last.hold_leg_nm),
+                        proc_kind=wp.proc_kind or last.proc_kind,
+                        proc_ident=wp.proc_ident or last.proc_ident)
                     anchor = last.pos
                     continue
                 self.fpl.append(wp)
@@ -657,19 +922,48 @@ class GpsNav:
         if not self.fpl.has_active_leg and len(self.fpl) >= 2:
             self.fpl.active = 1
         if is_appr:
-            self.approach_freq, self.approach_ref = self._approach_vloc_freq(legs, apt)
+            self.approach_freq, self.approach_ref, self.approach_is_localizer = \
+                self._approach_vloc_freq(legs, apt)
         return added
 
-    def _approach_vloc_freq(self, legs, apt) -> tuple[float | None, str]:
+    def remove_procedure(self, kind: str) -> str:
+        """Remove every leg of the currently-loaded procedure of ``kind``
+        ("approach"/"star"/"sid") from the active flight plan - Pilot's Guide
+        sec.4 p.58 "Remove Approach?"/"Remove Arrival?"/"Remove Departure?",
+        and the equivalent CLR-key shortcut on the procedure's title (p.59).
+        Returns the removed procedure's ident, or "" if none of that kind
+        was loaded."""
+        idxs = [i for i, w in enumerate(self.fpl.waypoints) if w.proc_kind == kind]
+        if not idxs:
+            return ""
+        proc_ident = self.fpl.waypoints[idxs[0]].proc_ident
+        dto_target = self.dto.fpl_index if self.dto is not None else None
+        for i in reversed(idxs):                    # delete back-to-front: indices stay valid
+            self.fpl.delete(i)
+        if dto_target is not None and dto_target in idxs:
+            self.dto = None                          # its Direct-To target no longer exists
+        if kind == "approach":
+            self._approach_active = False
+            self.approach_freq = None
+            self.approach_ref = ""
+            self.approach_is_localizer = False
+            self._auto_vloc_done = False
+            self._path, self._service, self._advisory = None, frozenset(), None
+            self._downgraded = self._aborted = False
+        return proc_ident
+
+    def _approach_vloc_freq(self, legs, apt) -> tuple[float | None, str, bool]:
         """The VLOC frequency the GNS auto-loads to standby for a VOR/ILS
-        approach: the runway's ILS, else a VOR/LOC referenced by the final legs."""
+        approach: the runway's ILS, else a VOR/LOC referenced by the final
+        legs. The third element is True only for the ILS path - a localizer
+        has a fixed course (no OBS needed); a VOR/NDB reference does not."""
         # 1) a runway leg -> that runway's ILS localizer
         if apt is not None:
             for leg in legs:
                 rwy = apt.runways.get((leg.fix_ident or "").strip().upper())
                 if rwy is not None and rwy.ils_ident:
                     for n in self.db.vhf.get(rwy.ils_ident, []):
-                        return n.freq_mhz, n.ident
+                        return n.freq_mhz, n.ident, True
         # 2) a recommended navaid on the final segment (FAF onward)
         seen_faf = False
         for leg in legs:
@@ -677,8 +971,8 @@ class GpsNav:
             if seen_faf and leg.recnav_ident:
                 e = self._resolve(leg.recnav_ident, apt.pos if apt is not None else self._pos)
                 if e is not None and getattr(e, "freq_mhz", None):
-                    return e.freq_mhz, e.ident
-        return None, ""
+                    return e.freq_mhz, e.ident, False
+        return None, "", False
 
     # -- procedure-leg synthesis --------------------------------------
     def _magvar_at(self, pos: Point | None) -> float:
@@ -701,18 +995,6 @@ class GpsNav:
         ref = self._pos or (self.fpl.waypoints[-1].pos if self.fpl.waypoints else None)
         e = self._resolve(leg.recnav_ident, ref)
         return e.pos if e is not None else None
-
-    def _arc_points(self, centre: Point, start: Point, end: Point, turn: str, n: int = 4):
-        r = great_circle_nm(centre, start)
-        b0 = initial_bearing(centre, start)
-        b1 = initial_bearing(centre, end)
-        sweep = angle_diff(b1, b0)                 # -180..180
-        if turn == "L" and sweep > 0:
-            sweep -= 360.0
-        elif turn == "R" and sweep < 0:
-            sweep += 360.0
-        for k in range(1, n + 1):
-            yield destination(centre, norm360(b0 + sweep * k / (n + 1)), r)
 
     def _resolve_proc_fix(self, ident: str, anchor, apt):
         """Resolve a procedure-leg fix ident. A runway fix (``RW08``) isn't in
@@ -747,9 +1029,11 @@ class GpsNav:
             if lt in (LegType.AF, LegType.RF) and anchor is not None:
                 centre = self._recnav_pos(leg)
                 if centre is not None:
-                    for i, p in enumerate(self._arc_points(centre, anchor, entry.pos, leg.turn)):
-                        yield PlanWaypoint(f"{leg.fix_ident.strip().upper()}~{i+1}", p,
-                                           "wpt", synthetic=True), None
+                    wp = replace(wp, arc_centre=centre,
+                                 arc_turn=(leg.turn or "R").strip().upper() or "R")
+            if wp.arc_centre is not None:      # the course leaving an arc is its tangent
+                yield wp, arc_track(wp.arc_centre, wp.arc_turn, entry.pos)
+                return
             yield wp, (initial_bearing(anchor, entry.pos) if anchor is not None else None)
             return
 
@@ -849,7 +1133,15 @@ class GpsNav:
             far = destination(base, out_true, leg.distance_nm or 4.0)
             side = -45.0 if leg.turn == "L" else 45.0
             tip = destination(far, norm360(out_true + 180.0 + side), 1.8)
-            yield PlanWaypoint("PT", tip, "wpt", synthetic=True, **flags), \
+            # hold_turn/hold_inbound_true aren't otherwise meaningful with
+            # hold=False (no HILPT is actually flown for a PI leg) - stashed
+            # here purely so render.py's map can draw a proper procedure-turn
+            # barb oriented the same way the real course reversal is flown,
+            # instead of an undifferentiated dot.
+            yield PlanWaypoint("PT", tip, "wpt", synthetic=True,
+                               hold_turn=(leg.turn or "R").strip().upper() or "R",
+                               hold_inbound_true=norm360(out_true + 180.0),
+                               **flags), \
                 norm360(out_true + 180.0)
             return
 
@@ -895,7 +1187,21 @@ class GpsNav:
         best_i, best_d = self.fpl.active, float("inf")
         for i in range(1, len(self.fpl)):
             a = self.fpl.waypoints[i - 1].pos
-            b = self.fpl.waypoints[i].pos
+            wb = self.fpl.waypoints[i]
+            b = wb.pos
+            if wb.arc_centre is not None:
+                r = great_circle_nm(wb.arc_centre, b)
+                sweep = arc_sweep_deg(wb.arc_centre, a, b, wb.arc_turn)
+                prog = arc_progress_deg(wb.arc_centre, a, wb.arc_turn, pos)
+                if prog < 0.0:
+                    d = great_circle_nm(pos, a)
+                elif prog > sweep:
+                    d = great_circle_nm(pos, b)
+                else:
+                    d = abs(arc_xtk_nm(wb.arc_centre, wb.arc_turn, r, pos))
+                if d < best_d:
+                    best_i, best_d = i, d
+                continue
             seg = great_circle_nm(a, b)
             along = along_track_nm(a, b, pos)
             if along < 0.0:
@@ -946,6 +1252,56 @@ class GpsNav:
     def toggle_cdi_source(self) -> None:
         self.cdi_source = "VLOC" if self.cdi_source == "GPS" else "GPS"
 
+    def _check_steep_turn(self, has_next: bool, change: float, anticip_nm: float, dtg: float,
+                          on_arc: bool, is_dto: bool, to_id: str) -> None:
+        """GNS 530 Pilot's Guide p.175: "Steep turn ahead - This message appears approximately one
+        minute prior to a turn in one of the following three conditions: 1) the turn requires a
+        bank angle in excess of 25 degrees in order to stay on course, 2) the turn requires a
+        course change greater than 175 degrees, or 3) during a DME arc approach the turn
+        anticipation distance exceeds 90 seconds." Posted once per leg."""
+        gs = self._gs
+        if not has_next or gs < 30.0 or change < 1.0:
+            return
+        if max(0.0, dtg - anticip_nm) / gs * 3600.0 > _STEEP_TURN_LEAD_S:
+            return
+        key = (self.fpl.active, to_id, is_dto)
+        if key == self._steep_key:
+            return
+        steep = change > 175.0
+        if not steep and on_arc:
+            steep = anticip_nm / gs * 3600.0 > 90.0
+        if not steep and anticip_nm > 0.0:
+            # the bank that fits this turn into the lead actually available (25 deg is the
+            # unconstrained lead `turn_anticipation_nm` assumes)
+            radius_m = anticip_nm / math.tan(math.radians(change / 2.0)) * 1852.0
+            bank = math.degrees(math.atan((gs * 0.514444) ** 2 / (9.80665 * radius_m)))
+            steep = bank > 25.5
+        if steep:
+            self._steep_key = key
+            self.messages.append("Steep turn ahead")
+
+    def check_course_select(self, pointer_mag: float | None, magvar: float) -> None:
+        """GNS 530 Pilot's Guide p.175: "Set course to [###] - The course select for the external
+        CDI (or HSI) should be set to the specified course. The message only occurs when the
+        current selected course is greater than 10 degrees different from the desired track."
+        ``pointer_mag`` is the external course select (None = not read / slaved to the DTK).
+        The message is condition-driven: posted when it starts to apply or the required course
+        changes, withdrawn when the pointer is set right (or the guidance stops applying)."""
+        want = None
+        nav = self._nav
+        if (pointer_mag is not None and self.cdi_source == "GPS" and not self.obs_active
+                and nav is not None and getattr(nav, "valid", False) and nav.dtk is not None):
+            dtk_mag = norm360(nav.dtk - magvar)
+            if abs(angle_diff(pointer_mag, dtk_mag)) > _COURSE_SELECT_MSG_DEG:
+                want = f"Set course to {dtk_mag:03.0f}\u00b0"
+        if want == self._course_msg:
+            return
+        if self._course_msg in self.messages:
+            self.messages.remove(self._course_msg)
+        self._course_msg = want
+        if want is not None:
+            self.messages.append(want)
+
     def ack_messages(self) -> list[str]:
         msgs, self.messages = self.messages, []
         return msgs
@@ -969,11 +1325,50 @@ class GpsNav:
             self._proc_event(pressed, outer, inner)
             return
 
+        # the "Activate Leg?" window (DCT twice on a highlighted FPL waypoint)
+        if self._leg_confirm is not None:
+            for btn in pressed:
+                if btn == "ENT":
+                    self._activate_leg(self._leg_confirm["row"])
+                    self._leg_confirm = None
+                elif btn in ("CLR", "DCT"):
+                    self._leg_confirm = None
+            return
+
+        # "REMOVE WAYPOINT" / "Remove Approach?" etc. confirmation window
+        # (CLR on the Flight Plan page, or MNU > Remove Approach/Arrival/
+        # Departure) - Pilot's Guide sec.4 p.58-59
+        if self._remove_confirm is not None:
+            for btn in pressed:
+                if btn == "ENT":
+                    self._apply_remove_confirm()
+                elif btn in ("CLR", "DCT", "MNU"):
+                    self._remove_confirm = None
+            return
+
+        # "Restart Approach?" window - PROC > Activate Approach/Vectors-To-
+        # Final while that same approach is already being flown, prior to
+        # the MAP (Pilot's Guide sec.5 p.62)
+        if self._restart_confirm is not None:
+            for btn in pressed:
+                if btn == "ENT":
+                    rc = self._restart_confirm
+                    self._restart_confirm = None
+                    self._activate_approach(vtf=rc["vtf"])
+                elif btn in ("CLR", "DCT", "MNU"):
+                    self._restart_confirm = None
+            return
+
         # the Direct-To dialog is a modal overlay - it owns every input
         if self._dto_dialog is not None:
             for btn in pressed:
                 if btn == "ENT":
                     self._confirm()
+                elif btn == "DCT" and self._dto_dialog is not None                         and self._dto_dialog.leg_row is not None                         and not self._dto_dialog.confirming:
+                    # second DCT press on a highlighted flight-plan leg (Pilot's
+                    # Guide sec.4 p.60): swap to the "Activate Leg?" confirmation
+                    self._leg_confirm = {"row": self._dto_dialog.leg_row}
+                    self._dto_dialog = None
                 elif btn in ("CLR", "DCT"):
                     self._cancel()
             # once "Activate?" is highlighted the identifier is locked in -
@@ -981,6 +1376,12 @@ class GpsNav:
             if self._dto_dialog is not None and not self._dto_dialog.confirming:
                 self._dto_dialog.move_cursor(outer)
                 self._dto_dialog.scroll_char(inner)
+            return
+
+        # the Airspace Information Page (+ its Frequency Page) is a modal overlay - opened by ENT on a
+        # highlighted Nearest Airspace Page row (p.123)
+        if self._airspace_info is not None:
+            self._airspace_info_event(pressed, outer)
             return
 
         # the MNU pop-up (Flight Plan / Flight Plan Catalog) is a modal overlay
@@ -995,6 +1396,8 @@ class GpsNav:
             return
 
         page = self.cursor.page_name
+        if self._wpt_return is not None and page not in _WPT_PAGES:
+            self._wpt_return = None
         for btn in pressed:
             if btn == "SWAP":
                 self.toggle_cdi_source()
@@ -1002,7 +1405,21 @@ class GpsNav:
                 self._begin_direct_to()
             elif btn == "MNU":
                 if page == "Flight Plan":
-                    self._fpl_menu = FplMenu(list(_FPL_MENU))
+                    row = self._fpl_cursor_row()
+                    # Approaches, arrivals and departures can each be removed
+                    # from the Active Flight Plan Options once loaded (Pilot's
+                    # Guide sec.4 p.58) - only the kinds actually present offer
+                    # a "Remove ...?" entry.
+                    kinds = {w.proc_kind for w in self.fpl.waypoints if w.proc_kind}
+                    removes = [label for kind, label in
+                               (("approach", "REMOVE APPROACH"), ("star", "REMOVE ARRIVAL"),
+                                ("sid", "REMOVE DEPARTURE")) if kind in kinds]
+                    if row is not None and row >= 1:
+                        # Pilot's Guide sec.4 p.55: with a leg's waypoint highlighted the
+                        # options window offers "Activate Leg?" (first in its list)
+                        self._fpl_menu = FplMenu(["ACTIVATE LEG"] + list(_FPL_MENU) + removes, leg_row=row)
+                    else:
+                        self._fpl_menu = FplMenu(list(_FPL_MENU) + removes)
                 elif page == "Flight Plan Catalog":
                     self._fpl_menu = FplMenu(list(_CATALOG_MENU))
                 else:
@@ -1032,6 +1449,7 @@ class GpsNav:
                 self.vnav_field = 0
             elif page == "Weather":
                 self.wx_sel = 0
+                self.wx_scroll = 0
             elif page == "Charts":
                 self.chart_airport_sel = 0
                 self.chart_sel = 0
@@ -1039,6 +1457,9 @@ class GpsNav:
                 self.nrst_sel = 0
         else:
             self._fpl_edit = None
+        self.nrst_col = self.wpt_field = self.wpt_sel = 0        # the cursor always (re)starts on the identifier
+        self.nrst_facility = self.nrst_freq_sel = 0
+        self.navcom_sel = -1
 
     def _page_edit(self, page: str, outer: int, inner: int) -> None:
         if page == "Flight Plan":
@@ -1051,13 +1472,66 @@ class GpsNav:
             elif outer:
                 n = len(self.fpl.waypoints)
                 ed["row"] = max(0, min(n, ed["row"] + outer))
-        elif page in ("Airport", "Intersection", "NDB", "VOR"):
-            self.wpt_entry.move_cursor(outer)
-            self.wpt_entry.scroll_char(inner)
+        elif page in _WPT_PAGES:
+            rows = self.wpt_runways() if page == "Airport Runway" else self.wpt_frequencies(page)
+            if self.wpt_field == 0:
+                # "Rotate the large right knob to highlight the frequency field" (p.105) - off the end of the identifier
+                if (outer > 0 and rows and self.wpt_entry.cursor >= len(self.wpt_entry.ident()) - 1):
+                    self.wpt_field, self.wpt_sel = 1, 0
+                else:
+                    self.wpt_entry.move_cursor(outer)
+                    self.wpt_entry.scroll_char(inner)
+            elif page == "Airport Runway":
+                # "Rotate the small right knob to display a window listing all runways ... continue rotating to select" (p.93)
+                if inner:
+                    self.wpt_sel = (self.wpt_sel + inner) % len(rows)
+                if outer < 0:
+                    self.wpt_field = 0
+            elif outer:
+                if self.wpt_sel + outer < 0:
+                    self.wpt_field = 0
+                else:
+                    self.wpt_sel = min(len(rows) - 1, self.wpt_sel + outer)
+        elif page == "NAV/COM":
+            rows = self.navcom_frequencies()
+            if self.navcom_sel < 0:
+                idents = self.navcom_airports()
+                if inner and idents:               # "Rotate the small right knob to ... select the desired airport" (p.24)
+                    self.navcom_apt = (self.navcom_apt + inner) % len(idents)
+                if outer > 0 and rows:
+                    self.navcom_sel = 0
+            elif outer:
+                self.navcom_sel = -1 if self.navcom_sel + outer < 0 else min(len(rows) - 1, self.navcom_sel + outer)
+        elif page in ("Nearest ARTCC", "Nearest FSS"):
+            # "Rotate the small right knob to select the desired center [FSS], then rotate the large right knob to
+            # highlight the desired frequency" (p.119) - the opposite knob assignment from the other NRST pages.
+            hits = self.nearest_for_page(page)
+            if inner and hits:
+                self.nrst_facility = max(0, min(len(hits) - 1, self.nrst_facility + inner))
+                self.nrst_freq_sel = 0
+            if outer and hits and 0 <= self.nrst_facility < len(hits):
+                freqs = hits[self.nrst_facility].freqs
+                self.nrst_freq_sel = max(0, min(max(0, len(freqs) - 1), self.nrst_freq_sel + outer))
         elif page.startswith("Nearest"):
             if outer:
                 hits = self.nearest_for_page(page)
-                self.nrst_sel = max(0, min(max(0, len(hits) - 1), self.nrst_sel + outer))
+                if page in ("Nearest APT", "Nearest VOR") and hits:
+                    # identifier then frequency, row by row: "highlight the COM frequency associated with the desired
+                    # airport" (p.116) / "the frequency associated with the desired VOR" (p.118)
+                    sel, col = self.nrst_sel, self.nrst_col
+                    for _ in range(abs(outer)):
+                        if outer > 0:
+                            if col == 0:
+                                col = 1
+                            elif sel < len(hits) - 1:
+                                sel, col = sel + 1, 0
+                        elif col == 1:
+                            col = 0
+                        elif sel > 0:
+                            sel, col = sel - 1, 1
+                    self.nrst_sel, self.nrst_col = sel, col
+                else:
+                    self.nrst_sel = max(0, min(max(0, len(hits) - 1), self.nrst_sel + outer))
         elif page == "Flight Plan Catalog":
             if outer:
                 self.cat_sel = max(0, min(len(self.fpl_catalog) - 1, self.cat_sel + outer))
@@ -1066,10 +1540,20 @@ class GpsNav:
                 self.vnav_field = max(0, min(2, self.vnav_field + outer))
             if inner:
                 self._vnav_edit(inner)
+        elif page == "Setup":
+            if inner:
+                self._cycle_cdi_alarm(inner)
         elif page == "Weather":
             if outer:
                 n = len(self.wx_station_idents())
                 self.wx_sel = max(0, min(max(0, n - 1), self.wx_sel + outer))
+                self.wx_scroll = 0                     # new station - back to the top
+            if inner:
+                # scrolls the METAR/TAF text itself, which routinely runs
+                # longer than the screen (H1/I1: "screen too small to show
+                # complete TAF... CRSR should scroll") - render.py clamps
+                # the upper bound against the actual line count each frame.
+                self.wx_scroll = max(0, self.wx_scroll + inner)
         elif page == "Charts":
             # outer (large knob) picks the airport, resetting the chart index
             # each time; inner (small knob) scrolls the chart list. GpsNav
@@ -1093,11 +1577,15 @@ class GpsNav:
             if ed is None:
                 return
             buf = ed.get("buf")
-            if buf is None:                        # open an editor on the selected row
-                row = ed["row"]
-                seed = (self.fpl.waypoints[row].ident
-                        if row < len(self.fpl.waypoints) else "")
-                ed["buf"] = DirectToEntry.seeded(seed)
+            if buf is None:
+                # Pilot's Guide sec.5.1: "turn the large right knob to select
+                # the point to add the new waypoint - if an existing waypoint
+                # is highlighted, the new waypoint is placed directly in
+                # front of this waypoint." So the field always opens blank -
+                # entering an identifier here INSERTS, it never overwrites
+                # the highlighted waypoint (delete-then-CLR is how an
+                # existing one is actually changed).
+                ed["buf"] = DirectToEntry.seeded("")
                 return
             ident = buf.ident()
             ed["buf"] = None
@@ -1110,20 +1598,43 @@ class GpsNav:
                 return
             row = ed["row"]
             wp = PlanWaypoint.from_entry(entry)
-            if row < len(self.fpl.waypoints):
-                self.fpl.waypoints[row] = wp
-            else:
-                self.fpl.insert(len(self.fpl.waypoints), wp)
-        elif page in ("Airport", "Intersection", "NDB", "VOR"):
-            entry = self.lookup(self.wpt_entry.ident())
-            if entry is not None:                  # DCT-from-a-WPT-page shortcut
-                self.direct_to(PlanWaypoint.from_entry(entry))
-                self.cursor.go_to_default_nav()
+            self.fpl.insert(row, wp)
+            ed["row"] = row + 1     # cursor follows onto the (now shifted-down) old row
+        elif page in _WPT_PAGES:
+            rows = self.wpt_frequencies(page)
+            if self.wpt_field == 1 and 0 <= self.wpt_sel < len(rows):
+                self._tune(rows[self.wpt_sel])     # ENT on a highlighted frequency: it goes to the standby field
+            elif page == "Airport Freq":
+                if rows and self.cursor.cursor_on:                         # "Press ENT when finished" - on to the frequency list (p.25)
+                    self.wpt_field, self.wpt_sel = 1, 0
+            # otherwise ENT just accepts the identifier; Direct-To is the D-> key, not ENT
+        elif page == "NAV/COM":
+            rows = self.navcom_frequencies()
+            if self.navcom_sel >= 0 and self.navcom_sel < len(rows):
+                self._tune(rows[self.navcom_sel])
+            elif rows and self.cursor.cursor_on:   # ENT on the airport field: on to its frequency list
+                self.navcom_sel = 0
+        elif page in ("Nearest ARTCC", "Nearest FSS"):
+            hits = self.nearest_for_page(page)
+            if hits and 0 <= self.nrst_facility < len(hits):
+                freqs = self.facility_frequencies(hits[self.nrst_facility])
+                if 0 <= self.nrst_freq_sel < len(freqs):
+                    self._tune(freqs[self.nrst_freq_sel])
+        elif page == "Nearest Airspace":
+            # ENT on a highlighted row opens the Airspace Information Page (p.122) - not a direct tune
+            hits = self.nearest_for_page(page)
+            if hits and 0 <= self.nrst_sel < len(hits):
+                self._airspace_info = AirspaceInfo(airspace=hits[self.nrst_sel])
         elif page.startswith("Nearest"):
             hits = self.nearest_for_page(page)
             if hits and 0 <= self.nrst_sel < len(hits):
-                self.direct_to(PlanWaypoint.from_entry(hits[self.nrst_sel]))
-                self.cursor.go_to_default_nav()
+                if self.nrst_col == 1:
+                    fr = self.nearest_frequency(page, hits[self.nrst_sel])
+                    if fr is not None:
+                        self._tune(fr)
+                    return
+                if page in _NRST_OPENABLE:
+                    self._open_wpt_page(page, hits[self.nrst_sel])
         elif page == "Flight Plan Catalog":
             if self.catalog_load(self.cat_sel):
                 self.cursor.go_to_flight_plan()
@@ -1139,8 +1650,11 @@ class GpsNav:
                 return
             row = ed["row"]
             if 0 <= row < len(self.fpl.waypoints):
-                self.fpl.delete(row)
-                ed["row"] = max(0, min(row, len(self.fpl.waypoints)))
+                # CLR pops a confirmation window before anything is actually
+                # removed (Pilot's Guide sec.4 p.49 "REMOVE WAYPOINT", p.59
+                # the same key on a procedure's title) - it doesn't delete
+                # immediately.
+                self._remove_confirm = {"kind": "waypoint", "row": row}
             return
         if page == "Flight Plan Catalog":
             self.catalog_delete(self.cat_sel)
@@ -1148,12 +1662,17 @@ class GpsNav:
         if page == "VNAV":
             self.vnav = VnavProfile()
             return
+        if page in _WPT_PAGES and self._wpt_return is not None:
+            self.cursor.group, self.cursor.page = self._wpt_return
+            self._wpt_return = None
+            self.cursor.cursor_on = True
+            return
         self._cancel()
 
     def _vnav_edit(self, delta: int) -> None:
         """VNAV page, cursor on: outer picks the field (`vnav_field`), inner
         edits it - target fix (stepped through the remaining flight plan),
-        target altitude (+-100 ft), or descent angle (+-0.1 deg)."""
+        target altitude (+-100 ft), or VS profile (+-100 fpm)."""
         if self.vnav_field == 0:
             ahead = ([w.ident for w in self.fpl.waypoints[self.fpl.active:]]
                      if self.fpl.has_active_leg else [])
@@ -1166,8 +1685,16 @@ class GpsNav:
             alt = max(0.0, self.vnav.target_alt_ft + delta * 100.0)
             self.vnav = replace(self.vnav, target_alt_ft=alt)
         else:
-            angle = _clampf(self.vnav.angle_deg + delta * 0.1, _VNAV_MIN_ANGLE, _VNAV_MAX_ANGLE)
-            self.vnav = replace(self.vnav, angle_deg=angle)
+            vs = _clampf(self.vnav.vs_fpm + delta * 100.0, _VNAV_MIN_VS_FPM, _VNAV_MAX_VS_FPM)
+            self.vnav = replace(self.vnav, vs_fpm=vs)
+
+    def _cycle_cdi_alarm(self, delta: int) -> None:
+        """Setup page, cursor on: inner knob steps through CDI/Alarms'
+        Auto / 5.0 / 1.0 / 0.30 nm choices."""
+        cur = (_CDI_ALARM_CHOICES.index(self.cdi_alarm_max_nm)
+               if self.cdi_alarm_max_nm in _CDI_ALARM_CHOICES else 0)
+        cur = max(0, min(len(_CDI_ALARM_CHOICES) - 1, cur + (1 if delta > 0 else -1)))
+        self.cdi_alarm_max_nm = _CDI_ALARM_CHOICES[cur]
 
     # -- Flight Plan Catalog (Pilot's Guide sec.5.2): store / recall / -----
     # invert / delete whole plans. FPL 00 is always the active plan (`self.
@@ -1180,7 +1707,9 @@ class GpsNav:
         self._fpl_menu = None
         page = self.cursor.page_name
         if page == "Flight Plan":
-            if choice == "INVERT FLT PLAN":
+            if choice == "ACTIVATE LEG" and menu.leg_row is not None:
+                self._leg_confirm = {"row": menu.leg_row}     # "a confirmation window appears"
+            elif choice == "INVERT FLT PLAN":
                 self.invert_flight_plan()
             elif choice == "COPY FLT PLAN":
                 if not self.catalog_store_first_empty():
@@ -1190,6 +1719,12 @@ class GpsNav:
                 self.dto = None
                 self._hold_state = None
                 self.suspended = False
+            elif choice in ("REMOVE APPROACH", "REMOVE ARRIVAL", "REMOVE DEPARTURE"):
+                # "A confirmation window appears listing the procedure you are
+                # about to remove. With 'Yes?' highlighted, press ENT." (p.58)
+                kind = {"REMOVE APPROACH": "approach", "REMOVE ARRIVAL": "star",
+                        "REMOVE DEPARTURE": "sid"}[choice]
+                self._remove_confirm = {"kind": kind, "row": None}
         elif page == "Flight Plan Catalog":
             if choice == "COPY FLT PLAN":
                 stored = self.fpl_catalog[self.cat_sel] if 0 <= self.cat_sel < len(
@@ -1303,46 +1838,72 @@ class GpsNav:
             return None
         if i < self.fpl.active:
             return None
-        dist = great_circle_nm(self._pos, wps[self.fpl.active].pos)
+        act = wps[self.fpl.active]
+        if act.arc_centre is not None:
+            r = great_circle_nm(act.arc_centre, act.pos)
+            flown = math.radians(arc_progress_deg(
+                act.arc_centre, wps[self.fpl.active - 1].pos, act.arc_turn, self._pos)) * r
+            dist = max(0.0, self._leg_nm(wps[self.fpl.active - 1], act) - flown)
+        else:
+            dist = great_circle_nm(self._pos, act.pos)
         for k in range(self.fpl.active, i):
-            dist += great_circle_nm(wps[k].pos, wps[k + 1].pos)
+            dist += self._leg_nm(wps[k], wps[k + 1])
         return dist
 
+    @staticmethod
+    def _leg_nm(a: PlanWaypoint, b: PlanWaypoint) -> float:
+        """Length of the leg a -> b: the arc for a DME arc, else the great circle."""
+        if b.arc_centre is not None:
+            return arc_length_nm(b.arc_centre, a.pos, b.pos, b.arc_turn)
+        return great_circle_nm(a.pos, b.pos)
+
     def vnav_set(self, target_ident: str, target_alt_ft: float,
-                 angle_deg: float = 3.0) -> bool:
+                 vs_fpm: float = _VNAV_DEFAULT_VS_FPM) -> bool:
         """Program + arm a VNAV profile directly (the page does the same
         thing one field at a time). False (no-op) if the fix isn't in the
         active flight plan."""
         ident = target_ident.strip().upper()
         if self.fpl.index_of(ident) < 0:
             return False
-        angle = _clampf(angle_deg, _VNAV_MIN_ANGLE, _VNAV_MAX_ANGLE)
-        self.vnav = VnavProfile(ident, max(0.0, target_alt_ft), angle, armed=True)
+        vs = _clampf(vs_fpm, _VNAV_MIN_VS_FPM, _VNAV_MAX_VS_FPM)
+        self.vnav = VnavProfile(ident, max(0.0, target_alt_ft), vs, armed=True)
         return True
 
-    def vnav_status(self, alt_ft: float | None = None) -> VnavStatus:
+    def vnav_status(self, alt_ft: float | None = None, gs_kt: float | None = None) -> VnavStatus:
         prof = self.vnav
         base = VnavStatus(target_ident=prof.target_ident, target_alt_ft=prof.target_alt_ft,
-                           angle_deg=prof.angle_deg)
+                           vs_fpm=prof.vs_fpm)
         if not prof.armed or not prof.target_ident:
             return base
         i = self.fpl.index_of(prof.target_ident)
         dist = self._distance_to_index(i) if i >= 0 else None
         if dist is None:
             return base
-        ft_per_nm = _FT_PER_NM * math.tan(math.radians(prof.angle_deg))
-        required_alt = prof.target_alt_ft + dist * ft_per_nm
-        tod_nm = to_tod = dev = None
-        if alt_ft is not None and ft_per_nm > 0:
-            to_lose = alt_ft - prof.target_alt_ft
-            tod_nm = max(0.0, to_lose / ft_per_nm)
-            to_tod = dist - tod_nm
-            dev = alt_ft - required_alt
+        base = replace(base, distance_to_target_nm=dist)
+        # Pilot's Guide: VNAV needs > 35 kt groundspeed - converting a ft/min
+        # profile into a ground-track altitude profile is undefined below
+        # that (same reason the real unit requires it).
+        if gs_kt is None or gs_kt <= _VNAV_MIN_GS_KT or alt_ft is None or prof.vs_fpm == 0:
+            return base
+        ft_per_nm = prof.vs_fpm * 60.0 / gs_kt        # signed: - = descending, + = climbing
+        required_alt = prof.target_alt_ft - ft_per_nm * dist
+        to_lose = alt_ft - prof.target_alt_ft
+        tod_nm = max(0.0, to_lose / -ft_per_nm) if ft_per_nm else None
+        to_tod = dist - tod_nm if tod_nm is not None else None
+        dev = alt_ft - required_alt
+        time_min = dist / gs_kt * 60.0
+        # VSR (Vertical Speed Required): the live rate needed RIGHT NOW to
+        # reach target_alt_ft at the target, at the current groundspeed -
+        # independent of the pilot's chosen vs_fpm profile, same as the real
+        # unit's VSR readout (it's a "how am I doing" gauge, not an echo).
+        req_vs = -to_lose / time_min if time_min > 0 else None
+        time_to_tod = max(0.0, to_tod) / gs_kt * 60.0 if to_tod is not None else None
         return VnavStatus(
             valid=True, target_ident=prof.target_ident, target_alt_ft=prof.target_alt_ft,
-            angle_deg=prof.angle_deg, distance_to_target_nm=dist, required_alt_ft=required_alt,
+            vs_fpm=prof.vs_fpm, distance_to_target_nm=dist, required_alt_ft=required_alt,
             tod_distance_nm=tod_nm, distance_to_tod_nm=to_tod, deviation_ft=dev,
             alert=to_tod is not None and abs(to_tod) <= 1.0,
+            required_vs_fpm=req_vs, time_to_tod_min=time_to_tod,
         )
 
     def nearest_for_page(self, page: str) -> list:
@@ -1357,7 +1918,141 @@ class GpsNav:
             return list(self.db.nearest_navaids(self._pos, 9, max_nm=200.0, vhf=False))
         if page == "Nearest INT":
             return list(self.db.nearest_waypoints(self._pos, 9, max_nm=100.0))
+        if page == "Nearest User":
+            return []   # no user-waypoint store exists yet (F62) - correctly empty, not a stub
+        if page == "Nearest ARTCC":
+            return list(self.db.nearest_centers(self._pos, 5, max_nm=200.0))
+        if page == "Nearest FSS":
+            return list(self.db.nearest_fss(self._pos, 5, max_nm=200.0))
+        if page == "Nearest Airspace":
+            return list(self.db.nearest_airspaces(self._pos, 4, max_nm=100.0))
         return []
+
+    # -- frequency auto-tuning (Pilot's Guide sec.1 "Auto-Tuning", p.23-25; sec.7 p.116-118) --
+    def _tune(self, fr: FreqEntry) -> None:
+        """ENT on a highlighted frequency: it goes to the STANDBY field of the COM or VLOC window (the pilot then
+        presses the flip-flop key) - main.py applies the request to the radio stack."""
+        self.tune_requests.append((fr.radio, fr.mhz, fr.label))
+
+    def pop_tune_requests(self) -> list[tuple[str, float, str]]:
+        out, self.tune_requests = self.tune_requests, []
+        return out
+
+    def facility_frequencies(self, facility) -> list[FreqEntry]:
+        """The tunable frequency list for one Nearest ARTCC / FSS row."""
+        if hasattr(facility, "artcc"):                             # CenterSite
+            return [FreqEntry(f"{facility.ident[:8]} {band}", mhz, "COM") for mhz, band in facility.freqs]
+        return [FreqEntry(facility.ident[:10], mhz, "COM") for mhz in facility.freqs]   # Fss
+
+    def airspace_controlling(self, aw) -> tuple[str, tuple[float, ...]] | None:
+        """(facility name, frequencies) controlling ``aw`` - F64. ``None`` if not cached (no `--kinds
+        airspace`/`nasr` data, or this particular airspace's controller isn't in the FAA data)."""
+        return self.db.controlling_agency(aw)
+
+    def airspace_freq_entry(self, aw, index: int) -> FreqEntry | None:
+        """The Airspace Information Page's Frequency Page (p.123): the controlling agency's frequency at
+        ``index``, or ``None`` if there's no controlling-agency data at all for this airspace."""
+        agency = self.airspace_controlling(aw)
+        if agency is None:
+            return None
+        name, freqs = agency
+        if not 0 <= index < len(freqs):
+            return None
+        return FreqEntry(name[:10], freqs[index], "COM")
+
+    def _airspace_info_event(self, pressed: tuple, outer: int) -> None:
+        """The Airspace Information Page (p.122) and, nested inside it, the Frequency Page (p.123). Large knob
+        scrolls; on the info page, ENT opens "View Frequencies?" or (on "Done?") closes back to the Nearest
+        Airspace Page; on the frequency page, ENT tunes the highlighted frequency or (on its own "Done?") backs
+        out to the info page. CLR is the guide's stated alternative to "Done?"+ENT at either level."""
+        info = self._airspace_info
+        if info.freqs_open:
+            agency = self.airspace_controlling(info.airspace)
+            n_freqs = len(agency[1]) if agency else 0
+            if outer:
+                info.freq_sel = max(0, min(n_freqs, info.freq_sel + outer))   # n_freqs itself = "Done?"
+            for btn in pressed:
+                if btn == "ENT":
+                    if info.freq_sel < n_freqs:
+                        fr = self.airspace_freq_entry(info.airspace, info.freq_sel)
+                        if fr is not None:
+                            self._tune(fr)
+                    else:
+                        info.freqs_open = False
+                        info.freq_sel = 0
+                elif btn == "CLR":
+                    info.freqs_open = False
+                    info.freq_sel = 0
+            return
+        if outer:
+            info.sel = max(0, min(1, info.sel + outer))     # 0 = "View Frequencies?", 1 = "Done?"
+        for btn in pressed:
+            if btn == "ENT":
+                if info.sel == 0:
+                    info.freqs_open = True
+                    info.freq_sel = 0
+                else:
+                    self._airspace_info = None
+            elif btn == "CLR":
+                self._airspace_info = None
+
+    def _open_wpt_page(self, page: str, entry) -> None:
+        """ENT on a highlighted Nearest identifier "display[s] the Airport Location Page" / the waypoint's database
+        page (p.117); CLR returns to the Nearest page ("Done?" ENT or CLR)."""
+        target = {"Nearest APT": "Airport", "Nearest VOR": "VOR", "Nearest NDB": "NDB", "Nearest INT": "Intersection"}[page]
+        self._wpt_return = (self.cursor.group, self.cursor.page)
+        self.wpt_entry = DirectToEntry.seeded(entry.ident)
+        self.cursor.group = _GROUP_ORDER.index("WPT")
+        self.cursor.page = PAGE_GROUPS["WPT"].index(target)
+        self.cursor.cursor_on = False
+        self.wpt_field = self.wpt_sel = self.nrst_col = 0
+
+    def best_approach(self, ident: str) -> str:
+        cache = self.__dict__.setdefault("_best_appr", {})
+        if ident not in cache:
+            cache[ident] = best_approach(self.db, ident)
+        return cache[ident]
+
+    def nearest_frequency(self, page: str, entry) -> FreqEntry | None:
+        """The frequency a Nearest-page row offers: an airport's tower / CTAF, a VOR's frequency."""
+        if page == "Nearest APT":
+            return airport_com_freq(entry)
+        if page == "Nearest VOR" and getattr(entry, "freq_mhz", None):
+            return FreqEntry("VOR", entry.freq_mhz, "VLOC")
+        return None
+
+    def wpt_frequencies(self, page: str) -> list[FreqEntry]:
+        """The tunable rows on a WPT page: the Airport Frequency list, or the VOR page's one frequency field."""
+        ent = self.lookup(self.wpt_entry.ident(), page) if page in ("Airport Freq", "VOR") else None
+        if ent is None:
+            return []
+        if page == "Airport Freq":
+            return airport_frequencies(self.db, ent)
+        return [FreqEntry("VOR", ent.freq_mhz, "VLOC")] if getattr(ent, "freq_mhz", None) else []
+
+    def wpt_runways(self) -> list:
+        """The Airport Runway page's runway ends for the looked-up airport, by designation."""
+        apt = self.lookup(self.wpt_entry.ident(), "Airport Runway")
+        return [r for _, r in sorted(apt.runways.items())] if apt is not None else []
+
+    def navcom_airports(self) -> list[str]:
+        """The NAV/COM page's airports: departure, en route and arrival along the flight plan (p.24)."""
+        return self.wx_station_idents(max_n=9)
+
+    def navcom_airport(self):
+        idents = self.navcom_airports()
+        return self.db.airport(idents[self.navcom_apt % len(idents)]) if idents else None
+
+    def navcom_role(self) -> str:
+        idents = self.navcom_airports()
+        if not idents:
+            return ""
+        i = self.navcom_apt % len(idents)
+        return "Departure" if i == 0 and len(idents) > 1 else ("Arrival" if i == len(idents) - 1 else "Enroute")
+
+    def navcom_frequencies(self) -> list[FreqEntry]:
+        apt = self.navcom_airport()
+        return airport_frequencies(self.db, apt) if apt is not None else []
 
     def wx_station_idents(self, *, max_n: int = 6) -> list[str]:
         """Airport idents the Weather page shows: every airport in the active
@@ -1382,12 +2077,81 @@ class GpsNav:
         TO waypoint (or the current Direct-To target); the knobs then edit the
         identifier and ENT resolves + activates it."""
         seed = ""
-        if self.dto is not None:
+        leg_row = None
+        row = self._fpl_cursor_row()
+        if row is not None:
+            # Flight Plan page, cursor on a waypoint: DCT acts on THAT waypoint
+            # (Pilot's Guide sec.3 p.47 "highlight the desired waypoint, then press
+            # direct-to"); a second DCT press activates its leg (sec.4 p.60).
+            seed = self.fpl.waypoints[row].ident
+            leg_row = row if row >= 1 else None
+        elif self._nearest_row() is not None:
+            # a NRST list row highlighted: "press the direct-to key ... ENT to accept the selected waypoint's
+            # identifier and ENT a second time to begin navigating" (p.115)
+            seed = self._nearest_row().ident
+        elif self.dto is not None:
             seed = self.dto.target.ident
         elif (self.fpl.has_active_leg and not self.suspended
               and self.fpl.to_wp is not None):
             seed = self.fpl.to_wp.ident
         self._dto_dialog = DirectToEntry.seeded(seed)
+        self._dto_dialog.leg_row = leg_row
+
+    def _nearest_row(self):
+        page = self.cursor.page_name
+        # Direct-To only ever targets a fix (p.115: airport, VOR, NDB, intersection or user waypoint) - not an
+        # ARTCC/FSS ground station or an airspace, which aren't waypoints.
+        if not (self.cursor.cursor_on and (page in _NRST_OPENABLE or page == "Nearest User")):
+            return None
+        hits = self.nearest_for_page(page)
+        return hits[self.nrst_sel] if 0 <= self.nrst_sel < len(hits) else None
+
+    def _fpl_cursor_row(self) -> int | None:
+        """Index of the flight-plan waypoint under the Flight Plan page's cursor
+        (None when that page/cursor isn't up, the cursor is in an entry field, or
+        it sits on the blank end-of-plan row)."""
+        ed = self._fpl_edit
+        if (ed is None or not self.cursor.cursor_on or ed.get("buf") is not None
+                or self.cursor.page_name != "Flight Plan"):
+            return None
+        row = ed.get("row", -1)
+        return row if 0 <= row < len(self.fpl.waypoints) else None
+
+    def _apply_remove_confirm(self) -> None:
+        """"Yes?"+ENT on the REMOVE WAYPOINT / Remove Approach / Remove
+        Arrival / Remove Departure confirmation window."""
+        rc = self._remove_confirm
+        self._remove_confirm = None
+        if rc is None:
+            return
+        if rc["kind"] == "waypoint":
+            row = rc["row"]
+            if 0 <= row < len(self.fpl.waypoints):
+                wp = self.fpl.waypoints[row]
+                if wp.proc_kind:
+                    # highlighting any leg of a loaded procedure and pressing
+                    # CLR removes the whole procedure, same as its title
+                    # (Pilot's Guide sec.4 p.59) - not just that one leg.
+                    self.remove_procedure(wp.proc_kind)
+                else:
+                    self.fpl.delete(row)
+            ed = self._fpl_edit
+            if ed is not None:
+                ed["row"] = max(0, min(row, len(self.fpl.waypoints)))
+        else:
+            self.remove_procedure(rc["kind"])
+
+    def _activate_leg(self, row: int) -> None:
+        """Activate Leg? confirmed: navigate the flight-plan leg ending at ``row``
+        (previous waypoint -> row), skipping whatever came before it. Unlike a
+        Direct-To the course is the plan's own leg, not present position -> fix."""
+        if not (1 <= row < len(self.fpl.waypoints)):
+            return
+        self.dto = None
+        self.suspended = False
+        self._susp_at = None
+        self._hold_state = None
+        self.fpl.activate_leg(row)
 
     def _confirm(self) -> None:
         """ENT on the Select Direct-To Waypoint page. Per the Pilot's Guide
@@ -1413,16 +2177,25 @@ class GpsNav:
             self.messages.append(f"NO WAYPOINT: {ident}")
             dlg.confirming = False                      # back to the identifier field
 
-    def lookup(self, ident: str):
-        """Resolve an identifier against the nav database near present position
-        (for the Direct-To page's live preview). Returns the entry or None."""
-        return self._resolve(ident, self._pos) if ident and ident.strip() else None
+    def lookup(self, ident: str, page: str | None = None):
+        """Resolve an identifier against the nav database near present
+        position (for the Direct-To page's live preview, or a WPT sub-page's
+        own category - e.g. the VOR page must only ever resolve a VHF
+        navaid, not an airport or intersection that happens to share the
+        identifier). Returns the entry or None."""
+        if not ident or not ident.strip():
+            return None
+        return self._resolve(ident, self._pos, kind=_WPT_PAGE_KIND.get(page))
 
     def _cancel(self) -> None:
         if self._dto_dialog is not None and self._dto_dialog.confirming:
             self._dto_dialog.confirming = False    # back out of "Activate?" to editing
         elif self._dto_dialog is not None:
             self._dto_dialog = None
+        elif self.dto is not None:
+            # CLR with no dialog open and a Direct-To active cancels it and
+            # resumes the flight plan on the nearest leg (Pilot's Guide sec.4).
+            self.cancel_direct_to()
         elif self.cursor.cursor_on:
             self.cursor.toggle_cursor()
         else:                                   # nothing to cancel -> Default NAV
@@ -1466,7 +2239,11 @@ class GpsNav:
         if self.db.sids(apt):
             menu.append(_PROC_DEPARTURE)
         if self._approach_active:
-            menu += [_PROC_ACT_VTF, _PROC_ACT_APPR]
+            # Pilot's Guide sec.5 p.62 lists "Activate Approach?" first,
+            # introducing "Activate Vectors-To-Final?" afterward as "another
+            # Procedures Page option" - scrolling down from Activate
+            # Approach?, not the reverse.
+            menu += [_PROC_ACT_APPR, _PROC_ACT_VTF]
         if not menu:
             self.messages.append(f"NO PROCEDURES: {apt}")
             return False
@@ -1494,7 +2271,21 @@ class GpsNav:
         if dlg is None or dlg.step == "MENU":
             self._proc_dialog = None
             return
-        if dlg.step == "TRANS":
+        if dlg.step == "LOADACT":
+            if dlg.has_trans_step:
+                dlg.step = "TRANS"
+                proc = self.db.procedure(dlg.airport, dlg.proc_ident)
+                names = list(proc.transition_names()) if proc is not None else []
+                if dlg.kind == "approach":
+                    names = [_PROC_VECTORS, *names]
+                dlg.options = names
+                dlg.sel = 0
+            else:                                   # TRANS itself was skipped
+                dlg.step = "PROC"
+                dlg.options = sorted(p.ident for p in self.db.procs(dlg.airport, dlg.kind))
+                dlg.sel = 0
+                dlg.proc_ident = ""
+        elif dlg.step == "TRANS":
             dlg.step = "PROC"
             dlg.options = sorted(p.ident for p in self.db.procs(dlg.airport, dlg.kind))
             dlg.sel = 0
@@ -1513,12 +2304,16 @@ class GpsNav:
                 dlg.step = "PROC"
                 dlg.options = sorted(p.ident for p in self.db.procs(dlg.airport, dlg.kind))
                 dlg.sel = 0
-            elif choice == _PROC_ACT_APPR:
-                self._activate_approach(vtf=False)
+            elif choice in (_PROC_ACT_APPR, _PROC_ACT_VTF):
+                vtf = choice == _PROC_ACT_VTF
                 self._proc_dialog = None
-            elif choice == _PROC_ACT_VTF:
-                self._activate_approach(vtf=True)
-                self._proc_dialog = None
+                if self._approach_being_flown():
+                    # "If you reactivate the approach currently being flown
+                    # using the PROC key, prior to reaching the MAP a Restart
+                    # Approach confirmation window appears." (p.62)
+                    self._restart_confirm = {"vtf": vtf}
+                else:
+                    self._activate_approach(vtf=vtf)
             return
         if dlg.step == "PROC":
             dlg.proc_ident = dlg.current
@@ -1527,29 +2322,82 @@ class GpsNav:
             if dlg.kind == "approach":
                 # VECTORS = load the final segment only (radar vectors to it)
                 names = [_PROC_VECTORS, *names]
-            if not names:                           # nothing to choose -> load now
-                self._proc_load(None)
+            if not names:                           # nothing to choose -> Load?/Activate?
+                dlg.transition = None
+                dlg.has_trans_step = False
+                self._proc_begin_loadact()
                 return
             dlg.step = "TRANS"
+            dlg.has_trans_step = True
             dlg.options = names
             dlg.sel = 0
             return
-        # step == "TRANS" - VECTORS is not a real transition key, so
-        # Procedure.assemble() falls through to the common segment alone.
-        self._proc_load(dlg.current)
+        if dlg.step == "TRANS":
+            # VECTORS is not a real transition key, so Procedure.assemble()
+            # falls through to the common segment alone.
+            dlg.transition = dlg.current
+            self._proc_begin_loadact()
+            return
+        # step == "LOADACT" - Pilot's Guide p.61 step 5: "Load?" (add to the
+        # flight plan without activating) or, approaches only, "Activate?"
+        # (add it AND immediately fly it - the same as loading, then an
+        # Activate Approach/Vectors-to-Final from the PROC menu, in one step).
+        if dlg.current == "Activate?":
+            self._proc_load(dlg.transition, activate=True)
+        else:
+            self._proc_load(dlg.transition, activate=False)
 
-    def _proc_load(self, transition: str | None) -> None:
+    def _proc_begin_loadact(self) -> None:
+        """Enter the final PROC-wizard step: Pilot's Guide p.61 step 5,
+        "Rotate the large right knob to highlight 'Load?' or 'Activate?'
+        (approaches only) and press ENT." SIDs/STARs only ever get "Load?"
+        here - they're activated later the same way any other flight-plan
+        leg is, not through this step (p.62: "To later activate a departure
+        or arrival, follow the steps on page 60")."""
+        dlg = self._proc_dialog
+        if dlg is None:
+            return
+        dlg.step = "LOADACT"
+        dlg.options = ["Load?", "Activate?"] if dlg.kind == "approach" else ["Load?"]
+        dlg.sel = 0                                 # "Load?" is the default highlight
+
+    def _proc_load(self, transition: str | None, *, activate: bool = False) -> None:
         dlg = self._proc_dialog
         if dlg is None:
             return
         n = self.load_procedure(dlg.airport, dlg.proc_ident, transition, append=True)
+        kind, proc_ident = dlg.kind, dlg.proc_ident
         self._proc_dialog = None
-        if n:
-            tag = f" {transition}" if transition else ""
-            self.messages.append(f"{dlg.kind.upper()} LOADED: {dlg.proc_ident}{tag}")
-            self.cursor.go_to_flight_plan()
+        if not n:
+            self.messages.append(f"PROC LOAD FAILED: {proc_ident}")
+            return
+        tag = f" {transition}" if transition else ""
+        if activate:
+            # p.62's "Activate Approach?" (or, when the loaded transition was
+            # VECTORS and so has no IAF, this naturally reduces to "Activate
+            # Vectors-to-Final?" instead - `_activate_approach` already picks
+            # whichever fix is actually present, and posts its own message).
+            self._activate_approach(vtf=False)
         else:
-            self.messages.append(f"PROC LOAD FAILED: {dlg.proc_ident}")
+            self.messages.append(f"{kind.upper()} LOADED: {proc_ident}{tag}")
+            self.cursor.go_to_flight_plan()
+
+    def _approach_being_flown(self) -> bool:
+        """The loaded approach is the one currently providing navigation
+        guidance, and the MAP hasn't been passed yet - "the approach
+        currently being flown ... prior to reaching the MAP" (p.62). If the
+        MAP has already been passed, PROC > Activate proceeds without a
+        restart confirmation (it "proceeds to the transition waypoint")."""
+        if not self._approach_active or not self.fpl.has_active_leg:
+            return False
+        wps = self.fpl.waypoints
+        iaf = next((i for i, w in enumerate(wps) if w.is_iaf), None)
+        map_i = next((i for i, w in enumerate(wps) if w.is_map), None)
+        if iaf is None:
+            return False
+        if map_i is not None and self.fpl.active > map_i:
+            return False
+        return self.fpl.active >= iaf
 
     def _activate_approach(self, *, vtf: bool) -> None:
         """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer to
@@ -1571,6 +2419,37 @@ class GpsNav:
     # -- the per-loop update ----------------------------------------
     def update(self, pos: Point, track_deg: float, gs_kt: float,
                dt: float | None = None) -> NavState:
+        nav = self._update_core(pos, track_deg, gs_kt, dt)
+        self._check_airspace_alerts(pos, track_deg, gs_kt)
+        if self.variant.waas:
+            self._check_sbas_integrity(pos, gs_kt)
+            nav = self._nav = replace(nav, service=self.level_of_service())   # LPV / LNAV / MAPR / ENR ...
+        return nav
+
+    # -- Nearest Airspace alerts (all variants, not just WAAS - p.121-122) --
+    def _check_airspace_alerts(self, pos: Point, track_deg: float, gs_kt: float) -> None:
+        """"Once one of the described conditions exists, the message annunciator flashes" (p.122): posts one
+        message on each *change* of condition (a new airspace, or an existing one's category getting worse or
+        better) - not every tick, so the MSG queue isn't spammed while inside/near an area."""
+        if not self.db.airspaces:
+            return
+        lookahead_nm = max(2.0, gs_kt / 60.0 * 10.0 + 5.0)   # bound the candidate search to the projection range
+        best = None
+        for aw in self.db.nearest_airspaces(pos, 6, max_nm=lookahead_nm):
+            cat = aw.alert_category(pos, track_deg, gs_kt)
+            if cat is None:
+                continue
+            sev = _AIRSPACE_SEVERITY[cat]
+            if best is None or sev > best[0]:
+                best = (sev, aw.ident, cat)
+        key = (best[1], best[2]) if best is not None else None
+        if key != self._airspace_alert_key:
+            self._airspace_alert_key = key
+            if key is not None:
+                self.messages.append(_AIRSPACE_ALERT_MSG[key[1]])
+
+    def _update_core(self, pos: Point, track_deg: float, gs_kt: float,
+                     dt: float | None = None) -> NavState:
         self._pos, self._track, self._gs = pos, norm360(track_deg), max(0.0, gs_kt)
         self._check_expiry()
 
@@ -1580,7 +2459,8 @@ class GpsNav:
         leg = self._active_leg()          # (from_pt, to_pt, from_id, to_id, is_dto) or None
         if leg is None:
             scale = self._step_cdi_scale(
-                self._target_cdi_scale(self._dist_to_destination(pos), None,
+                self._target_cdi_scale(self._dist_to_destination(pos),
+                                        self._dist_to_faf(pos),
                                         self._dist_to_departure(pos)), dt)
             self._nav = NavState(cdi_source=self.cdi_source,
                                  cdi_scale_nm=scale,
@@ -1591,28 +2471,50 @@ class GpsNav:
 
         dist = great_circle_nm(pos, b)
         scale = self._step_cdi_scale(
-            self._target_cdi_scale(self._dist_to_destination(pos), dist,
+            self._target_cdi_scale(self._dist_to_destination(pos),
+                                    self._dist_to_faf(pos) if self._approach_active else dist,
                                     self._dist_to_departure(pos)), dt)
 
         if self.obs_active:
             self._nav = self._obs_state(b, from_id, to_id, scale)
             return self._nav
 
-        dtk = self.dto.course if is_dto else initial_bearing(a, b)
+        arc = None if is_dto else self._active_arc()     # (centre, turn) | None
         brg = initial_bearing(pos, b)
-        xtk = cross_track_nm(a, b, pos)
-        leg_len = great_circle_nm(a, b)
-        along = along_track_nm(a, b, pos)
-        dtg = max(0.0, leg_len - along)
+        if arc is not None:
+            # DME arc (AF/RF): the path is the circle about the navaid - DTK is its
+            # tangent at ownship, XTK the distance off the circle, DTG the arc left.
+            centre, aturn = arc
+            radius = great_circle_nm(centre, b)
+            dtk = arc_track(centre, aturn, pos)
+            xtk = arc_xtk_nm(centre, aturn, radius, pos)
+            leg_len = arc_length_nm(centre, a, b, aturn)
+            along = math.radians(arc_progress_deg(centre, a, aturn, pos)) * radius
+            dtg = max(0.0, leg_len - along)
+            end_dtk = arc_track(centre, aturn, b)
+        else:
+            dtk = self.dto.course if is_dto else initial_bearing(a, b)
+            xtk = cross_track_nm(a, b, pos)
+            leg_len = great_circle_nm(a, b)
+            along = along_track_nm(a, b, pos)
+            dtg = max(0.0, leg_len - along)
+            end_dtk = dtk
         tke = angle_diff(self._track, dtk)
 
         nxt = self._next_after_active(is_dto)
-        course_change = abs(angle_diff(initial_bearing(b, nxt), dtk)) if nxt else 0.0
+        nxt_course = self._course_out_of(b, is_dto)
+        course_change = abs(angle_diff(nxt_course, end_dtk)) if nxt_course is not None else 0.0
         # turn_anticipation_nm blows up (tan) as course_change -> 180 deg (a near
         # reversal, e.g. into a hold): cap it at a sane lead distance rather than
-        # cutting the corner tens of miles early.
-        anticip = min(turn_anticipation_nm(self._gs, course_change), 5.0) if nxt else 0.0
+        # cutting the corner tens of miles early. Also cap it to at most half the
+        # CURRENT leg's own length - an unusually short leg (e.g. two waypoints
+        # under a mile apart) must not anticipate a turn before ownship has had
+        # any chance to actually get established on the leg in the first place.
+        anticip = min(turn_anticipation_nm(self._gs, course_change), 5.0, leg_len * 0.5) \
+            if nxt else 0.0
         alert_dist = anticip + self._gs / 3600.0 * _WPT_ALERT_SEC
+        self._check_steep_turn(bool(nxt), course_change, anticip, dtg, arc is not None,
+                               is_dto, to_id)
 
         # a MAP / hold / manual-termination fix: stop here (GNS 530 Pilot's Guide
         # sec.6.2 - 'SUSP' at the MAP / after a hold circuit) instead of running on.
@@ -1661,7 +2563,7 @@ class GpsNav:
             wpt_alert=bool(nxt) and dtg <= alert_dist,
             turn_anticipation=turning and dtg <= alert_dist,
             turn_now=turn_now,
-            next_dtk=initial_bearing(b, nxt) if nxt else None,
+            next_dtk=nxt_course,
             cdi_scale_nm=scale,
             annunciators=self._annunciators(True),
         )
@@ -1691,6 +2593,9 @@ class GpsNav:
             "fix": wp.pos, "ident": wp.ident, "inbound": inbound, "outbound": outbound,
             "sign": sign, "leg_nm": leg_nm, "phase": "OUTBOUND", "leg_hdg": leg_hdg,
             "single_circuit": wp.hold_single_circuit, "lap": 1, "exit_requested": False,
+            "min_dist_to_fix": None,   # closest approach seen this INBOUND leg - see _step_hold
+            "entry": entry,
+            "turn_dir": sign, "turn_done": True,   # set per lap when the INBOUND leg begins
         }
         self.suspended = True
 
@@ -1709,6 +2614,7 @@ class GpsNav:
             hs["phase"] = "OUTBOUND"
             hs["leg_hdg"] = hs["outbound"]       # subsequent laps fly the standard leg
             hs["lap"] += 1
+            hs["min_dist_to_fix"] = None
 
     def _step_hold(self, pos: Point, dt: float | None) -> NavState:
         """NavState while actively flying a hold - a synthetic outbound or
@@ -1723,17 +2629,76 @@ class GpsNav:
         xtk = cross_track_nm(a, b, pos)
         leg_len = great_circle_nm(a, b)
         along = along_track_nm(a, b, pos)
-        dtg = max(0.0, leg_len - along)
+        if hs["phase"] == "INBOUND" and not hs["turn_done"]:
+            if abs(angle_diff(self._track, hs["inbound"])) > _HOLD_TURN_DONE_DEG:
+                # still swinging round to the inbound course: steer a course
+                # 80 deg ahead of the track IN the hold's turn direction, so
+                # the (shortest-turn) follower keeps turning that way
+                dtk = norm360(self._track + hs["turn_dir"] * 80.0)
+                xtk = 0.0
+            else:
+                hs["turn_done"] = True
         tke = angle_diff(self._track, dtk)
 
-        if hs["phase"] == "OUTBOUND" and along >= leg_len - 0.05:
-            hs["phase"] = "INBOUND"
-        elif hs["phase"] == "INBOUND" and dtg <= _FIX_CAPTURE_NM:
-            self._complete_hold_lap()
-            return self.update(pos, self._track, self._gs, dt)   # new lap, or resumed leg
+        if hs["phase"] == "OUTBOUND":
+            dtg = max(0.0, leg_len - along)
+            if along >= leg_len - 0.05:
+                hs["phase"] = "INBOUND"
+                # The turn back onto the inbound course goes in the hold's
+                # own direction (a teardrop's ~210 deg return turn, and every
+                # racetrack lap) - except a parallel entry's first turn, which
+                # AIM 5-3-8 flies the OPPOSITE way (toward the non-holding
+                # side). The sim only ever takes the shortest turn, which is
+                # the wrong way round for exactly these cases.
+                hs["turn_dir"] = -hs["sign"] if (hs["entry"] == "parallel" and hs["lap"] == 1)                     else hs["sign"]
+                hs["turn_done"] = False
+        else:
+            # Capture (and the DTG/DIS readout) on the INBOUND leg uses
+            # straight-line distance to the fix itself, not along-track
+            # progress on this 60 nm reference line: with a real cross-track
+            # offset (e.g. still mid-turn out of the entry), along-track
+            # alone reads near-zero while the aircraft is still miles off
+            # the inbound centerline, so the hold "completed" and sequenced
+            # onto the next leg - pointed straight at it, cutting a corner -
+            # well before the aircraft ever got near the fix.
+            #
+            # A wide entry (a teardrop's ~210 deg return turn especially)
+            # can leave the intercept still converging as the aircraft
+            # passes abeam the fix, so an exact _FIX_CAPTURE_NM hit isn't
+            # guaranteed - waiting for one can fly the aircraft past the fix
+            # and away forever. Track the closest approach instead: capture
+            # on a clean close pass (real hit), or once distance has opened
+            # back up past that closest point by _HOLD_CPA_MARGIN_NM (the
+            # aircraft is now moving away - this is as close as it's getting).
+            #
+            # Only while ESTABLISHED inbound (`turn_done`): mid-turn, straight-
+            # line distance to the fix swings up and down non-monotonically as
+            # the aircraft sweeps around the entry/return arc, well before it's
+            # anywhere near actually tracking inbound - a dip-then-rebound
+            # there used to read as "past the CPA" and complete the lap dozens
+            # of degrees into the turn. That reset `phase` to OUTBOUND and
+            # recursed into a brand new `_start_hold()`, which recomputes the
+            # AIM 5-3-9 entry sector from whatever direction the aircraft
+            # happened to be pointed mid-turn - landing on "parallel" flips
+            # `turn_dir` to the OPPOSITE of the hold's own direction (the
+            # legitimate AIM 5-3-8 exception, triggered illegitimately).
+            # Playtest report: a left-turn teardrop hold turned left, then
+            # flipped to right turns partway around the return turn.
+            if hs["turn_done"]:
+                dtg = great_circle_nm(pos, fix)
+                if hs["min_dist_to_fix"] is None or dtg < hs["min_dist_to_fix"]:
+                    hs["min_dist_to_fix"] = dtg
+                past_cpa = dtg > hs["min_dist_to_fix"] + _HOLD_CPA_MARGIN_NM
+                if dtg <= _FIX_CAPTURE_NM or past_cpa:
+                    self._complete_hold_lap()
+                    return self.update(pos, self._track, self._gs, dt)   # new lap, or resumed leg
+            else:
+                dtg = great_circle_nm(pos, fix)
 
         scale = self._step_cdi_scale(
-            self._target_cdi_scale(self._dist_to_destination(pos), great_circle_nm(pos, fix),
+            self._target_cdi_scale(self._dist_to_destination(pos),
+                                    self._dist_to_faf(pos) if self._approach_active
+                                    else great_circle_nm(pos, fix),
                                     self._dist_to_departure(pos)), dt)
         to_wp = self.fpl.to_wp
         self._nav = NavState(
@@ -1765,20 +2730,233 @@ class GpsNav:
             return great_circle_nm(pos, self.fpl.waypoints[0].pos)
         return None
 
+    @staticmethod
+    def _advisory_angle(proc):
+        """The published descent angle to the runway of an RNAV (GPS) approach - what a WAAS unit draws as
+        the LNAV+V / LP+V advisory glidepath (500W Pilot's Guide p.117). ``(runway ident, degrees)``."""
+        if getattr(proc, "route_type", "") != "R":
+            return None
+        for leg in proc.assemble(None):
+            va = getattr(leg, "vertical_angle_deg", None)
+            if leg.fix_ident.startswith("RW") and va is not None and va < 0.0:
+                return leg.fix_ident, -va
+        return None
+
+    def _vertical_service(self):
+        """``(label, geometry)`` for the loaded approach on a WAAS unit: geometry is ``(ltp, elev_ft, tch_ft,
+        gpa_deg, course_true)`` for a service with vertical guidance, else ``None``. LPV / L/VNAV fly the SBAS
+        path point; LNAV+V / LP+V fly the published descent angle to the threshold (advisory only)."""
+        pp = self._path
+        if pp is not None and ("LPV" in self._service or "LNAV/VNAV" in self._service):
+            apt = self.db.airport(pp.airport)
+            rwy = apt.runways.get(pp.runway) if apt is not None else None
+            elev = float(rwy.elev_ft) if rwy is not None and rwy.elev_ft is not None else (
+                float(apt.elev_ft or 0) if apt is not None else 0.0)
+            label = "LPV" if "LPV" in self._service else "L/VNAV"
+            return label, (pp.ltp, elev, pp.tch_ft, pp.gpa_deg, initial_bearing(pp.ltp, pp.fpap))
+        lp = "LP" in self._service
+        adv = self._advisory
+        if adv is not None and self._approach_active:
+            rwy_id, gpa = adv
+            apt = self.db.airport(self._proc_airport)
+            rwy = apt.runways.get(rwy_id) if apt is not None else None
+            faf = next((w for w in self.fpl.waypoints if w.is_faf), None)
+            if rwy is not None and faf is not None:
+                elev = float(rwy.elev_ft) if rwy.elev_ft is not None else float(apt.elev_ft or 0)
+                # the advisory path crosses the threshold at 50 ft (trainer's assumption: no TCH is published)
+                return ("LP+V" if lp else "LNAV+V",
+                        (rwy.threshold, elev, _ADVISORY_TCH_FT, gpa, initial_bearing(faf.pos, rwy.threshold)))
+        return ("LP" if lp else "LNAV"), None
+
+    def _waas_final_scale(self, dist_to_faf: float) -> float:
+        """CDI full-scale on a WAAS unit once inside 2 nm of the FAF (500W Pilot's Guide sec.5 and
+        Appendix C): 0.3 nm, or the angular scale (an LP/LPV path point's course width, widening
+        with distance from the FPAP like a localizer) if that is smaller, tightening toward
+        350 ft at the MAP."""
+        pos = self._pos
+        pp = self._path if ("LPV" in self._service or "LP" in self._service) else None
+        if pp is not None and pos is not None:
+            width_nm = pp.course_width_m / 1852.0
+            origin_nm = max(great_circle_nm(pp.ltp, pp.fpap), 0.5)
+            angular = width_nm * great_circle_nm(pos, pp.fpap) / origin_nm
+            return max(_MAP_FULL_SCALE_NM, min(_CDI_APPROACH_NM, angular))
+        map_i = next((i for i, w in enumerate(self.fpl.waypoints) if w.is_map), None)
+        faf_i = next((i for i, w in enumerate(self.fpl.waypoints) if w.is_faf), None)
+        if pos is None or map_i is None or faf_i is None or map_i <= faf_i:
+            return _CDI_APPROACH_NM
+        total = great_circle_nm(self.fpl.waypoints[faf_i].pos, self.fpl.waypoints[map_i].pos)
+        left = great_circle_nm(pos, self.fpl.waypoints[map_i].pos)
+        frac = 1.0 if total <= 0.0 else min(1.0, left / total)
+        return _MAP_FULL_SCALE_NM + (_CDI_APPROACH_NM - _MAP_FULL_SCALE_NM) * frac
+
+    # -- SBAS integrity / missed approach (GNS 530W) --------------------------
+    def set_sbas(self, state: str) -> str:
+        """Set the (simulated) SBAS condition. ``ADV LOST``: the LP+V advisory guidance is not within tolerance;
+        ``DEGRADED``: WAAS integrity below the LPV / L/VNAV / LNAV+V / LP limits; ``LOSS``: below even the
+        non-precision limits."""
+        if state not in SBAS_STATES:
+            raise ValueError(f"SBAS state must be one of {SBAS_STATES}")
+        self.sbas = state
+        return state
+
+    def cycle_sbas(self) -> str:
+        return self.set_sbas(SBAS_STATES[(SBAS_STATES.index(self.sbas) + 1) % len(SBAS_STATES)])
+
+    def _map_index(self):
+        return next((i for i, w in enumerate(self.fpl.waypoints) if w.is_map), None)
+
+    def _in_missed_approach(self) -> bool:
+        """The OBS key has sequenced past the MAP: the active leg is in the missed approach procedure."""
+        map_i = self._map_index()
+        return bool(self._approach_active and map_i is not None and self.fpl.active > map_i)
+
+    def _missed_label(self) -> str:
+        """MAPR or TERM (500W Pilot's Guide p.100 c): "MAPR will be annunciated for missed approach procedures in
+        which the first leg is a climb straight ahead to a waypoint, whereas TERM will be annunciated for missed
+        approach procedures requiring a turn". In the CIFP nearly every missed approach opens with a CA climb along
+        the final course, so what decides it is the turn onto the first *waypoint* the climb is going to: a
+        bearing from the MAP more than 30 deg off the final course means a turn is required (the trainer's
+        threshold - the guide gives none; about half of US approaches come out each way)."""
+        wps = self.fpl.waypoints
+        map_i = self._map_index()
+        if map_i is None or map_i < 1:
+            return "MAPR"
+        nxt = next((w for w in wps[map_i + 1:] if not w.synthetic), None)
+        if nxt is None:
+            return "MAPR"
+        final = initial_bearing(wps[map_i - 1].pos, wps[map_i].pos)
+        return "TERM" if abs(angle_diff(initial_bearing(wps[map_i].pos, nxt.pos), final)) > _MISSED_STRAIGHT_DEG else "MAPR"
+
+    def _check_sbas_integrity(self, pos: Point, gs_kt: float) -> None:
+        """What the 530W does when WAAS integrity falls (500W Pilot's Guide p.114, messages "Approach downgraded
+        - Use LNAV minima" / "Abort Approach - Loss of Navigation"):
+        - 60 s before the FAF, a LPV / L/VNAV / LNAV+V / LP / LP+V approach is downgraded to LNAV: the message, the
+          annunciation LNAV, the glidepath flagged;
+        - once past the FAF a loss of WAAS integrity aborts instead of downgrading, and if the non-precision limits
+          cannot be met it aborts at any time; the unit reverts to terminal limits (1.0 nm, TERM)."""
+        if not (self._approach_active and self.sbas in ("DEGRADED", "LOSS")) or self._aborted:
+            return
+        if self._in_missed_approach():
+            return
+        faf_i = next((i for i, w in enumerate(self.fpl.waypoints) if w.is_faf), None)
+        if faf_i is None:
+            return
+        if self.sbas == "LOSS" or self.fpl.active > faf_i:
+            if self.sbas == "LOSS" or not self._downgraded:
+                self._aborted = True
+                self.messages.append("Abort Approach - Loss of Navigation")
+            return
+        if self._downgraded or self._vertical_service()[0] == "LNAV":
+            return
+        to_faf = great_circle_nm(pos, self.fpl.waypoints[faf_i].pos)
+        if to_faf / max(gs_kt, 30.0) * 3600.0 <= _DOWNGRADE_LEAD_S:
+            self._downgraded = True
+            self.messages.append("Approach downgraded - Use LNAV minima")
+
+    def level_of_service(self, dist_nm: float | None = None) -> str:
+        """The WAAS unit's flight-mode annunciation (500W Pilot's Guide p.85): ENR / TERM, then on an
+        approach LPV / L/VNAV / LP / LNAV. Empty on a non-WAAS unit."""
+        if not self.variant.waas:
+            return ""
+        if self._aborted:
+            return "TERM"
+        if self._in_missed_approach():
+            return self._missed_label()
+        if self._downgraded and self._approach_active and self._pos is not None:
+            return "LNAV"
+        faf_d = self._dist_to_faf(self._pos) if (self._pos is not None and self._approach_active) else None
+        if self._approach_active and faf_d is not None and faf_d <= _CDI_APPROACH_ARM_NM:
+            return self._vertical_service()[0]
+        scale = self._cdi_scale
+        return "ENR" if scale is None or scale > _CDI_TERMINAL_NM + 0.01 else "TERM"
+
+    def glidepath(self, alt_ft: float) -> GlidePath:
+        """LPV / L/VNAV vertical guidance for the loaded RNAV approach (WAAS unit only): a glidepath of
+        the path point's GPA through its TCH above the landing threshold point, valid from 2 nm before the
+        FAF (when the approach annunciation appears) until the missed approach point."""
+        pos = self._pos
+        if not (self.variant.waas and self._approach_active and pos is not None):
+            return GlidePath()
+        service, geo = self._vertical_service()
+        if self._downgraded or self._aborted or self._in_missed_approach():
+            return GlidePath()                           # vertical guidance discontinued, the indicator flagged
+        faf_d = self._dist_to_faf(pos)
+        if geo is None or faf_d is None or faf_d > _CDI_APPROACH_ARM_NM:
+            return GlidePath(service=service if geo is not None else "")
+        if service == "LP+V" and self.sbas == "ADV LOST":
+            # "the advisory vertical guidance could be removed without annunciation due to the vertical guidance
+            # not being within tolerances. This does not constitute a downgrade" (p.115): still LP+V, no glidepath
+            return GlidePath(service=service)
+        ltp, elev, tch, gpa, course = geo
+        d_nm = great_circle_nm(pos, ltp)
+        if d_nm < 0.10 or abs(angle_diff(initial_bearing(pos, ltp), course)) > 90.0:
+            return GlidePath(service=service, gpa_deg=gpa)     # in the flare / past the threshold
+        path_ft = elev + tch + d_nm * 6076.115 * math.tan(math.radians(gpa))
+        angle = math.degrees(math.atan2(alt_ft - (elev + tch), d_nm * 6076.115))
+        dev = _clampf(-(angle - gpa) / _GP_FULL_SCALE_DEG, -1.0, 1.0)
+        return GlidePath(True, dev, service, gpa, alt_ft - path_ft)
+
+    def _dist_to_faf(self, pos: Point) -> float | None:
+        """Great-circle nm to the loaded approach's FAF while actually flying
+        the leg that ends there, or ``0.0`` once it has already been
+        sequenced past (so the 0.30 nm approach scale, once armed, stays
+        armed for the rest of the approach - through the FAF->MAP leg -
+        instead of widening again just because that leg's own endpoint, the
+        MAP, is farther away than the arm distance).
+
+        Deliberately ``None`` (no approach-scale evaluation at all) before
+        the FAF's own leg is active: an earlier version used the FAF's
+        straight-line distance regardless of which leg was active, and an
+        earlier leg's flight path can pass within the 2 nm arm distance of
+        the FAF's coordinates by pure incidental geometry - e.g. on KLNS
+        I08, LRP->DALAC happens to track within ~0.3 nm of POLCU (the FAF)
+        well before DALAC's hold has even been reached - which armed and
+        then un-armed the 0.30 nm scale on a leg that has nothing to do with
+        the final approach segment. ``None`` also when no FAF is in the plan."""
+        faf_i = next((i for i, w in enumerate(self.fpl.waypoints) if w.is_faf), None)
+        if faf_i is None or self.fpl.active < faf_i:
+            return None
+        if self.fpl.active > faf_i:
+            return 0.0
+        return great_circle_nm(pos, self.fpl.waypoints[faf_i].pos)
+
     def _target_cdi_scale(self, dist_to_dest: float | None,
                           dist_to_fix: float | None,
                           dist_to_dep: float | None = None) -> float:
-        if (self._approach_active and dist_to_fix is not None
+        if self.variant.waas and self._in_missed_approach():
+            # once the OBS key sequences to the missed approach: "CDI scaling will change to 0.3 NM full scale
+            # deflection if MAPR is annunciated, or 1.0 NM if TERM is annunciated" (p.100)
+            auto = _CDI_APPROACH_NM if self._missed_label() == "MAPR" else _CDI_TERMINAL_NM
+        elif (self._approach_active and dist_to_fix is not None
                 and dist_to_fix <= _CDI_APPROACH_ARM_NM):
-            return _CDI_APPROACH_NM
-        near_dest = dist_to_dest is not None and dist_to_dest <= _CDI_TERMINAL_ARM_NM
-        near_dep = dist_to_dep is not None and dist_to_dep <= _CDI_TERMINAL_ARM_NM
-        if near_dest or near_dep:
-            return _CDI_TERMINAL_NM
-        return _CDI_ENROUTE_NM
+            auto = _CDI_APPROACH_NM
+            if self.variant.waas:
+                auto = self._waas_final_scale(dist_to_fix)
+                if self._aborted:                       # "will revert to terminal limits" (p.114)
+                    auto = _CDI_TERMINAL_NM
+        else:
+            near_dest = dist_to_dest is not None and dist_to_dest <= _CDI_TERMINAL_ARM_NM
+            near_dep = dist_to_dep is not None and dist_to_dep <= _CDI_TERMINAL_ARM_NM
+            enroute = _WAAS_ENROUTE_NM if self.variant.waas else _CDI_ENROUTE_NM
+            auto = _CDI_TERMINAL_NM if (near_dest or near_dep) else enroute
+        # AUX>Setup>CDI/Alarms: a fixed ceiling never widens past, but a
+        # tighter phase (e.g. genuinely on an armed approach) still tightens
+        # further than it - the selected value caps the scale, it doesn't
+        # override a legitimately tighter one.
+        if self.cdi_alarm_max_nm is not None:
+            return min(auto, self.cdi_alarm_max_nm)
+        return auto
 
     def _step_cdi_scale(self, target: float, dt: float | None) -> float:
-        """Slew the live scale toward ``target``; snap when ``dt`` is unknown."""
+        """Slew the live scale toward ``target``; snap when ``dt`` is unknown
+        or this is the first sample (a fresh start already inside a scale
+        arm - e.g. near the departure airport - should read that scale
+        immediately rather than visibly ramping down from the enroute
+        default seeded in ``__init__``)."""
+        if not self._cdi_scale_init:
+            self._cdi_scale = target
+            self._cdi_scale_init = True
+            return self._cdi_scale
         if not dt or dt <= 0.0:
             self._cdi_scale = target
             return self._cdi_scale
@@ -1794,11 +2972,11 @@ class GpsNav:
         return self._nav
 
     # -- internals -------------------------------------------------
-    def _resolve(self, ident: str, ref: Point | None):
+    def _resolve(self, ident: str, ref: Point | None, *, kind: str | None = None):
         ident = ident.strip().upper()
         if ref is not None:
-            return self.db.nearest_fix(ident, ref)
-        hits = self.db.find(ident)
+            return self.db.nearest_fix(ident, ref, kind=kind)
+        hits = self.db.find(ident, kind=kind)
         return hits[0] if hits else None
 
     def _active_leg(self):
@@ -1809,6 +2987,26 @@ class GpsNav:
             f, t = self.fpl.from_wp, self.fpl.to_wp
             return (f.pos, t.pos, f.ident, t.ident, False)
         return None
+
+    def _active_arc(self):
+        """``(centre, turn)`` when the active flight-plan leg is a DME arc."""
+        if self.dto is not None or not self.fpl.has_active_leg:
+            return None
+        w = self.fpl.to_wp
+        return (w.arc_centre, w.arc_turn) if w.arc_centre is not None else None
+
+    def _course_out_of(self, b: Point, is_dto: bool) -> float | None:
+        """True course of the leg after the active one, at its start ``b`` (the
+        tangent when that next leg is itself an arc), or None if there is none."""
+        if is_dto:
+            nxt = self._next_after_active(True)
+            return initial_bearing(b, nxt) if nxt is not None else None
+        w = self.fpl.wp_after_active()
+        if w is None:
+            return None
+        if w.arc_centre is not None:
+            return arc_track(w.arc_centre, w.arc_turn, b)
+        return initial_bearing(b, w.pos)
 
     def _next_after_active(self, is_dto: bool) -> Point | None:
         if is_dto:

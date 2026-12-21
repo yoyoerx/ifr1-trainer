@@ -20,12 +20,15 @@ from navmath import (  # noqa: E402
     angle_diff,
     cross_track_nm,
     destination,
+    distance_to_polygon_nm,
     final_bearing,
     great_circle_nm,
     hold_entry,
     initial_bearing,
     intersect_radials,
     norm180,
+    point_in_polygon,
+    point_on_runway,
     norm360,
     radial_dme,
     reciprocal,
@@ -281,3 +284,102 @@ def test_hold_entry(inbound, heading, turn, expected):
 def test_hold_entry_rejects_bad_turn():
     with pytest.raises(ValueError):
         hold_entry(360, 90, "X")
+
+
+# --------------------------------------------------------------------------- #
+# constant-radius arcs                                                        #
+# --------------------------------------------------------------------------- #
+def _arc_fixture():
+    from navmath import Point, destination
+    centre = Point(40.0, -74.0)
+    start = destination(centre, 0.0, 15.0)      # north of the navaid
+    end = destination(centre, 90.0, 15.0)       # east of it
+    return centre, start, end
+
+
+def test_arc_sweep_and_length_follow_the_direction_of_travel():
+    from navmath import arc_length_nm, arc_sweep_deg
+    c, s, e = _arc_fixture()
+    assert arc_sweep_deg(c, s, e, "R") == pytest.approx(90.0, abs=0.1)     # clockwise N -> E
+    assert arc_sweep_deg(c, s, e, "L") == pytest.approx(270.0, abs=0.1)    # the long way round
+    assert arc_length_nm(c, s, e, "R") == pytest.approx(math.radians(90.0) * 15.0, abs=0.05)
+
+
+def test_arc_track_is_the_tangent_and_xtk_is_off_the_circle():
+    from navmath import arc_track, arc_xtk_nm, destination
+    c, s, _ = _arc_fixture()
+    assert arc_track(c, "R", s) == pytest.approx(90.0, abs=0.1)     # N of centre, clockwise -> east
+    assert arc_track(c, "L", s) == pytest.approx(270.0, abs=0.1)
+    inside = destination(c, 0.0, 14.0)                              # nearer the navaid
+    assert arc_xtk_nm(c, "R", 15.0, inside) == pytest.approx(1.0, abs=0.01)    # right of a CW arc
+    assert arc_xtk_nm(c, "L", 15.0, inside) == pytest.approx(-1.0, abs=0.01)   # left of a CCW arc
+
+
+def test_arc_points_lie_on_the_circle():
+    from navmath import arc_points, great_circle_nm
+    c, s, e = _arc_fixture()
+    pts = arc_points(c, s, e, "R")
+    assert pts[0] == s and pts[-1] == e and len(pts) > 20
+    assert all(abs(great_circle_nm(c, p) - 15.0) < 0.05 for p in pts)
+
+
+# --------------------------------------------------------------------------- #
+# polygon geometry (airspace boundaries, F62)                                #
+# --------------------------------------------------------------------------- #
+def test_point_in_polygon_simple_square():
+    square = [Point(0.0, 0.0), Point(1.0, 0.0), Point(1.0, 1.0), Point(0.0, 1.0)]
+    assert point_in_polygon(Point(0.5, 0.5), [square])
+    assert not point_in_polygon(Point(2.0, 2.0), [square])
+    assert not point_in_polygon(Point(0.5, 1.5), [square])
+
+
+def test_point_in_polygon_with_a_hole():
+    outer = [Point(0.0, 0.0), Point(4.0, 0.0), Point(4.0, 4.0), Point(0.0, 4.0)]
+    hole = [Point(1.0, 1.0), Point(3.0, 1.0), Point(3.0, 3.0), Point(1.0, 3.0)]
+    assert point_in_polygon(Point(0.5, 0.5), [outer, hole])       # in the outer ring, outside the hole
+    assert not point_in_polygon(Point(2.0, 2.0), [outer, hole])   # inside the hole -> not "in" the shape
+
+
+def test_distance_to_polygon_zero_when_inside():
+    square = [Point(39.0, -77.0), Point(39.0, -76.0), Point(40.0, -76.0), Point(40.0, -77.0)]
+    assert distance_to_polygon_nm(Point(39.5, -76.5), [square]) == 0.0
+
+
+def test_distance_to_polygon_positive_outside_and_roughly_right():
+    # a 1x1 degree square near 39N; 0.5 deg east of its edge is ~26 nm (60nm/deg * cos(39))
+    square = [Point(39.0, -77.0), Point(39.0, -76.0), Point(40.0, -76.0), Point(40.0, -77.0)]
+    d = distance_to_polygon_nm(Point(39.5, -75.5), [square])
+    assert 20.0 < d < 30.0
+
+
+def test_distance_to_polygon_empty_rings_is_infinite_and_not_inside():
+    assert distance_to_polygon_nm(Point(0.0, 0.0), []) == float("inf")
+
+
+# --------------------------------------------------------------------------- #
+# runway containment (ground-contact / landed-vs-crashed detection)          #
+# --------------------------------------------------------------------------- #
+def test_point_on_runway_true_on_centerline_and_within_length():
+    thr = Point(39.0, -77.0)
+    # a 6000 ft runway on true north, 150 ft wide
+    assert point_on_runway(thr, 0.0, 6000.0, 150.0, destination(thr, 0.0, 3000.0 / 6076.115))
+
+
+def test_point_on_runway_false_well_off_to_the_side():
+    thr = Point(39.0, -77.0)
+    mid = destination(thr, 0.0, 3000.0 / 6076.115)
+    off_side = destination(mid, 90.0, 1.0)          # 1 nm east of the centerline
+    assert not point_on_runway(thr, 0.0, 6000.0, 150.0, off_side)
+
+
+def test_point_on_runway_false_well_beyond_the_far_end():
+    thr = Point(39.0, -77.0)
+    beyond = destination(thr, 0.0, 3.0)             # 3 nm past a 6000 ft (~1 nm) runway
+    assert not point_on_runway(thr, 0.0, 6000.0, 150.0, beyond)
+
+
+def test_point_on_runway_margin_forgives_a_touchdown_just_short_of_the_threshold():
+    thr = Point(39.0, -77.0)
+    just_short = destination(thr, 180.0, 50.0 / 6076.115)   # 50 ft short of the threshold
+    assert point_on_runway(thr, 0.0, 6000.0, 150.0, just_short, margin_ft=100.0)
+    assert not point_on_runway(thr, 0.0, 6000.0, 150.0, just_short, margin_ft=10.0)

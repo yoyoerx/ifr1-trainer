@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from autopilot import nav_intercept_deg
 from navmath import Point, angle_diff, destination, norm360, wind_triangle
 from windsaloft import WindsAloftProfile, isa_temp_c
 
@@ -110,6 +111,7 @@ class SimModel:
         self.target_vs: float | None = None      # fpm; overrides target_altitude while set
         self.bank = 0.0
         self._turn_rate = 0.0
+        self.turn_rate_limit = _STD_RATE_DEG_S    # deg/s; the autopilot lowers it per mode (POH sec.4.1)
 
         self._track, self._gs = self._wind_solve(self.heading)
 
@@ -124,6 +126,12 @@ class SimModel:
     def set_winds_aloft(self, profile: WindsAloftProfile | None) -> None:
         self.winds_aloft = profile
 
+    def current_wind(self) -> tuple[float, float]:
+        """(from_deg, kt) actually acting on the aircraft right now - the
+        winds-aloft profile at the current altitude if one is loaded, else the
+        uniform wind. What a wind readout should show."""
+        return self._wind_here()
+
     def _wind_here(self) -> tuple[float, float]:
         """(from_deg, kt) at the current altitude - profile if set, else uniform."""
         if self.winds_aloft is not None:
@@ -135,7 +143,10 @@ class SimModel:
 
     def command(self, *, heading: float | None = None, altitude: float | None = None,
                 tas: float | None = None, ias: float | None = None,
-                vs: float | None = None, clear_vs: bool = False) -> None:
+                vs: float | None = None, clear_vs: bool = False,
+                turn_rate: float | None = None) -> None:
+        if turn_rate is not None:
+            self.turn_rate_limit = max(0.1, float(turn_rate))
         if heading is not None:
             self.target_heading = norm360(heading)
         if altitude is not None:
@@ -155,13 +166,13 @@ class SimModel:
         (a ``gns530.NavState``). No-op if there is no valid lateral guidance."""
         if nav is None or not getattr(nav, "valid", False) or nav.dtk is None:
             return
-        xtk = nav.xtk_nm or 0.0
-        # xtk +ve == right of course -> turn left -> subtract the intercept angle
-        intercept = _clamp(xtk * _INTERCEPT_GAIN_DEG_PER_NM,
-                           -_MAX_INTERCEPT_DEG, _MAX_INTERCEPT_DEG)
+        # same S-TEC intercept the coupled autopilot flies (POH sec.3.1.2): a 45 deg cut
+        # back toward the course, rolling onto it before the CDI centres
+        intercept = nav_intercept_deg(nav.xtk_nm or 0.0,
+                                      getattr(nav, "cdi_scale_nm", None), self._gs)
         wind_from, wind_kt = self._wind_here()
         wind_hdg, _, _ = wind_triangle(self.tas, nav.dtk, wind_from, wind_kt)
-        self.target_heading = norm360(wind_hdg - intercept)
+        self.target_heading = norm360(wind_hdg + intercept)
 
     # -- integration ---------------------------------------------
     def step(self, dt_s: float) -> Ownship:
@@ -199,7 +210,7 @@ class SimModel:
             self._turn_rate = 0.0
             return
         err = angle_diff(self.target_heading, self.heading)   # + = target is CW
-        max_step = _STD_RATE_DEG_S * dt
+        max_step = self.turn_rate_limit * dt
         step = _clamp(err, -max_step, max_step)
         self.heading = norm360(self.heading + step)
         rate = step / dt if dt else 0.0

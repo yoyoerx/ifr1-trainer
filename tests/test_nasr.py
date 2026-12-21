@@ -129,3 +129,125 @@ def test_airport_comm_helper_prefers_first_listed():
     assert a.comm("TWR") == 120.0
     assert a.comm("GND") is None
     assert a.comm("GND", "TWR") == 120.0   # falls through to the next use
+
+
+# --------------------------------------------------------------------------- #
+# load_fss / merge_fss - Flight Service remote comm outlets (F62)            #
+# --------------------------------------------------------------------------- #
+FSS_BASE = """EFF_DATE,FSS_ID,NAME,VOICE_CALL
+2026/09/03,DCA,LEESBURG,LEESBURG
+"""
+
+FSS_FRQ = """EFF_DATE,ARTCC_OR_FSS_ID,FACILITY_TYPE,FAC_NAME,SERVICED_FAC_NAME,FREQ,LAT_DECIMAL,LONG_DECIMAL
+2026/09/03,DCA,RCO,MARTINSBURG,MARTINSBURG,122.2,39.4,-77.9
+2026/09/03,DCA,RCO,MARTINSBURG,MARTINSBURG,122.2,39.4,-77.9
+2026/09/03,,RCO,NO ID,NO ID,122.5,39.0,-77.0
+2026/09/03,ABQ,ARTCC,ALBUQUERQUE,ALBUQUERQUE,121.5,35.0,-106.0
+"""
+
+
+@pytest.fixture
+def fss_dir(tmp_path):
+    (tmp_path / "FSS_BASE.csv").write_text(FSS_BASE, encoding="utf-8")
+    (tmp_path / "FRQ.csv").write_text(FSS_FRQ, encoding="utf-8")
+    return tmp_path
+
+
+def test_load_fss_groups_rco_sites_by_controlling_fss_and_dedupes(fss_dir):
+    from navdata.nasr import load_fss
+
+    sites = load_fss(fss_dir)
+    assert len(sites) == 1                              # the no-FSS-id row is dropped, dupes collapsed
+    s = sites[0]
+    assert s.fss_id == "DCA" and s.voice_call == "LEESBURG" and s.ident == "MARTINSBURG"
+    assert s.freqs == (122.2,)
+    assert s.pos.lat == pytest.approx(39.4)
+
+
+def test_load_fss_falls_back_to_the_fss_id_with_no_fss_base_row(tmp_path):
+    from navdata.nasr import load_fss
+
+    (tmp_path / "FSS_BASE.csv").write_text(FSS_BASE, encoding="utf-8")
+    (tmp_path / "FRQ.csv").write_text(
+        "EFF_DATE,ARTCC_OR_FSS_ID,FACILITY_TYPE,FAC_NAME,SERVICED_FAC_NAME,FREQ,LAT_DECIMAL,LONG_DECIMAL\n"
+        "2026/09/03,ZZZ,RCO,SOMEWHERE,SOMEWHERE,122.6,10.0,20.0\n", encoding="utf-8")
+    sites = load_fss(tmp_path)
+    assert sites[0].fss_id == "ZZZ" and sites[0].voice_call == "ZZZ"
+
+
+def test_merge_fss_sets_db_fss(fss_dir):
+    from navdata.nasr import merge_fss
+
+    db = NavDatabase()
+    assert merge_fss(db, fss_dir) == 1
+    assert len(db.fss) == 1
+
+
+def test_merge_fss_missing_csv_raises(tmp_path):
+    from navdata.nasr import merge_fss
+
+    with pytest.raises(FileNotFoundError):
+        merge_fss(NavDatabase(), tmp_path)
+
+
+# --------------------------------------------------------------------------- #
+# merge_airspace_controlling - Class B/C TRACON + Class D tower (F64)        #
+# --------------------------------------------------------------------------- #
+CTRL_FRQ = """EFF_DATE,SERVICED_FACILITY,FAC_NAME,FREQ_USE,FREQ
+2026/09/03,TST,TEST TRACON,CLASS B,119.85
+2026/09/03,TST,TEST TRACON,CLASS B,124.2
+2026/09/03,TST,TEST TRACON,CLASS B,124.2
+2026/09/03,TST,TEST TRACON,APCH/P DEP/P,119.85
+2026/09/03,TST,TEST FIELD,LCL/P,118.3
+2026/09/03,0J0,SOME OTHER TRACON,CLASS C,127.4
+2026/09/03,ZZZ,NOWHERE,CLASS B,120.0
+"""
+
+
+@pytest.fixture
+def ctrl_dir(tmp_path):
+    (tmp_path / "APT_BASE.csv").write_text(APT_BASE, encoding="utf-8")
+    (tmp_path / "FRQ.csv").write_text(CTRL_FRQ, encoding="utf-8")
+    return tmp_path
+
+
+def test_merge_airspace_controlling_class_b_from_frq_tag(ctrl_dir):
+    from navdata.nasr import merge_airspace_controlling, merge_comms
+
+    db = NavDatabase()
+    db.add_airport(Airport("KTST", Point(40, -74)))
+    merge_comms(db, ctrl_dir)                          # Class D lookup needs comms merged first
+    n = merge_airspace_controlling(db, ctrl_dir)
+    assert n >= 2
+    assert db.airspace_controlling[("TST", "B")] == ("TEST TRACON", (119.85, 124.2))
+
+
+def test_merge_airspace_controlling_class_c_at_a_different_airport(ctrl_dir):
+    from navdata.nasr import merge_airspace_controlling, merge_comms
+
+    db = NavDatabase()
+    db.add_airport(Airport("KTST", Point(40, -74)))
+    merge_comms(db, ctrl_dir)
+    merge_airspace_controlling(db, ctrl_dir)
+    assert db.airspace_controlling[("0J0", "C")] == ("SOME OTHER TRACON", (127.4,))
+
+
+def test_merge_airspace_controlling_class_d_is_the_airports_own_tower(ctrl_dir):
+    from navdata.nasr import merge_airspace_controlling, merge_comms
+
+    db = NavDatabase()
+    db.add_airport(Airport("KTST", Point(40, -74)))
+    merge_comms(db, ctrl_dir)
+    merge_airspace_controlling(db, ctrl_dir)
+    name, freqs = db.airspace_controlling[("TST", "D")]
+    assert freqs == (118.3,) and "TOWER" in name
+
+
+def test_merge_airspace_controlling_skips_class_b_with_no_matching_airport(ctrl_dir):
+    from navdata.nasr import merge_airspace_controlling, merge_comms
+
+    db = NavDatabase()                                  # no airports added at all
+    merge_comms(db, ctrl_dir)
+    merge_airspace_controlling(db, ctrl_dir)
+    assert ("ZZZ", "B") in db.airspace_controlling      # still captured - keyed by FAA id, not dependent on Airport
+    assert ("TST", "D") not in db.airspace_controlling  # ... but no tower entry without a matching Airport

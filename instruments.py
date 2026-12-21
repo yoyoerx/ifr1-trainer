@@ -104,7 +104,8 @@ class TunedNav:
     ident: str = ""
     pos: Point | None = None
     station_magvar_deg: float = 0.0   # station declination (VOR); 0 for a localizer
-    course_deg: float = 0.0           # selected course, MAGNETIC (OBS, or the ILS front course)
+    course_deg: float = 0.0           # course the needle deviates from, MAGNETIC (OBS, or the ILS front course)
+    card_deg: float | None = None     # the HSI card as set by the pilot, if it can differ from `course_deg`
     is_localizer: bool = False
     has_dme: bool = False
     elev_ft: float = 0.0
@@ -142,6 +143,9 @@ class CDI:
     to_from: str = "OFF"            # TO | FROM | OFF
     valid: bool = False
     course_deg: float = 0.0         # selected course / DTK, magnetic (HSI pointer)
+    vdev: float = 0.0               # WAAS unit: LPV / L/VNAV glidepath deviation, -1..+1, + = fly up
+    vdev_valid: bool = False
+    service: str = ""               # WAAS unit: level-of-service annunciation (ENR / TERM / LPV ...)
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +322,8 @@ def compute_panel(
     adf: TunedAdf | None = None,
     phase: Phase = Phase.ENROUTE,
     markers=(),
+    gps_course_deg: float | None = None,     # HSI course pointer (mag) shown on a GPS CDI; None = the DTK
+    gps_glidepath=None,                      # gpsnav.GlidePath from a WAAS unit, or None
 ) -> Panel:
     nav1 = nav1 or TunedNav()
     source = getattr(nav, "cdi_source", "GPS") if nav is not None else "GPS"
@@ -330,7 +336,7 @@ def compute_panel(
         )
         cdi = CDI(
             source="VLOC", deflection=dfl, full_scale_deg=fs, to_from=tf, valid=ok,
-            course_deg=norm360(nav1.course_deg),
+            course_deg=norm360(nav1.course_deg if nav1.card_deg is None else nav1.card_deg),
         )
     elif nav is not None and getattr(nav, "valid", False) and nav.xtk_nm is not None:
         fs_nm = getattr(nav, "cdi_scale_nm", None) or GPS_FULL_SCALE_NM[phase]
@@ -340,7 +346,11 @@ def compute_panel(
             full_scale_nm=fs_nm,
             to_from=getattr(nav, "to_from", "TO") or "TO",
             valid=True,
-            course_deg=own.mag(nav.dtk) if nav.dtk is not None else 0.0,
+            course_deg=(norm360(gps_course_deg) if gps_course_deg is not None
+                        else own.mag(nav.dtk) if nav.dtk is not None else 0.0),
+            vdev=getattr(gps_glidepath, "vdev", 0.0),
+            vdev_valid=bool(getattr(gps_glidepath, "valid", False)),
+            service=getattr(nav, "service", "") or "",
         )
     else:
         cdi = CDI(source=source, valid=False)
@@ -389,7 +399,10 @@ def nav_head(receiver, ac_pos: Point, ac_alt_ft: float, gs_kt: float,
              ac_magvar_deg: float) -> NavHead:
     """Build a :class:`NavHead` from a ``radios.NavReceiver`` (duck-typed)."""
     if receiver is None or not getattr(receiver, "tuned", False):
-        return NavHead(valid=False, obs_deg=getattr(receiver, "obs_deg", 0.0))
+        # untuned/off: the card still shows the pilot's OBS setting (a real
+        # CDI's card follows the OBS knob whether or not a station is received)
+        obs = norm360(getattr(receiver, "obs_deg", 0.0))
+        return NavHead(valid=False, obs_deg=obs, course_deg=obs)
 
     is_loc = bool(getattr(receiver, "is_localizer", False))
     fs = LOC_FULL_SCALE_DEG if is_loc else VOR_FULL_SCALE_DEG
@@ -411,7 +424,7 @@ def nav_head(receiver, ac_pos: Point, ac_alt_ft: float, gs_kt: float,
         valid=ok,
         is_localizer=is_loc,
         ident=getattr(receiver, "station_ident", ""),
-        course_deg=norm360(course),
+        course_deg=norm360(getattr(receiver, "card_deg", course)),   # the card; the needle used `course`
         obs_deg=norm360(getattr(receiver, "obs_deg", 0.0)),
         deflection=dfl,
         to_from="OFF" if is_loc else tf,          # a localizer has no TO/FROM
@@ -421,6 +434,37 @@ def nav_head(receiver, ac_pos: Point, ac_alt_ft: float, gs_kt: float,
         dme_nm=dme_nm,
         dme_time_min=dme_t,
         bearing_deg=bearing_to_station(ac_pos, receiver.station_pos, ac_magvar_deg),
+    )
+
+
+def gps_nav_head(nav, panel) -> NavHead:
+    """A :class:`NavHead`-shaped view of the GPS CDI, for a NAV1 round head
+    that's slaved to the GNS's own CDI/VLOC switch - the same real-world
+    wiring as a GPS-slaved analog CDI: the needle shows GPS course deviation
+    while the GNS's CDI source is GPS, and only the tuned NAV1 VOR/LOC
+    receiver (the plain `nav_head()` builder above) once the CDI key selects
+    VLOC. ``panel.cdi`` already carries this exact switch (`compute_panel`
+    picks GPS or VLOC deflection there); this just repackages it as a
+    NavHead so `render.draw_nav_head`/`draw_hsi_head` don't need a second
+    drawing path. ``nav`` supplies the to-waypoint ident/distance (GPS has
+    no VOR-style DME, but the "distance to the active fix" fills the same
+    display slot); ``panel`` supplies the already-computed CDI deflection."""
+    cdi = getattr(panel, "cdi", None)
+    if cdi is None or not getattr(cdi, "valid", False):
+        return NavHead(valid=False)
+    course = getattr(cdi, "course_deg", 0.0)
+    return NavHead(
+        valid=True,
+        is_localizer=False,
+        ident=(getattr(nav, "to_ident", "") or "").upper(),
+        course_deg=course,
+        obs_deg=course,
+        deflection=getattr(cdi, "deflection", 0.0),
+        to_from=getattr(cdi, "to_from", "TO") or "TO",
+        full_scale_deg=VOR_FULL_SCALE_DEG,
+        gs_deflection=getattr(cdi, "vdev", 0.0),          # a WAAS unit's glidepath drives the same needle
+        gs_valid=bool(getattr(cdi, "vdev_valid", False)),
+        dme_nm=getattr(nav, "dist_nm", None),
     )
 
 

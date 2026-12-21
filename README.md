@@ -13,13 +13,15 @@ not real-world navigation.
 
 See `WORKING.md` for the detailed task tracker and `ARCHITECTURE.md` for the map.
 `FINDINGS.md` records the GNS 530 validation against the Garmin Pilot's Guide.
-804 tests passing. The trainer runs:
+860 tests passing. The trainer runs:
 
 ```
-python main.py --plan "KBOS BOS PVD KJFK" --wind 300/25   # 530 + moving map
+python main.py --plan "KBOS PVD KJFK" --wind 300/25       # 530 + moving map
 python main.py --approach "KLNS I08"                      # CIFP approach: synth legs, SUSP at the MAP, ILS staged to VLOC standby
 python main.py --unit 430                                 # GNS 430 (shorter unit, 5-row screen)
+python main.py --unit 530w                                # GNS 530W (WAAS): LPV / L/VNAV glidepath, angular scaling
 python main.py --layout steam                             # six-pack + CDIs + autopilot
+python main.py --layout stack                             # one-page IFR panel, mouse-driven (see below)
 python main.py --dual                                     # a 530 on FMS1 + a 430 on FMS2, stacked
 python main.py --no-device                                # hand-fly, keyboard only
 python main.py --xplane-feed                              # take ownship position from X-Plane
@@ -39,8 +41,25 @@ page/fly them separately. `--unit` picks FMS1's unit, `--dual` puts the other
 one on FMS2 (`--unit 530 --dual` -> 530/430; `--unit 430 --dual` -> 430/530).
 Without the IFR-1, `U` toggles which unit the keyboard's GNS-page keys drive
 (an annunciator shows `KBD FMS2` while it's the second unit); `L` also cycles
-through a third layout, `dual`, that draws both units stacked on the left with
-the moving map + HSI (tied to FMS1) on the right.
+through a fourth layout, `dual`, that draws both units stacked on the left
+with the moving map + HSI (tied to FMS1) on the right.
+
+**`--layout stack`** puts everything relevant to instrument flight on one
+page: GNS 530 + GNS 430 (flat vector skin, COM/NAV frequencies annunciated
+inline, same bezel-key/knob input as the other layouts) + transponder + the
+S-TEC 55X programmer in a right-hand column; NAV1/NAV2 as round
+Bendix/King-style CDI+GS+OBS heads plus a standalone heading indicator in the
+middle; and a tabbed WX/MAP/PLATE/SETTINGS reference panel with clickable
+HDG/IAS/ALT autopilot-bug boxes on the left. It's the only layout with mouse
+support - click a tab to switch it, click a bug box's `+`/`-` to edit it,
+click an airport ident to switch which flight-plan station WX/PLATE shows.
+Single-unit, a COM2/NAV2 panel (flip-flop + standby tuning buttons) sits above the transponder;
+with `--dual`, FMS2 drives NAV2 the way FMS1 drives NAV1 instead.
+The PLATE tab rasterizes the selected AUX>Charts plate inline (`pypdfium2`,
+click-switchable between airports and, when more than one is cached, charts)
+instead of handing the PDF to the OS viewer; SETTINGS exposes wind and
+time-warp for changing in flight. The window resizes larger while `stack` is
+active and back down when you leave it.
 
 Any long flag can go in a config file instead (`octavi.toml` / `octavi.json` in
 the working dir or `~/.config/octavi-ifr-trainer/`, or `--config PATH`); the
@@ -48,7 +67,7 @@ command line overrides it. Example:
 
 ```toml
 # octavi.toml
-plan = "KBOS BOS PVD KJFK"
+plan = "KBOS PVD KJFK"
 unit = "430"
 layout = "steam"
 xplane_feed = true
@@ -84,7 +103,8 @@ domain) for ownship magnetic variation. Each origin + licence is logged in the
 - [x] `radios.py` - COM/NAV stack, per-nav OBS, localizer+runway pairing, XPDR
 - [x] `autopilot.py` - S-TEC Fifty Five X style AP (HDG/NAV/APR/REV, GPSS, VS/ALT/GS)
 - [x] `render.py` - "gps" layout (530 + map), "steam" layout (six-pack + CDIs
-      + AP), and "dual" layout (two stacked GNS units + map, for `--dual`)
+      + AP), "dual" layout (two stacked GNS units + map, for `--dual`), and
+      "stack" layout (one-page IFR panel, mouse-driven - see above)
 - [x] `main.py` - ~30 Hz loop; IFR-1 mode selector routing (FMS AP-row -> bezel
       keys, knob-latched per-mode shift, AP-mode ALT/VS knobs); AP-row LEDs follow state
 - [x] GNS 430 variant - `gpsnav.py` core split, `--unit 430`, own faceplate SVG
@@ -203,7 +223,7 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `↑` / `↓` | Target altitude +500 / −500 ft |
 | `,` / `.` | IAS set-point −5 / +5 kt |
 | `1` `2` `3` `4` | Time warp: 1x / 5x / 10x / 20x |
-| `L` | Cycle layout: gps → steam → gps (→ `dual` too, with `--dual`) |
+| `L` | Cycle layout: gps → steam → stack → gps (→ `dual` too, with `--dual`) |
 | `H` | NAV1 CDI ↔ HSI face |
 
 **GNS 530 pages & flight plan:**
@@ -212,13 +232,17 @@ hardware at all). This is the full list, straight from `main._on_key`.
 |---|---|
 | `PgUp` / `PgDn` | Page within the current group (small knob) |
 | `Shift+PgUp` / `Shift+PgDn` | Page **group**: NAV → WPT → AUX → NRST (large knob) — the only keyboard route to WPT, AUX (incl. Weather), and NRST |
+| GNS pages, cursor on | On Nearest Airport / Nearest VOR, WPT > Airport Freq / VOR and NAV > NAV/COM, the large knob highlights a frequency and **ENT** puts it in the COM or VLOC **standby** field (then flip-flop) - FINDINGS F59. On Nearest ARTCC / Nearest FSS the knobs swap: **small** picks the facility, **large** the frequency - FINDINGS F62 |
 | `Tab` | CRSR (cursor on/off) |
 | `D` | Open the Direct-To entry page |
+| `C` | CLR — cancels an active Direct-To (resumes the nearest flight-plan leg), deletes the selected Flight Plan/Catalog row, or backs out to Default NAV |
 | `R` | Open PROC (approach/SID/STAR selector) |
+| `X` | MNU — opens the Flight Plan / Flight Plan Catalog page menu (Invert/Copy/Sort/Delete); Up/Down/Enter/Esc drive it once open |
 | `[` / `]` | Map range out / in |
 | `Home` | Jump to Default NAV page |
 | `S` | Suspend (SUSP) |
 | `V` | CDI source (GPS ↔ VLOC) |
+| `Y` | (530W only) cycle the simulated SBAS condition: OK -> ADV LOST -> DEGRADED -> LOSS (a training control - see FINDINGS F58) |
 | `B` | OBS on/off |
 | `-` / `=` | OBS course −1 / +1 (hold `Shift` for ×10) |
 | `M` | Messages page |
@@ -235,6 +259,30 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `F1` `F2` `F3` `F4` `F5` `F6` | AP: HDG / NAV / APR / REV / ALT / VS |
 | `G` | GPSS toggle |
 | `9` / `0` | AP VS knob −1 / +1 |
+
+**Autopilot NAV and the course pointer (`--ap-course`).** Like the real S-TEC 55X + GNS 530, **NAV on a
+GPS leg flies the course selected on the HSI** (S-TEC POH sec.3.1.2) against the needle, so you must keep
+the pointer on the leg's course - turn it with the NAV1 CRS knob (`O` / `Shift+O`) - and the 530 posts
+**"Set course to ###°"** when it is more than 10° off (Pilot's Guide p.175). Leave it off and the
+aircraft settles parallel to, not on, the leg. **GPSS** (press NAV a second time / `G`) flies the GPS and
+ignores the pointer (POH sec.3.1.3). The default is `--ap-course manual`; `--ap-course auto` slaves the
+pointer to the desired track (use it for unattended scripted runs, which would otherwise wander at every
+turn). Config key `ap_course`. The same applies to a localizer: NAV APR flies **your** course card, so set
+it to the front course (POH sec.3.3.3) - the needle itself is always the beam.
+
+**Autopilot states.** Master (`A`) brings up **RDY** and nothing steers; `F1`/`F2`/`F3`/`F4` (HDG/NAV/APR/REV)
+engage a roll mode; ALT/VS (`F5`/`F6`) are ignored until one is engaged (S-TEC POH sec.3.1.4/3.1.5). Pressing
+the engaged mode's button again releases it back to RDY. NAV APR replaces GPSS.
+
+**Glideslope.** Pressing APR on an ILS arms only the localizer. With **ALT engaged** (S-TEC POH sec.3.2.1.1) the GS
+arms itself once you are within 50% of the localizer and more than 10% below the beam, and engages at 5% GDI. APR
+while it is armed disarms it (GS flashes) and APR again re-arms it; ALT with the beam available engages it
+immediately. NAV, APR, REV and GS blink beyond 50% needle deflection or on a flag.
+
+**Knobs and disconnect.** The AP-mode inner knob (or `9`/`0`) is the S-TEC modifier knob: **ALT** moves the held altitude
+20 ft per click (+/-360 ft from where it was captured), **VS** 100 fpm per click (+/-1600 fpm from the rate that VS
+captured, 1600 max). VS captures the rate you are flying when you press it. With a roll mode engaged the AP key
+disconnects to a flashing RDY (5 s); from RDY it switches the unit off.
 
 **While a modal page is open** (these keys are captured, overriding the tables above):
 
@@ -255,10 +303,8 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `Enter` | Confirm / advance |
 | `Esc` / `Backspace` | Back out |
 
-Two known gaps: the GNS **MNU** key (flight-plan context menu — Invert/Copy/
-Sort/Delete Flight Plan, Sort Catalog) has no keyboard binding, and COM/NAV/
-XPDR standby-frequency tuning is IFR-1-only — neither has a keyboard fallback
-today.
+One known gap: COM/NAV/XPDR standby-frequency tuning is IFR-1-only — it has
+no keyboard fallback today.
 
 ## Time warp
 
@@ -285,8 +331,14 @@ X-Plane install:
 
 * **CIFP** (`FAACIFP18`, one ARINC 424-18 file) — instrument procedures, enroute
   airways, VHF/NDB navaids, waypoints, runways.
-* **28-Day NASR Subscription** (CSV bundle) — comm frequencies merged onto
-  airports, FAA↔ICAO crosswalk.
+* **28-Day NASR Subscription** (CSV bundle) — comm frequencies, runway surface/
+  lighting, and Flight Service remote comm outlets, merged onto airports.
+* **artcc** (`AFF.txt`, opt-in) — ARTCC remote ground-station sites and their
+  frequencies, for the Nearest Center page. Small; not fetched by default.
+* **airspace** (Class Airspace shapefile, opt-in) — Class B/C/D boundaries, for
+  the Nearest Airspace page and the map overlay. ~150 MB zipped; not fetched
+  by default — `python -m datasrc.faa update --kinds cifp,nasr,artcc,airspace`.
+  See FINDINGS F62.
 
 `python -m datasrc.faa update` fetches + caches them under `data/faa/<cycle>/`
 with a `manifest.json`; `navdata.load()` parses them and stamps the validity
@@ -333,7 +385,11 @@ python main.py --wx-region BOS --wx-station BOS   # fly the cached forecast
 
 `--wx-region`/`--wx-station` read whatever the most recent `winds-aloft` fetch
 cached (`data/wx/windtemp/<REGION>_latest.json`) — a one-off manual fetch
-doesn't auto-refresh (see `--wx-auto-refresh` below for that).
+doesn't auto-refresh (see `--wx-auto-refresh` below for that). `winds-aloft`
+takes one of AWC's 6 CONUS FD **regions** — `BOS MIA CHI DFW SLC SFO` — not a
+station/airport ident (`KBWI`, `BWI`, etc. will 400); `--wx-station` is then
+any station **within** that region's forecast table (e.g. `BOS`'s table also
+covers `JFK`, `ALB`, `BUF`, ...).
 
 Once `metar`/`taf` have been fetched, the GNS **AUX group has a Weather page**
 that shows the raw METAR and TAF for the flight plan's airports — departure,
@@ -386,6 +442,23 @@ is stopped cleanly on exit and never blocks the ~30 Hz render/physics loop —
 all the actual HTTP work happens off the main thread. If the active
 winds-aloft profile came from `--wx-region`/`--wx-station` (not a hand-typed
 `--winds-aloft`), a fresh fetch is applied to the sim automatically too.
+
+## X-Plane data back-port (optional, `faa2xp`)
+
+X-Plane's bundled nav data is AIRAC 2406. `faa2xp` refreshes the US portion from
+the cached FAA CIFP (after `python -m datasrc.faa update`):
+
+```
+python -m faa2xp build   --xplane "E:/SteamLibrary/steamapps/common/X-Plane 12"
+python -m faa2xp install --xplane "..."          # dry run; add --yes to apply
+python -m faa2xp status  --xplane "..."
+python -m faa2xp restore --xplane "..." --yes    # exact undo (originals put back)
+```
+
+It writes only into `Custom Data/` (`earth_nav/fix/awy/hold.dat` merged over the
+default files, plus a copy of the default `CIFP/` and `FAACIFP18`, which X-Plane overrides US
+procedures from) and never
+touches `Resources/default data`. Unofficial; not for real-world navigation.
 
 ## Approach plates (d-TPP)
 

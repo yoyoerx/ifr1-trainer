@@ -34,6 +34,7 @@ __all__ = [
     "destination",
     "cross_track_nm",
     "along_track_nm",
+    "point_on_runway",
     "radial_dme",
     "intersect_radials",
     "wind_triangle",
@@ -42,6 +43,8 @@ __all__ = [
     "standard_rate_turn_radius_nm",
     "turn_anticipation_nm",
     "hold_entry",
+    "point_in_polygon",
+    "distance_to_polygon_nm",
 ]
 
 
@@ -155,6 +158,73 @@ def along_track_nm(a: Point, b: Point, p: Point) -> float:
     if abs(angle_diff(initial_bearing(a, p), initial_bearing(a, b))) > 90.0:
         return -dat
     return dat
+
+
+def point_on_runway(threshold: Point, bearing_deg: float, length_ft: float, width_ft: float,
+                    pos: Point, *, margin_ft: float = 100.0) -> bool:
+    """Is ``pos`` within this runway's rectangle (``threshold`` -> the far end,
+    ``length_ft`` long, ``width_ft`` wide), plus a little forgiveness fore/aft
+    and to each side (a simulated touchdown is never pixel-perfect on the
+    centerline or exactly on the marked threshold)."""
+    far = destination(threshold, bearing_deg, length_ft / 6076.115)
+    leg_len_nm = length_ft / 6076.115
+    margin_nm = margin_ft / 6076.115
+    along = along_track_nm(threshold, far, pos)
+    if not (-margin_nm <= along <= leg_len_nm + margin_nm):
+        return False
+    xtk = cross_track_nm(threshold, far, pos)
+    return abs(xtk) <= width_ft / 2.0 / 6076.115 + margin_nm
+
+
+# --------------------------------------------------------------------------- #
+# constant-radius arcs (DME arcs, ARINC AF / RF legs)                          #
+# --------------------------------------------------------------------------- #
+# An arc leg is flown around ``centre`` at ``radius`` nm. ``turn`` is the
+# direction of travel: "R" = clockwise (centre on the right), "L" = counter-
+# clockwise. Cross-track keeps the module-wide sign: + == ownship RIGHT of the
+# path, so for a clockwise arc, being inside the arc (nearer the centre) is +.
+def arc_sweep_deg(centre: Point, start: Point, end: Point, turn: str) -> float:
+    """Unsigned angle (0..360) swept from ``start`` to ``end`` about ``centre``
+    in the direction of travel."""
+    b0 = initial_bearing(centre, start)
+    b1 = initial_bearing(centre, end)
+    return norm360(b1 - b0) if turn != "L" else norm360(b0 - b1)
+
+
+def arc_length_nm(centre: Point, start: Point, end: Point, turn: str) -> float:
+    r = great_circle_nm(centre, end)
+    return math.radians(arc_sweep_deg(centre, start, end, turn)) * r
+
+
+def arc_track(centre: Point, turn: str, p: Point) -> float:
+    """True course of the arc at ``p`` (tangent, in the direction of travel)."""
+    return norm360(initial_bearing(centre, p) + (-90.0 if turn == "L" else 90.0))
+
+
+def arc_xtk_nm(centre: Point, turn: str, radius_nm: float, p: Point) -> float:
+    """Cross-track from the arc: + == ownship right of the path."""
+    inside = radius_nm - great_circle_nm(centre, p)
+    return -inside if turn == "L" else inside
+
+
+def arc_progress_deg(centre: Point, start: Point, turn: str, p: Point) -> float:
+    """Angle flown along the arc from ``start`` to the foot of ``p``, -180..180
+    (negative == ``p`` is still short of the start)."""
+    b0 = initial_bearing(centre, start)
+    b = initial_bearing(centre, p)
+    return norm180(b - b0) if turn != "L" else norm180(b0 - b)
+
+
+def arc_points(centre: Point, start: Point, end: Point, turn: str,
+               step_deg: float = 4.0) -> list[Point]:
+    """Points along the arc from ``start`` to ``end`` inclusive (for drawing)."""
+    r = great_circle_nm(centre, end)
+    b0 = initial_bearing(centre, start)
+    sweep = arc_sweep_deg(centre, start, end, turn)
+    n = max(1, int(math.ceil(sweep / step_deg)))
+    sgn = -1.0 if turn == "L" else 1.0
+    return [start] + [destination(centre, norm360(b0 + sgn * sweep * k / n), r)
+                      for k in range(1, n)] + [end]
 
 
 # --------------------------------------------------------------------------- #
@@ -347,3 +417,56 @@ def hold_entry(inbound_course_deg: float, heading_deg: float, turn: str = "R") -
         if to_course < 180.0:
             return "direct"
         return "teardrop" if to_recip < 70.0 else "parallel"
+
+
+# --------------------------------------------------------------------------- #
+# polygon geometry (airspace boundaries: simple lat/lon rings, GA-scale areas
+# small enough that an equirectangular projection local to the polygon is
+# plenty accurate - no need for great-circle-correct polygon math here)
+# --------------------------------------------------------------------------- #
+def point_in_polygon(pt: Point, rings: list[list[Point]]) -> bool:
+    """True if ``pt`` is inside the (possibly multi-ring) polygon, even-odd
+    rule - correct for a simple outer ring plus disjoint holes, which is all
+    FAA Class Airspace shapes are."""
+    inside = False
+    x, y = pt.lon, pt.lat
+    for ring in rings:
+        n = len(ring)
+        if n < 3:
+            continue
+        for i in range(n):
+            x1, y1 = ring[i].lon, ring[i].lat
+            x2, y2 = ring[(i + 1) % n].lon, ring[(i + 1) % n].lat
+            if (y1 > y) != (y2 > y):
+                x_at = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                if x < x_at:
+                    inside = not inside
+    return inside
+
+
+def _dist_to_segment_nm(pt: Point, a: Point, b: Point) -> float:
+    clat = max(math.cos(math.radians(pt.lat)), 0.01)
+    px, py = pt.lon * clat, pt.lat
+    ax, ay = a.lon * clat, a.lat
+    bx, by = b.lon * clat, b.lat
+    dx, dy = bx - ax, by - ay
+    if dx == dy == 0.0:
+        t = 0.0
+    else:
+        t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    qx, qy = ax + t * dx, ay + t * dy
+    return math.hypot(px - qx, py - qy) * 60.0   # 1 deg lat = 60 nm
+
+
+def distance_to_polygon_nm(pt: Point, rings: list[list[Point]]) -> float:
+    """Distance from ``pt`` to the nearest edge of the polygon, ``0.0`` when
+    ``pt`` is inside it. A flat local-equirectangular approximation (see
+    ``_dist_to_segment_nm``) - fine at the size of a Class B/C/D boundary."""
+    if point_in_polygon(pt, rings):
+        return 0.0
+    best = math.inf
+    for ring in rings:
+        n = len(ring)
+        for i in range(n):
+            best = min(best, _dist_to_segment_nm(pt, ring[i], ring[(i + 1) % n]))
+    return best

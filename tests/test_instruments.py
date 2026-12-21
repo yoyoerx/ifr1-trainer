@@ -25,6 +25,7 @@ from instruments import (  # noqa: E402
     dme_slant,
     glideslope_deviation,
     gps_cdi_deflection,
+    gps_nav_head,
     marker_state,
     nav_head,
     six_pack,
@@ -266,6 +267,34 @@ def test_nav_head_untuned_is_invalid():
         obs_deg = 123.0
     nh = nav_head(Off(), STN, 0.0, 0.0, 0.0)
     assert not nh.valid and nh.obs_deg == 123.0
+    assert nh.course_deg == 123.0          # card follows the OBS even when off
+
+
+# --------------------------------------------------------------------------- #
+# gps_nav_head - the NAV1 round head slaved to the GNS's own CDI/VLOC switch
+# --------------------------------------------------------------------------- #
+def test_gps_nav_head_repackages_panel_cdi():
+    """`gps_nav_head` must show exactly what `panel.cdi` (the GNS's own CDI
+    strip, and what the autopilot's NAV mode flies - F27) already computed,
+    not a second, independently-derived reading."""
+    nav = NavState(valid=True, cdi_source="GPS", dtk=90.0, xtk_nm=0.5,
+                   to_ident="alfa", dist_nm=12.3, to_from="TO", mode="LEG")
+    own = Ownship(STN, magvar_deg=-10.0)
+    panel = compute_panel(own, nav)
+    nh = gps_nav_head(nav, panel)
+    assert nh.valid and not nh.is_localizer
+    assert nh.ident == "ALFA"                       # upper-cased for display
+    assert nh.dme_nm == pytest.approx(12.3)
+    assert nh.course_deg == pytest.approx(panel.cdi.course_deg)
+    assert nh.deflection == pytest.approx(panel.cdi.deflection)
+    assert nh.to_from == "TO"
+
+
+def test_gps_nav_head_invalid_with_no_active_leg():
+    nav = NavState(valid=False)
+    own = Ownship(STN)
+    panel = compute_panel(own, nav)
+    assert not gps_nav_head(nav, panel).valid
 
 
 # --------------------------------------------------------------------------- #
@@ -285,3 +314,53 @@ def test_six_pack_reads_ownship_and_applies_magvar():
     assert sp.airspeed_kt == 155.0 and sp.bank_deg == -12.0
     assert sp.heading_deg == pytest.approx(113.0)      # 100 T - (-13) = 113 mag
     assert sp.vsi_fpm == -320.0 and sp.turn_rate_dps == -1.5
+
+
+# --------------------------------------------------------------------------- #
+# A localizer needle is the beam; only a VOR needle follows the OBS card
+# --------------------------------------------------------------------------- #
+class _CardRx:
+    def __init__(self, obs, *, loc):
+        from navmath import Point
+        self.tuned = True
+        self.is_localizer = loc
+        self.station_pos = Point(40.0, -74.0)
+        self.station_magvar = 0.0
+        self.obs_deg = obs
+        self.loc_course_deg = 90.0 if loc else None
+        self.card_deg = obs                      # a manual course card: whatever the pilot set
+        self.has_dme = False
+        self.station_ident = "IABC"
+        self.gs_ref = None
+
+    @property
+    def course_deg(self):
+        return self.loc_course_deg if self.loc_course_deg is not None else self.obs_deg
+
+
+def test_localizer_needle_ignores_the_course_card_but_a_vor_needle_follows_it():
+    """A localizer's deflection comes from the radio signal (the beam); turning the OBS/course
+    card does not move it. A VOR's deflection is measured from the radial the card selects."""
+    from navmath import Point, destination
+    import instruments as instr
+    ac = destination(Point(40.0, -74.0), 270.0, 6.0)          # 6 nm west of the antenna...
+    ac = destination(ac, 0.0, 0.3)                            # ...a little north of the 090 beam
+    loc = [instr.nav_head(_CardRx(obs, loc=True), ac, 3000.0, 100.0, 0.0) for obs in (0.0, 90.0, 271.0)]
+    assert loc[0].deflection == pytest.approx(loc[1].deflection) == pytest.approx(loc[2].deflection)
+    assert abs(loc[0].deflection) > 0.05                      # genuinely off the beam
+    assert [h.course_deg for h in loc] == [0.0, 90.0, 271.0]  # the CARD shows what the pilot set
+    vor = [instr.nav_head(_CardRx(obs, loc=False), ac, 3000.0, 100.0, 0.0) for obs in (0.0, 90.0)]
+    assert vor[0].deflection != pytest.approx(vor[1].deflection)
+
+
+def test_a_waas_glidepath_rides_the_gps_cdi_and_feeds_the_nav_head_needle():
+    from gpsnav import GlidePath
+    import instruments as instr
+    nav = NavState(valid=True, dtk=180.0, xtk_nm=0.0, cdi_scale_nm=0.3, service="LPV")
+    own = _own()
+    p = instr.compute_panel(own, nav, gps_glidepath=GlidePath(True, 0.4, "LPV", 3.0, -30.0))
+    assert p.cdi.vdev == pytest.approx(0.4) and p.cdi.vdev_valid and p.cdi.service == "LPV"
+    head = instr.gps_nav_head(nav, p)
+    assert head.gs_valid and head.gs_deflection == pytest.approx(0.4)
+    p2 = instr.compute_panel(own, nav)                       # no glidepath (a plain 530): no vertical needle
+    assert not p2.cdi.vdev_valid and not instr.gps_nav_head(nav, p2).gs_valid

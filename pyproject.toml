@@ -13,6 +13,7 @@ authors = [{ name = "yoyoerx" }]
 keywords = ["aviation", "ifr", "gns530", "octavi", "flight-simulator", "training"]
 dependencies = [
     "pygame-ce==2.5.3",
+    "pypdfium2==5.13.0",   # PDF->image rasterization, "stack" layout's PLATE tab only
 ]
 
 [project.urls]
@@ -35,7 +36,7 @@ py-modules = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["datasrc*", "navdata*"]
+include = ["datasrc*", "navdata*", "faa2xp*"]
 
 [tool.setuptools.package-data]
 "*" = ["assets/fonts/*", "assets/instruments/**/*", "assets/wmm/*"]

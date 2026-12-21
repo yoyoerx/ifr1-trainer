@@ -12,9 +12,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from enum import Enum
 
-from navmath import Point, great_circle_nm
+from navmath import Point, destination, distance_to_polygon_nm, great_circle_nm, point_in_polygon
 
 __all__ = [
+    "CenterSite",
+    "Fss",
+    "Airspace",
     "Waypoint",
     "VhfNavaid",
     "NdbNavaid",
@@ -23,6 +26,7 @@ __all__ = [
     "LegType",
     "ProcedureLeg",
     "Procedure",
+    "PathPoint",
     "AirwayPoint",
     "Airway",
     "NavDatabase",
@@ -97,6 +101,7 @@ class Runway:
     width_ft: int | None = None
     ils_ident: str = ""       # e.g. "IHIQ" (blank if none)
     ils_category: int = 0     # 0 none/LOC, 1 CAT I, 2 CAT II, 3 CAT III
+    elev_ft: int | None = None    # threshold elevation, MSL (CIFP section P.G)
 
     @property
     def number(self) -> str:
@@ -121,6 +126,16 @@ class Airport:
     transition_alt_ft: int | None = None
     runways: dict[str, Runway] = field(default_factory=dict)
     comms: dict[str, list[float]] = field(default_factory=dict)  # "TWR"/"GND"/"ATIS"/... -> MHz
+    # NASR APT_RWY: runway pair ("08/26", "18L/36R") -> (surface, lighting) as the GNS words them
+    rwy_info: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+    def runway_info(self, end_ident: str) -> tuple[str, str]:
+        """(surface, lighting) for a runway end ("RW08"); ("Unknown", "Unknown") when NASR has none."""
+        num = end_ident[2:] if end_ident.startswith("RW") else end_ident
+        for pair, info in self.rwy_info.items():
+            if num in pair.split("/"):
+                return info
+        return ("Unknown", "Unknown")
 
     def distance_nm(self, other: Point) -> float:
         return great_circle_nm(self.pos, other)
@@ -131,6 +146,107 @@ class Airport:
             if self.comms.get(u):
                 return self.comms[u][0]
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class CenterSite:
+    """One ARTCC remote air/ground (RCAG) communication site - what the GNS 530's Nearest Center page calls a
+    "point of communication" (Pilot's Guide p.119, F62): not the ARTCC's own facility, one of the ground stations
+    it transmits/receives through. No ARINC identifier exists for these; the site name doubles as one."""
+
+    artcc: str                 # "ZDC"
+    ident: str                 # RCAG site name, e.g. "BALTIMORE"
+    pos: Point
+    freqs: tuple[tuple[float, str], ...] = ()   # (MHz, "LOW" | "HIGH" | "LOW/HIGH")
+
+
+@dataclass(frozen=True, slots=True)
+class Fss:
+    """One Flight Service remote comm outlet (RCO) - the GNS 530's Nearest FSS Page's "point of communication"
+    (Pilot's Guide p.119), same idea as ``CenterSite`` for ARTCCs (F62). ``voice_call`` is what a pilot actually
+    calls on the air ("Leesburg Radio"), which the FAA's RCO-level record does not itself carry - it's the
+    controlling FSS's own callsign (FSS_BASE.csv)."""
+
+    fss_id: str                # controlling FSS, "DCA"
+    voice_call: str            # "LEESBURG"
+    ident: str                 # RCO site name, e.g. "BUCK'S ELBOW MOUNTAIN"
+    pos: Point
+    freqs: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Airspace:
+    """One Class B/C/D airspace area (Pilot's Guide p.121 "Nearest Airspace Page"; F62 on why not Class E/SUA)."""
+
+    ident: str
+    name: str
+    cls: str                   # "B" | "C" | "D"
+    floor_ft: int | None       # None = unknown; 0 = surface
+    ceiling_ft: int | None
+    rings: tuple[tuple[Point, ...], ...] = ()
+    # (min_lat, max_lat, min_lon, max_lon) over every ring, computed once at
+    # construction - a cheap reject before the point-in-polygon/edge-distance
+    # math in `distance_nm`. Nationwide Class B/C/D totals ~42k boundary
+    # points (F62); without this, a per-tick nearest-airspace scan (every
+    # gpsnav.update() call, for the airspace-alert check, F63) walks all of
+    # them 30x/sec regardless of range - the trainer's actual perf bottleneck
+    # once that alert check shipped (playtest: CPU pegged, ~19-20 fps).
+    bbox: tuple[float, float, float, float] | None = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.bbox is not None:
+            return
+        pts = [p for ring in self.rings for p in ring]
+        if pts:
+            lats = [p.lat for p in pts]
+            lons = [p.lon for p in pts]
+            object.__setattr__(self, "bbox", (min(lats), max(lats), min(lons), max(lons)))
+
+    def near(self, pos: Point, margin_nm: float) -> bool:
+        """Cheap non-wrapping bounding-box test: could this airspace be
+        within ``margin_nm`` of ``pos``? False negatives only possible within
+        the box itself crossing the antimeridian (not a concern for any
+        Class B/C/D area in the continental US or Alaska outside the
+        westernmost Aleutians) - a deliberate trade for O(1) rejection."""
+        if self.bbox is None:
+            return True                  # no boundary data - don't filter it out
+        lat_pad = margin_nm / 60.0
+        lon_pad = lat_pad / max(math.cos(math.radians(pos.lat)), 0.1)
+        min_lat, max_lat, min_lon, max_lon = self.bbox
+        return (min_lat - lat_pad <= pos.lat <= max_lat + lat_pad
+                and min_lon - lon_pad <= pos.lon <= max_lon + lon_pad)
+
+    def distance_nm(self, pos: Point) -> float:
+        return distance_to_polygon_nm(pos, [list(r) for r in self.rings])
+
+    def time_to_entry_s(self, pos: Point, track_deg: float, gs_kt: float, *,
+                        lookahead_s: float = 600.0, step_s: float = 15.0) -> float | None:
+        """Seconds until the projected course (straight line at ``track_deg``/``gs_kt``) first enters this
+        airspace, ``None`` if that doesn't happen within ``lookahead_s`` (the guide's "next ten minutes",
+        p.121). ``0.0`` if already inside. Below 30 kt the projection is too noisy to mean anything (taxiing,
+        a stationary test) and is skipped."""
+        if self.distance_nm(pos) <= 0.0:
+            return 0.0
+        if gs_kt < 30.0:
+            return None
+        rings = [list(r) for r in self.rings]
+        t = 0.0
+        while t <= lookahead_s:
+            if point_in_polygon(destination(pos, track_deg, gs_kt / 3600.0 * t), rings):
+                return t
+            t += step_s
+        return None
+
+    def alert_category(self, pos: Point, track_deg: float, gs_kt: float) -> str | None:
+        """One of "inside" / "near_ahead" / "near" / "ahead", or ``None`` - the four Nearest Airspace Page alert
+        conditions (Pilot's Guide p.121-122), most severe first."""
+        d = self.distance_nm(pos)
+        if d <= 0.0:
+            return "inside"
+        entering = self.time_to_entry_s(pos, track_deg, gs_kt) is not None
+        if d < 2.0:
+            return "near_ahead" if entering else "near"
+        return "ahead" if entering else None
 
 
 class LegType(str, Enum):
@@ -199,6 +315,7 @@ class ProcedureLeg:
     is_faf: bool = False
     is_map: bool = False        # missed approach point
     is_flyover: bool = False
+    vertical_angle_deg: float | None = None   # published descent angle (negative = descending), ARINC 5.70
 
     @property
     def terminates_at_fix(self) -> bool:
@@ -235,6 +352,24 @@ class Procedure:
             legs += self.transitions[self.transition_names()[0]]
         legs += self.transitions.get("", ())
         return legs
+
+
+@dataclass(frozen=True, slots=True)
+class PathPoint:
+    """A GPS approach's final-approach path point (CIFP section P.P, ARINC 424 "path point" records)
+    - the geometry an SBAS receiver flies for LPV / LNAV/VNAV: a glidepath of ``gpa_deg`` through
+    ``tch_ft`` above the landing threshold point, along the course from ``ltp`` to ``fpap``."""
+
+    airport: str
+    approach: str                 # CIFP approach ident, e.g. "R23-Z"
+    runway: str                   # "RW23"
+    ref_path_id: str              # e.g. "W23A"
+    ltp: Point                    # landing threshold point
+    gpa_deg: float                # glidepath angle
+    tch_ft: float                 # threshold crossing height above the LTP
+    fpap: Point                   # flight path alignment point (beyond the far end)
+    course_width_m: float = 0.0   # lateral full-scale width at the threshold
+    ellipsoid_height_m: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +424,15 @@ class NavDatabase:
     ndb: dict[str, list[NdbNavaid]] = field(default_factory=dict)
     airports: dict[str, Airport] = field(default_factory=dict)  # ICAO idents are unique
     airways: dict[str, Airway] = field(default_factory=dict)  # ident -> Airway
+    centers: list[CenterSite] = field(default_factory=list)   # ARTCC RCAG sites (F62)
+    fss: list[Fss] = field(default_factory=list)
+    airspaces: list[Airspace] = field(default_factory=list)   # Class B/C/D (F62)
+    # (FAA airport id, "B"|"C"|"D") -> (controlling facility name, its frequencies) - F64
+    airspace_controlling: dict[tuple[str, str], tuple[str, tuple[float, ...]]] = field(default_factory=dict)
+    # GPS approach vertical data, keyed (airport, approach ident): the SBAS path point, and which
+    # levels of service the procedure publishes ("LPV", "LNAV/VNAV", "LNAV", "LP")
+    path_points: dict[tuple[str, str], PathPoint] = field(default_factory=dict)
+    approach_service: dict[tuple[str, str], frozenset] = field(default_factory=dict)
 
     # Procedures are parsed lazily: raw CIFP record lines are kept here, keyed by
     # (airport, kind, ident), and turned into `Procedure` objects on first
@@ -322,6 +466,15 @@ class NavDatabase:
 
     def add_airway(self, awy: Airway) -> None:
         self.airways[awy.ident] = awy
+
+    def add_center(self, site: CenterSite) -> None:
+        self.centers.append(site)
+
+    def add_fss(self, fss: Fss) -> None:
+        self.fss.append(fss)
+
+    def add_airspace(self, aw: Airspace) -> None:
+        self.airspaces.append(aw)
 
     # -- counts -------------------------------------------------------
     def __len__(self) -> int:
@@ -362,6 +515,11 @@ class NavDatabase:
         apt = airport.strip().upper()
         keys = [k for k in self._proc_lines if k[0] == apt and (kind is None or k[1] == kind)]
         return [self._build_procedure(k) for k in keys]
+
+    def approach_idents(self, airport: str) -> list[str]:
+        """Approach identifiers for an airport without assembling the procedures ("I23", "R05", "L23")."""
+        apt = airport.strip().upper()
+        return [k[2] for k in self._proc_lines if k[0] == apt and k[1] == "approach"]
 
     def approaches(self, airport: str) -> list[Procedure]:
         return self.procs(airport, "approach")
@@ -419,27 +577,61 @@ class NavDatabase:
         pool = [wp for lst in self.waypoints.values() for wp in lst]
         return self._nearest(pool, ref, n, max_nm)
 
-    def find(self, ident: str, *, near: Point | None = None):
+    def nearest_centers(self, ref: Point, n: int = 5, *, max_nm: float | None = None):
+        return self._nearest(self.centers, ref, n, max_nm)
+
+    def nearest_fss(self, ref: Point, n: int = 5, *, max_nm: float | None = None):
+        return self._nearest(self.fss, ref, n, max_nm)
+
+    def nearest_airspaces(self, ref: Point, n: int = 4, *, max_nm: float | None = None):
+        """By distance to the nearest boundary (``0.0`` when inside), not centroid - matches what a pilot cares
+        about ("Nearest Airspace" alerts on proximity to the boundary, p.121).
+
+        A ``max_nm`` bound also gates a cheap per-airspace bounding-box
+        reject (`Airspace.near`) before the expensive boundary-distance math
+        runs - with no bound (e.g. the Nearest Airspace Page browsing
+        unfiltered) every airspace is still scored, same as before."""
+        pool = ([aw for aw in self.airspaces if aw.near(ref, max_nm)]
+                if max_nm is not None else self.airspaces)
+        scored = sorted(((aw.distance_nm(ref), i), aw) for i, aw in enumerate(pool))
+        if max_nm is not None:
+            scored = [t for t in scored if t[0][0] <= max_nm]
+        return [aw for _, aw in scored[:n]]
+
+    def controlling_agency(self, aw: Airspace) -> tuple[str, tuple[float, ...]] | None:
+        """(facility name, frequencies) for the agency that controls ``aw`` (F64) - a Class B/C TRACON's own
+        "CLASS B"/"CLASS C"-tagged FRQ.csv frequencies, or a Class D's own tower. ``None`` if not cached."""
+        return self.airspace_controlling.get((aw.ident, aw.cls))
+
+    def find(self, ident: str, *, near: Point | None = None, kind: str | None = None):
         """All navaids / waypoints / airports matching ``ident``
         (VHF, then NDB, then fix, then airport).
 
         With ``near`` given, results are sorted by distance from that point.
+        ``kind`` (one of "vhf" / "ndb" / "waypoint" / "airport") restricts
+        the search to that single category - e.g. the GNS WPT group's VOR
+        page should only ever resolve a VHF navaid, not any airport or
+        intersection that happens to share the identifier. ``None`` (the
+        default) searches every category, as before.
         """
         ident = ident.strip().upper()
         hits: list = []
-        hits += self.vhf.get(ident, [])
-        hits += self.ndb.get(ident, [])
-        hits += self.waypoints.get(ident, [])
-        if ident in self.airports:
+        if kind in (None, "vhf"):
+            hits += self.vhf.get(ident, [])
+        if kind in (None, "ndb"):
+            hits += self.ndb.get(ident, [])
+        if kind in (None, "waypoint"):
+            hits += self.waypoints.get(ident, [])
+        if kind in (None, "airport") and ident in self.airports:
             hits.append(self.airports[ident])
         if near is not None:
             hits.sort(key=lambda e: great_circle_nm(e.pos, near))
         return hits
 
-    def nearest_fix(self, ident: str, ref: Point):
+    def nearest_fix(self, ident: str, ref: Point, *, kind: str | None = None):
         """The single closest entry matching ``ident`` to ``ref``, or ``None``.
 
         This is how ARINC procedure legs resolve a bare fix ident.
         """
-        hits = self.find(ident, near=ref)
+        hits = self.find(ident, near=ref, kind=kind)
         return hits[0] if hits else None
