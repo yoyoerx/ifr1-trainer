@@ -76,7 +76,7 @@ import os
 import sys
 import threading
 
-from navmath import Point, destination, great_circle_nm, initial_bearing, point_on_runway
+from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway
 
 import navdata
 import config as config_mod
@@ -747,6 +747,33 @@ def _next_layout(current: str, *, dual: bool) -> str:
     return cycle[(cycle.index(current) + 1) % len(cycle)]
 
 
+def _gps_obs_follows_nav1(w: World) -> bool:
+    return bool(w.gns.obs_active) and w.gns.cdi_source == "GPS"
+
+
+def _seed_nav1_from_gps_obs(w: World) -> None:
+    """Before a NAV1 CRS knob turn in GPS OBS mode, start from the course the
+    GPS is actually flying (and the GPS-slaved round head's card shows), not
+    from wherever the NAV1 knob was last left. OBS mode seeds its course from
+    the DTK (`GpsNav.toggle_obs`) and the keyboard -/= nudge it directly, so
+    without this the first click jumped the card from that course to the
+    stale knob value +/-1 instead of stepping it by one degree."""
+    if _gps_obs_follows_nav1(w):
+        w.radios.nav1.set_obs(norm360(w.gns.obs_course - w.magvar))
+
+
+def _sync_gps_obs_from_nav1(w: World) -> None:
+    """NAV1's CRS knob is the GNS's external OBS selector: while GPS-source
+    OBS mode is active, the GPS OBS course follows it. The knob/card is
+    MAGNETIC (`NavReceiver.obs_deg`) but `GpsNav.obs_course` is TRUE, so the
+    knob value is converted with ownship's variation first - handing the
+    magnetic number straight over put the GPS course (and so the round
+    head's card, the GNS's "OBS ###" readout and the CDI) off from what the
+    pilot dialed by the local variation (13 deg in the northeast)."""
+    if _gps_obs_follows_nav1(w):
+        w.gns.set_obs(norm360(w.radios.nav1.obs_deg + w.magvar))
+
+
 def _fms_bezel(w: World, key: str, gns=None) -> None:
     g = gns if gns is not None else w.gns
     if key == "CDI":
@@ -852,6 +879,9 @@ def route_event(ev, w: World) -> None:
         if "SWAP" in pressed:
             radio.swap()
         if shift:                                 # shift latched -> CRS (OBS card)
+            turned = m == Mode.NAV1 and bool(outer or inner)
+            if turned:
+                _seed_nav1_from_gps_obs(w)
             if outer:
                 radio.turn_obs(outer * 10)
             if inner:
@@ -862,8 +892,10 @@ def route_event(ev, w: World) -> None:
             # knob (NAV1's CRS selector) is that external selector, so it
             # also drives the GPS's own OBS course whenever GPS-source OBS
             # is active (NAV2's knob only ever sets its own VOR/ILS course).
-            if m == Mode.NAV1 and w.gns.obs_active and w.gns.cdi_source == "GPS":
-                w.gns.set_obs(radio.obs_deg)
+            # Only on an actual turn: a bare KNOB/SWAP press used to copy the
+            # stale knob value over the GPS OBS course too.
+            if turned:
+                _sync_gps_obs_from_nav1(w)
         else:
             if outer:
                 radio.tune(mhz=outer)
@@ -1190,6 +1222,29 @@ def _open_stack_plate(w: World, renderer, gns=None) -> None:
     threading.Thread(target=worker, daemon=True).start()
 
 
+_WIND_DIR_STEP, _WIND_KT_STEP = 10.0, 5.0
+
+
+def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
+    """SETTINGS tab wind +/-: one step on a 10 deg / 5 kt grid. The start is
+    snapped to the grid first - a winds-aloft profile interpolates to values
+    like 297/23, and stepping those by exactly 10/5 kept the readout off the
+    grid (307, 317, ...) for good."""
+    if key in ("wind_dir:+", "wind_dir:-"):
+        sgn = 1 if key.endswith("+") else -1
+        snapped = round(from_deg / _WIND_DIR_STEP) * _WIND_DIR_STEP
+        if snapped == from_deg or (snapped - from_deg) * sgn < 0:
+            snapped += sgn * _WIND_DIR_STEP
+        return norm360(snapped), kt
+    if key in ("wind_kt:+", "wind_kt:-"):
+        sgn = 1 if key.endswith("+") else -1
+        snapped = round(kt / _WIND_KT_STEP) * _WIND_KT_STEP
+        if snapped == kt or (snapped - kt) * sgn < 0:
+            snapped += sgn * _WIND_KT_STEP
+        return from_deg, max(0.0, snapped)
+    return from_deg, kt
+
+
 def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
     """MOUSEBUTTONDOWN routing for the `stack` layout - the only layout with
     any mouse surface. `Renderer._stack_layout` rebuilds `renderer._stack_hit`
@@ -1205,14 +1260,8 @@ def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
             ui["stack_tab"] = name.split(":", 1)[1]
         elif name.startswith("warp:"):
             ui["time_warp"] = int(name.split(":", 1)[1])
-        elif name == "wind_dir:+":
-            d, k = w.sim.current_wind(); w.sim.set_wind(d + 10, k)
-        elif name == "wind_dir:-":
-            d, k = w.sim.current_wind(); w.sim.set_wind(d - 10, k)
-        elif name == "wind_kt:+":
-            d, k = w.sim.current_wind(); w.sim.set_wind(d, max(0.0, k + 5))
-        elif name == "wind_kt:-":
-            d, k = w.sim.current_wind(); w.sim.set_wind(d, max(0.0, k - 5))
+        elif name.startswith("wind_"):
+            w.sim.set_wind(*_stepped_wind(*w.sim.current_wind(), name))
         elif name == "bug:hdg:+":
             w.ap.turn_heading_bug(5)
         elif name == "bug:hdg:-":
@@ -1489,9 +1538,9 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_0:
         w.ap.turn_vs_knob(1)
     elif k == pygame.K_o:
+        _seed_nav1_from_gps_obs(w)
         w.radios.nav1.turn_obs(1 if shift else -1)
-        if w.gns.obs_active and w.gns.cdi_source == "GPS":     # see the NAV1/CRS branch above
-            w.gns.set_obs(w.radios.nav1.obs_deg)
+        _sync_gps_obs_from_nav1(w)                             # see the NAV1/CRS branch above
     elif k == pygame.K_k:
         w.radios.nav2.turn_obs(-1)
     elif k == pygame.K_p:

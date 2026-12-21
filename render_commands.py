@@ -1362,7 +1362,8 @@ def gns_commands(x: float, y: float, w: float, h: float, gns, nav, own, panel,
     hint_y = row2_y + 26
     c.text("right knob: turn = page/field  press = CRSR", x + 6, hint_y, color=DIM)
     if getattr(gns, "obs_active", False):
-        obs_txt = f"OBS {getattr(gns, 'obs_course', 0.0):03.0f}"
+        # obs_course is TRUE; shown magnetic like the screen's own OBS readout
+        obs_txt = f"OBS {(getattr(gns, 'obs_course', 0.0) - magvar) % 360.0:03.0f}"
         c.text(obs_txt, x + w - 6, hint_y, color=AMBER, align=2)
 
     # -- modal dialog overlay, if one is open - drawn last, same z-order as

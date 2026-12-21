@@ -647,12 +647,13 @@ class Renderer:
         self._t("WIND (winds aloft at current altitude; +/- sets a uniform wind)"
                 if sc.wind_aloft else "WIND", rect.x, y, font=self.f_sm, color=DIM)
         y += 16
+        dir_txt, spd_txt = wind_readout(sc.wind_from_deg, sc.wind_kt)
         row = pygame.Rect(rect.x, y, rect.w, 22)
-        self._t(f"FROM {sc.wind_from_deg:03.0f} deg", row.x, row.y, font=self.f_md, color=TEXT)
+        self._t(f"FROM {dir_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_dir", y)
         y += 26
         row = pygame.Rect(rect.x, y, rect.w, 22)
-        self._t(f"SPEED {sc.wind_kt:.0f} kt", row.x, row.y, font=self.f_md, color=TEXT)
+        self._t(f"SPEED {spd_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_kt", y)
         y += 34
 
@@ -861,7 +862,8 @@ class Renderer:
         same as before this existed. NAV2 is unaffected - a second, always-
         independent VOR/LOC receiver, the way a second nav radio really is."""
         if getattr(sc.nav, "cdi_source", "GPS") == "GPS":
-            return instr.gps_nav_head(sc.nav, sc.panel), "GPS"
+            return instr.gps_nav_head(sc.nav, sc.panel,
+                                      getattr(sc.nav1_head, "obs_deg", 0.0)), "GPS"
         return sc.nav1_head, None
 
     def _nav2_view(self, sc: Scene):
@@ -873,7 +875,8 @@ class Renderer:
         g2 = sc.gns2
         if g2 is not None and sc.panel2 is not None:
             if getattr(g2.nav, "cdi_source", "GPS") == "GPS":
-                return instr.gps_nav_head(g2.nav, sc.panel2), "GPS"
+                return instr.gps_nav_head(g2.nav, sc.panel2,
+                                          getattr(sc.nav2_head, "obs_deg", 0.0)), "GPS"
         return sc.nav2_head, None
 
     def _unit2_scene(self, sc: Scene) -> Scene:
@@ -2053,7 +2056,10 @@ class Renderer:
             self._t(k, rx, y + 3, font=self.f_sm, color=DIM, center=True)
         self._t("outer: page group / field    inner: page / value", x0 + 6, y + 30,
                 font=self.f_sm, color=DIM)
-        obs = "OBS " + f"{sc.gns.obs_course:03.0f}" if getattr(sc.gns, "obs_active", False) else ""
+        # obs_course is TRUE; every other OBS readout (the GNS screen's own
+        # "OBS ###", the NAV1 card) is magnetic, so this one must be too
+        obs = (f"OBS {norm360(sc.gns.obs_course - sc.magvar):03.0f}"
+               if getattr(sc.gns, "obs_active", False) else "")
         if obs:
             self._t(obs, x0 + w - 6, y + 30, font=self.f_sm, color=AMBER, right=True)
 
@@ -2326,6 +2332,20 @@ def _needle(surf, cx, cy, ang_deg, length, color, width=2, back=0.0):
     hx = cx + length * math.sin(a); hy = cy - length * math.cos(a)
     tx = cx - back * math.sin(a); ty = cy + back * math.cos(a)
     pygame.draw.line(surf, color, (tx, ty), (hx, hy), width)
+
+
+def wind_readout(from_deg: float, kt: float) -> tuple[str, str]:
+    """(direction, speed) text for a wind readout, written the way winds are
+    reported: whole degrees TRUE (`--wind` and winds-aloft are both true, while
+    every course/heading elsewhere on the panel is magnetic, so the "T" keeps
+    the two from being misread as comparable), a north wind as 360 rather
+    than 000, and no direction at all for a calm wind. The value is rounded
+    before the 360 check so 359.6 reads 360, not 000."""
+    spd = int(round(max(0.0, kt)))
+    if spd == 0:
+        return "---", "CALM"
+    d = int(round(norm360(from_deg))) % 360
+    return f"{d or 360:03d}\u00b0T", f"{spd} kt"
 
 
 def _windowed_text(surf, cx, cy, text, font, color, r):

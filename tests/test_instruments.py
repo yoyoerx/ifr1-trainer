@@ -297,6 +297,17 @@ def test_gps_nav_head_invalid_with_no_active_leg():
     assert not gps_nav_head(nav, panel).valid
 
 
+def test_gps_nav_head_card_stays_on_the_obs_when_invalid():
+    """Like an untuned VOR head (F36): with no GPS course the card sits on
+    the pilot's OBS setting with the flag showing, rather than snapping north."""
+    nav = NavState(valid=False)
+    panel = compute_panel(Ownship(STN), nav)
+    nh = gps_nav_head(nav, panel, card_deg=245.0)
+    assert not nh.valid
+    assert nh.course_deg == 245.0 and nh.obs_deg == 245.0
+    assert gps_nav_head(nav, panel, card_deg=360.0).course_deg == 0.0
+
+
 # --------------------------------------------------------------------------- #
 # six_pack
 # --------------------------------------------------------------------------- #
