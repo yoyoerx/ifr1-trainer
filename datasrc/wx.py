@@ -11,13 +11,23 @@ Sources (public, no key required):
 
 * METAR / TAF -- the NWS Aviation Weather Center's Data API
   (``aviationweather.gov/api/data/...``), JSON format.
-* Winds / temperatures aloft -- the same API's ``windtemp`` endpoint, which
-  returns the raw fixed-width NWS "FD" text product (the same numbers printed
-  on a DUATS/1800wxbrief winds-aloft table). :func:`decode_fd_text` parses it
-  per the standard FD group encoding (ddff[tt], see NWS WSOM Ch. D-1): a
-  4-digit group is direction-tens + speed, +50/-50 on the direction tens
-  flags speeds >=100 kt; an optional 2-digit temperature follows, negative
-  unless explicitly signed (always true below 24 000 ft).
+* Winds / temperatures aloft -- a point forecast for one station from NOAA
+  model data. The NWS stopped issuing the coded "FB" (formerly "FD")
+  winds/temps-aloft tables for CONUS, Alaska and Hawaii on 2026-11-03, when
+  the NAM model they were built from was retired (NWS SCN 26-47); AWC's
+  ``windtemp`` endpoint no longer serves them. AWC's suggested replacement
+  is the GFA wind/temperature layer, which is graphical-only (no point or
+  text API). So the trainer now asks Open-Meteo's NOAA GFS/HRRR endpoint
+  (``api.open-meteo.com/v1/gfs``, free, no key, JSON) for wind, temperature
+  and geopotential height on standard pressure levels at the station's
+  lat/lon, and :func:`model_to_fb_levels` interpolates those to the familiar
+  FB altitudes (3000-39000 ft). The fetch keeps the next 24 hourly
+  forecasts, and :func:`load_winds_aloft_profile` flies the hour nearest
+  "now", so a cached fetch stays useful for a day.
+
+  :func:`decode_fd_text` / :func:`decode_fd_group` (the legacy FD/FB text
+  decoder, ddff[tt] groups per NWS WSOM Ch. D-1) are kept for reading an
+  archived or pasted table, but nothing fetches FD text any more.
 
 Nothing here runs in the trainer loop -- network access goes through
 ``_http_get`` / ``_http_get_text`` so tests can stub it, same convention as
@@ -27,7 +37,8 @@ CLI::
 
     python -m datasrc.wx metar KLNS KJFK
     python -m datasrc.wx taf KLNS
-    python -m datasrc.wx winds-aloft BOS --fcst 06
+    python -m datasrc.wx winds-aloft KBOS          # station resolved via nav data
+    python -m datasrc.wx winds-aloft KBOS --lat 42.36 --lon -71.01
     python -m datasrc.wx status
 """
 
@@ -36,6 +47,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 import re
 import sys
 import urllib.error
@@ -49,6 +61,7 @@ HTTP_TIMEOUT = 30
 STALE_AFTER_MIN = {"metar": 75, "taf": 6 * 60, "windtemp": 8 * 60}
 
 AWC_BASE = "https://aviationweather.gov/api/data/"
+OPEN_METEO_GFS_URL = "https://api.open-meteo.com/v1/gfs"
 
 
 class DataUnavailable(RuntimeError):
@@ -67,16 +80,16 @@ def _http_get_text(url: str, *, timeout: int = HTTP_TIMEOUT) -> str:
         if exc.code == 404:
             raise DataUnavailable(f"404 Not Found: {url}") from exc
         if exc.code == 400:
-            # AWC returns 400 (not 404) for a bad query param - e.g. an
-            # unrecognized winds-aloft `region` - with a JSON body like
-            # {"status":"error","error":"Invalid value for region"}. Surface
-            # that message (best-effort; fall back to the raw body/reason if
-            # it isn't the JSON shape expected) as a clean DataUnavailable
-            # instead of a raw traceback - `fetch_winds_aloft` adds the list
-            # of valid region codes on top of this.
+            # AWC and Open-Meteo both return 400 (not 404) for a bad query
+            # param, with a JSON body naming it: AWC uses
+            # {"status":"error","error":"..."}, Open-Meteo
+            # {"error":true,"reason":"..."}. Surface that message
+            # (best-effort; fall back to the raw body/reason if it isn't
+            # JSON) as a clean DataUnavailable instead of a raw traceback.
             body = exc.read().decode("utf-8", "replace")
             try:
-                detail = json.loads(body).get("error", body)
+                j = json.loads(body)
+                detail = j.get("reason") or j.get("error", body)
             except (json.JSONDecodeError, AttributeError):
                 detail = body or exc.reason
             raise DataUnavailable(f"400 Bad Request: {url} ({detail})") from exc
@@ -256,36 +269,159 @@ def fetch_taf(idents: list[str], *, get_text=_http_get_text) -> list[Taf]:
     return [Taf.from_json(d) for d in data]
 
 
-# The 6 CONUS FD regions AWC's windtemp endpoint actually accepts, each named
-# for a representative station - not a real station/airport ident itself (a
-# common mix-up: `BWI`, `KBOS`, etc. are airports, not regions). Confirmed
-# live against the API rather than found in any AWC doc.
-FD_REGIONS = ("bos", "mia", "chi", "dfw", "slc", "sfo")
+# --------------------------------------------------------------------------- #
+# winds / temps aloft: model point forecast (replaces the retired FB tables)  #
+# --------------------------------------------------------------------------- #
+# Standard pressure levels requested from the model, surface to ~45 000 ft.
+# Enough of them that linear interpolation to the FB altitudes stays within a
+# few hundred feet of a real model level all the way up.
+MODEL_PRESSURE_LEVELS_HPA = (1000, 975, 950, 925, 900, 850, 800, 750, 700, 650,
+                             600, 550, 500, 450, 400, 350, 300, 250, 200, 150)
+WINDS_ALOFT_HOURS = 24        # hourly forecasts kept per fetch
+FB_TRANSITION_FT = 18000      # FB levels at/above this are flight levels (pressure altitude)
+FB_MIN_AGL_FT = 1500          # FB omits a level within 1500 ft of the station's elevation
+_M_TO_FT = 3.28084
 
 
-def fetch_winds_aloft(region: str, *, fcst: str = "06",
-                       get_text=_http_get_text) -> list[WindsAloftStation]:
-    # AWC's API rejects an uppercase `region` outright ({"status":"error",
-    # "error":"Invalid value for region"}, HTTP 400) even though every other
-    # AWC endpoint (metar/taf) is case-insensitive and the CLI/README document
-    # region codes in upper case (`BOS`, `MIA`, ...) - lower-case only for the
-    # request URL; `region` everywhere else here (cache keys, messages) stays
-    # whatever case the caller passed / `.upper()`'d, unaffected.
-    url = AWC_BASE + f"windtemp?region={urllib.parse.quote(region.lower())}&fcst={fcst}&level=low"
+def pressure_altitude_ft(hpa: float) -> float:
+    """ISA pressure altitude (ft) of a pressure level - what a flight level
+    means. Valid through the tropopause and a little above (FL390 and up is
+    within ~0.1 % of the stratospheric formula), which covers every FB level."""
+    return 145366.45 * (1.0 - (hpa / 1013.25) ** 0.190284)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelLevel:
+    """One model pressure level at the station: its height MSL (from
+    geopotential height), wind (meteorological FROM, degrees true) and
+    temperature."""
+    hpa: float
+    height_ft: float
+    from_deg: float
+    kt: float
+    temp_c: float | None = None
+
+
+def _uv(from_deg: float, kt: float) -> tuple[float, float]:
+    r = math.radians(from_deg)
+    return kt * math.sin(r), kt * math.cos(r)
+
+
+def model_to_fb_levels(levels: list[ModelLevel], *, ground_ft: float = 0.0,
+                       fb_levels: tuple[int, ...] | None = None
+                       ) -> list[tuple[int, float, float, float | None]]:
+    """Interpolate model pressure levels to the classic FB table altitudes.
+
+    Returns ``(alt_ft, from_deg, kt, temp_c)`` rows - the same shape
+    :func:`decode_fd_text` produced, so :meth:`windsaloft.WindsAloftProfile.from_fd_levels`
+    takes either. As on the old FB table, levels below 18 000 ft are feet
+    MSL (matched against each model level's geopotential height) and levels
+    from 18 000 up are flight levels (matched against each pressure level's
+    standard pressure altitude). A level within 1500 ft of ``ground_ft`` is
+    left out, as the FB table did. Wind is interpolated through its u/v
+    components so 350 and 010 blend through 360, not 180. Pure - no I/O.
+    """
+    fb_levels = FD_LEVELS if fb_levels is None else fb_levels
+    out: list[tuple[int, float, float, float | None]] = []
+    for alt in fb_levels:
+        if alt < ground_ft + FB_MIN_AGL_FT:
+            continue
+        if alt >= FB_TRANSITION_FT:
+            keyed = sorted(((pressure_altitude_ft(lv.hpa), lv) for lv in levels),
+                           key=lambda t: t[0])
+        else:
+            keyed = sorted(((lv.height_ft, lv) for lv in levels), key=lambda t: t[0])
+        for (h0, lo), (h1, hi) in zip(keyed, keyed[1:]):
+            if h0 <= alt <= h1:
+                f = 0.0 if h1 == h0 else (alt - h0) / (h1 - h0)
+                u0, v0 = _uv(lo.from_deg, lo.kt)
+                u1, v1 = _uv(hi.from_deg, hi.kt)
+                u, v = u0 + (u1 - u0) * f, v0 + (v1 - v0) * f
+                kt = math.hypot(u, v)
+                from_deg = (math.degrees(math.atan2(u, v)) % 360.0) if kt > 1e-9 else lo.from_deg
+                temp = None
+                if lo.temp_c is not None and hi.temp_c is not None:
+                    temp = lo.temp_c + (hi.temp_c - lo.temp_c) * f
+                out.append((alt, round(from_deg, 1), round(kt, 1),
+                            None if temp is None else round(temp, 1)))
+                break
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class WindsAloftForecast:
+    """An hourly winds/temps-aloft point forecast for one station."""
+    station: str
+    lat: float
+    lon: float
+    elevation_ft: float
+    # one (valid time ISO-8601 UTC, FB rows) pair per forecast hour, in time order
+    hours: tuple[tuple[str, tuple[tuple[int, float, float, float | None], ...]], ...]
+    source: str = "NOAA GFS/HRRR via Open-Meteo"
+
+
+def winds_aloft_url(lat: float, lon: float, *, hours: int = WINDS_ALOFT_HOURS,
+                    model: str | None = None) -> str:
+    hourly = ",".join(f"{var}_{p}hPa" for p in MODEL_PRESSURE_LEVELS_HPA
+                      for var in ("wind_speed", "wind_direction", "temperature",
+                                  "geopotential_height"))
+    q = {"latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "hourly": hourly,
+         "wind_speed_unit": "kn", "temperature_unit": "celsius",
+         "timeformat": "unixtime", "timezone": "GMT",
+         "past_hours": "1", "forecast_hours": str(int(hours))}
+    if model:
+        q["models"] = model
+    return OPEN_METEO_GFS_URL + "?" + urllib.parse.urlencode(q, safe=",")
+
+
+def parse_winds_aloft_json(station: str, lat: float, lon: float, text: str
+                           ) -> WindsAloftForecast:
+    """Decode an Open-Meteo pressure-level response into FB rows per hour."""
     try:
-        text = get_text(url)
-    except DataUnavailable as exc:
-        # Most likely cause of a fetch failure here specifically (as opposed
-        # to metar/taf) is an invalid `region` - add the known-good list to
-        # whatever `_http_get_text` already raised (AWC's own error text,
-        # when it gave one) rather than leaving the pilot to guess.
-        raise DataUnavailable(
-            f"{exc} - region must be one of: {', '.join(r.upper() for r in FD_REGIONS)}"
-        ) from exc
-    stations = decode_fd_text(text)
-    if not stations:
-        raise DataUnavailable(f"no winds-aloft data parsed for region {region} fcst {fcst}")
-    return stations
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise DataUnavailable(f"winds aloft for {station}: response is not JSON ({exc})") from exc
+    hourly = data.get("hourly") or {}
+    times = hourly.get("time") or []
+    elev_m = data.get("elevation")
+    ground_ft = float(elev_m) * _M_TO_FT if isinstance(elev_m, (int, float)) else 0.0
+
+    def col(var: str, p: int) -> list:
+        return hourly.get(f"{var}_{p}hPa") or []
+
+    cols = {p: (col("geopotential_height", p), col("wind_direction", p),
+                col("wind_speed", p), col("temperature", p))
+            for p in MODEL_PRESSURE_LEVELS_HPA}
+    hours = []
+    for i, t in enumerate(times):
+        mlevels = []
+        for p, (gh, wd, ws, tc) in cols.items():
+            try:
+                h, d, k = gh[i], wd[i], ws[i]
+            except IndexError:
+                continue
+            if h is None or d is None or k is None:
+                continue
+            temp = tc[i] if i < len(tc) else None
+            mlevels.append(ModelLevel(float(p), float(h) * _M_TO_FT, float(d), float(k),
+                                      None if temp is None else float(temp)))
+        rows = model_to_fb_levels(mlevels, ground_ft=ground_ft)
+        if rows:
+            valid = dt.datetime.fromtimestamp(int(t), dt.timezone.utc).isoformat()
+            hours.append((valid, tuple(rows)))
+    if not hours:
+        raise DataUnavailable(f"no winds-aloft data in the model response for {station}")
+    return WindsAloftForecast(station.upper(), float(lat), float(lon), round(ground_ft),
+                              tuple(hours))
+
+
+def fetch_winds_aloft(station: str, lat: float, lon: float, *,
+                      hours: int = WINDS_ALOFT_HOURS, model: str | None = None,
+                      get_text=_http_get_text) -> WindsAloftForecast:
+    """Fetch an hourly winds/temps-aloft point forecast for ``station`` at
+    ``lat``/``lon`` (the station ident is only a label/cache key here)."""
+    return parse_winds_aloft_json(station, lat, lon,
+                                  get_text(winds_aloft_url(lat, lon, hours=hours, model=model)))
 
 
 # --------------------------------------------------------------------------- #
@@ -361,28 +497,56 @@ def fetch_and_cache_taf(root: Path, idents: list[str], *, get_text=None) -> list
     return reports
 
 
-def fetch_and_cache_winds_aloft(root: Path, region: str, *, fcst: str = "06",
-                                get_text=None) -> list[WindsAloftStation]:
-    """Fetch + cache an FD winds/temps-aloft forecast for one region."""
-    stations = fetch_winds_aloft(region, fcst=fcst, get_text=get_text or _http_get_text)
-    _cache(root, "windtemp", region.upper(),
-          {"region": region.upper(), "fcst": fcst,
-           "stations": [{"ident": s.ident, "levels": list(s.levels)} for s in stations]})
-    return stations
+def fetch_and_cache_winds_aloft(root: Path, station: str, lat: float, lon: float, *,
+                                hours: int = WINDS_ALOFT_HOURS, model: str | None = None,
+                                get_text=None) -> WindsAloftForecast:
+    """Fetch + cache an hourly winds/temps-aloft forecast for one station."""
+    fc = fetch_winds_aloft(station, lat, lon, hours=hours, model=model,
+                           get_text=get_text or _http_get_text)
+    _cache(root, "windtemp", fc.station,
+           {"station": fc.station, "lat": fc.lat, "lon": fc.lon,
+            "elevation_ft": fc.elevation_ft, "source": fc.source, "model": model or "",
+            "hours": [{"valid": v, "levels": [list(r) for r in rows]} for v, rows in fc.hours]})
+    return fc
 
 
-def load_winds_aloft_profile(root: Path, region: str, station: str):
+def select_winds_aloft_hour(payload: dict, *, on: dt.datetime | None = None
+                            ) -> tuple[str, list] | None:
+    """The cached forecast hour nearest ``on`` (default now) as
+    ``(valid_iso, rows)``, or ``None`` if the payload has no hours (e.g. a
+    cache file left over from the retired FD-table fetch)."""
+    hours = payload.get("hours") or []
+    if not hours:
+        return None
+    on = on or dt.datetime.now(dt.timezone.utc)
+    best = min(hours, key=lambda h: abs((dt.datetime.fromisoformat(h["valid"]) - on)
+                                        .total_seconds()))
+    return best["valid"], best.get("levels", [])
+
+
+def load_winds_aloft_profile(root: Path, station: str, *, on: dt.datetime | None = None):
     """Bridge a cached winds-aloft fetch to a :class:`windsaloft.WindsAloftProfile`
-    for one station, or ``None`` if nothing cached / the station isn't in it."""
+    for the forecast hour nearest ``on`` (default now), or ``None`` if nothing
+    usable is cached for ``station``."""
     from windsaloft import WindsAloftProfile
-    payload = load_latest(root, "windtemp", region.upper())
+    payload = load_latest(root, "windtemp", station.upper())
     if payload is None:
         return None
-    for row in payload.get("stations", []):
-        if row.get("ident", "").upper() == station.upper():
-            return WindsAloftProfile.from_fd_levels(
-                [tuple(lv) for lv in row.get("levels", [])])
-    return None
+    picked = select_winds_aloft_hour(payload, on=on)
+    if picked is None:
+        return None
+    return WindsAloftProfile.from_fd_levels([tuple(lv) for lv in picked[1]])
+
+
+def resolve_station_position(ident: str, *, data_dir: Path | None = None
+                             ) -> tuple[float, float] | None:
+    """Look ``ident`` up in the cached FAA nav data (airport, VOR, NDB or
+    fix) and return its ``(lat, lon)``, or ``None``. Reads the local CIFP
+    cache only - no network."""
+    import navdata
+    db = navdata.load(data_dir=data_dir, comms=False)
+    hit = db.airport(ident.upper()) or next(iter(db.find(ident)), None)
+    return None if hit is None else (hit.pos.lat, hit.pos.lon)
 
 
 # --------------------------------------------------------------------------- #
@@ -410,17 +574,35 @@ def _cmd_taf(root: Path, idents: list[str]) -> int:
     return 0
 
 
-def _cmd_winds_aloft(root: Path, region: str, fcst: str) -> int:
+def _cmd_winds_aloft(root: Path, station: str, lat: float | None, lon: float | None,
+                     model: str | None) -> int:
+    if (lat is None) != (lon is None):
+        print("give both --lat and --lon, or neither", file=sys.stderr)
+        return 2
+    if lat is None:
+        try:
+            pos = resolve_station_position(station, data_dir=root)
+        except FileNotFoundError as exc:
+            print(f"cannot look up {station}: {exc}\n"
+                  f"(or pass its position: --lat LAT --lon LON)", file=sys.stderr)
+            return 2
+        if pos is None:
+            print(f"{station} is not in the cached nav data - pass --lat LAT --lon LON",
+                  file=sys.stderr)
+            return 2
+        lat, lon = pos
     try:
-        stations = fetch_and_cache_winds_aloft(root, region, fcst=fcst)
+        fc = fetch_and_cache_winds_aloft(root, station, lat, lon, model=model)
     except DataUnavailable as exc:
         print(f"unavailable: {exc}", file=sys.stderr)
         return 2
-    for s in stations:
-        parts = ", ".join(
-            f"{alt}ft {d:03.0f}@{k:02.0f}" + (f" {t:+.0f}C" if t is not None else "")
-            for alt, d, k, t in s.levels if d is not None)
-        print(f"{s.ident}: {parts}")
+    valid, rows = select_winds_aloft_hour(
+        {"hours": [{"valid": v, "levels": r} for v, r in fc.hours]})
+    print(f"{fc.station} ({fc.lat:.2f}, {fc.lon:.2f}, elev {fc.elevation_ft:.0f} ft) "
+          f"- {fc.source}, {len(fc.hours)} hourly forecasts cached")
+    print(f"valid {valid}:")
+    for alt, d, k, t in rows:
+        print(f"  {alt:>5} ft  {d:03.0f}@{k:02.0f}" + (f" {t:+.0f}C" if t is not None else ""))
     return 0
 
 
@@ -458,12 +640,15 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("taf", help="fetch + cache current TAFs")
     t.add_argument("idents", nargs="+", help="ICAO station idents")
 
-    w = sub.add_parser("winds-aloft", help="fetch + cache an FD winds/temps-aloft forecast")
-    w.add_argument("region", help="NWS FD region code - one of: "
-                   + ", ".join(r.upper() for r in FD_REGIONS)
-                   + " (a region, not a station/airport ident)")
-    w.add_argument("--fcst", default="06", choices=("06", "12", "24"),
-                   help="forecast period (default: 06)")
+    w = sub.add_parser("winds-aloft",
+                       help="fetch + cache an hourly winds/temps-aloft point forecast")
+    w.add_argument("station", help="airport/navaid ident, e.g. KBOS or BOS - its position "
+                   "comes from the cached FAA nav data unless --lat/--lon are given")
+    w.add_argument("--lat", type=float, default=None, help="station latitude (deg N)")
+    w.add_argument("--lon", type=float, default=None, help="station longitude (deg E, west negative)")
+    w.add_argument("--model", default=None,
+                   help="Open-Meteo model id to force (default: its best NOAA blend, "
+                        "HRRR near-term then GFS)")
 
     sub.add_parser("status", help="report what weather is cached and how stale")
 
@@ -475,7 +660,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "taf":
         return _cmd_taf(root, args.idents)
     if args.cmd == "winds-aloft":
-        return _cmd_winds_aloft(root, args.region, args.fcst)
+        return _cmd_winds_aloft(root, args.station, args.lat, args.lon, args.model)
     if args.cmd == "status":
         return _cmd_status(root)
     return 1

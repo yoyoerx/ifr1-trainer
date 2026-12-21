@@ -42,8 +42,8 @@ DEFAULTS: dict[str, object] = {
     "approach": "",       # "ICAO IDENT [TRANSITION]" - loads a CIFP approach
     "wind": "",
     "winds_aloft": "",    # "ALT:DIR/SPD[/TEMPC] ..." - overrides "wind" when set
-    "wx_region": "",      # NWS FD region (e.g. BOS) to pull a cached winds-aloft fetch from
-    "wx_station": "",     # station within wx_region to read the profile for
+    "wx_region": "",      # obsolete (NWS FB regional tables retired 2026-11-03); ignored
+    "wx_station": "",     # airport/navaid whose cached winds-aloft forecast to fly with
     "wx_auto_refresh": False,   # background METAR/TAF/winds-aloft refresh (see wx_auto.py)
     "wx_metar_minutes": 20.0,
     "wx_taf_minutes": 60.0,
