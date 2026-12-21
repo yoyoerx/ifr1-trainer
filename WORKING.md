@@ -214,6 +214,79 @@ Pilot-selectable intercept angle (R9), control-wheel steering, yaw damper: not w
 
 ## Done log
 
+- **2026-09-24** — F78: moving map declutter + real symbols (requested
+  directly: too many small airports cluttering a PVD->KJFK route).
+  Checked the real Pilot's Guide's Map Setup page (p.35-36, a real
+  documented feature: Large/Medium/Small airport classes, separate VOR/
+  NDB groups, per-category range limits). Added `Airport.size_class`,
+  reworked `main._nearby()` to range-cap by size class and include NDBs
+  (previously `ndb=False` - never shown at all) and VOR-DME/VORTAC
+  navaids, and added real symbol-drawing (`_draw_airport_symbol`,
+  `_draw_vor_symbol` compass-rose hexagon, `_draw_ndb_symbol` ring)
+  replacing the uniform dot. 1059 tests pass.
+
+- **2026-09-24** — F77: the Flight Plan page never scrolled past its
+  first screenful (reported directly: `--plan "KBOS PVD KJFK" --approach
+  "KJFK I22R"`, a 15-waypoint plan on the 530W's ~11-row screen - the
+  whole approach was unreachable). `render._draw_fpl` always drew
+  `wps[:cap]`; now scrolls a `top` offset to keep the cursor centred in
+  the visible window (same fix the NRST list page already had for the
+  identical bug). 1056 tests pass.
+
+- **2026-09-23** — F76: broadened the F74/F75 validation sweep beyond ILS
+  to every approach type (RNAV/GPS, RNP, LOC-only, VOR, LDA - ~90
+  approaches across ~50 major airports). Found KIND's RNP approach
+  H05LZ steering ~35° off its own course onto RW05L's unrelated,
+  separate ILS - `GpsNav._approach_vloc_freq`'s "runway -> its ILS"
+  auto-tune fired for any approach type landing on an ILS-equipped
+  runway, not just the loaded ILS itself. Gated it to the ILS/LOC/
+  LDA/SDF route-type family; RNAV/RNP/VOR/NDB approaches no longer
+  auto-tune an unrelated ILS at all. Several other large excursions the
+  broadened sweep surfaced (KIND H32-Z, KMDW H22LX, KEWR H29-Z, KRSW
+  S24, KPDX VOR-A) were traced individually and are not bugs - real
+  large course changes on offset/curved-final approaches, or the
+  validation script's own simplified FAF/MAP-adjacency assumption not
+  holding for procedures with extra legs. 1055 tests pass.
+
+- **2026-09-23** — F75: a randomized closed-loop validation sweep of ILS
+  approaches at major-metro airports (requested directly, follow-up to
+  F74) found one more real bug: KIAD ILS 19L swung ~172° off course at
+  the CDI's GPS->VLOC switch. Root cause distinct from F74 - KIAD's
+  110.1 is shared between the two ENDS of the same runway (ISGC/RW19L
+  and IIAD/RW01R, exact reciprocals, standard FAA practice), which are
+  too close to geometry to disambiguate reliably; ordinary track noise
+  flipped the pick mid-approach. Fixed by threading `GpsNav.
+  approach_ref` through as a `prefer_ident` hint into
+  `RadioReceiver.resolve`/`RadioStack.resolve`, so the GNS's own known
+  station always wins over a closer/marginally-better-aligned
+  reciprocal-end station. A 28-approach sweep (8 + a follow-up 20)
+  across major airports nationwide is clean after the fix. 1054 tests
+  pass.
+
+- **2026-09-23** — F74: KJFK ILS/LOC 22R playtest report ("aircraft way
+  right chasing the needle, then shoots way left"), reproduced headlessly
+  with a real closed-loop `World`/`SimModel` run rather than guessed at.
+  Two bugs, both firing at the GPS->VLOC CDI auto-switch near the FAF: (1)
+  `radios.py`'s station-resolve picked a course-less navdata duplicate /
+  the wrong same-frequency parallel-runway localizer (KJFK's 109.5 serves
+  both 22R and 04R) by raw nearest-distance - now ranks by
+  (has-course-data, beam-alignment error, distance); (2)
+  `autopilot.py`'s coupler fully reset (zeroing wind trim, restarting the
+  capture timeline) on any CDI-source label change, not just a genuine
+  lateral-mode change - now only resets fully on a real mode change or a
+  far-off-centre new reading. Fixed `xtk` holds within ~0.02 nm through
+  the switch and to the MAP now, vs. the wild swing before. 1051 tests
+  pass.
+
+- **2026-09-23** — F73: cancelling an active Direct-To used a bare CLR
+  press (F14's approximation) instead of the Pilot's Guide's documented
+  DCT > MENU > "Cancel Direct-To NAV?" > ENT (sec.3 pp.47-48). Added
+  `GpsNav._dto_menu`/`_apply_dto_menu` (the Direct-to Options pop-up,
+  reusing the existing `FplMenu` machinery) and `render._dto_menu_page`;
+  dropped the CLR shortcut. Keyboard `X` (MNU) now reaches this menu while
+  the DTO dialog has the keyboard (`main._on_key` previously swallowed
+  every unhandled key there). 1047 tests pass.
+
 - **2026-09-20/21** — `faa2xp/` built and installed (see the side-project
   section above): FAA CIFP -> X-Plane 12 `Custom Data`, reversible. F48 fixed a
   trainer CIFP parser bug found on the way (letter-category localizers dropped).

@@ -246,6 +246,163 @@ def test_localizer_only_received_inside_its_beam():
     assert not n.tuned
 
 
+def test_resolve_prefers_the_full_ils_record_over_a_courseless_duplicate():
+    """F74 (playtest, KJFK ILS/LOC 22R): an airport's ILS can legitimately
+    appear twice under the same ident+frequency - once as the real Section
+    P.I precision-approach record (course + runway), once as a plain
+    Section D navaid-directory duplicate of the same transmitter with no
+    course data at all. Picking by raw nearest-distance let the course-less
+    duplicate win purely because it happened to sit closer; `resolve` then
+    had to guess a runway pairing from the duplicate's own (not the real
+    antenna's) position, which resolved to the wrong runway's course
+    entirely - the autopilot then steered onto a nonsensical course the
+    instant the CDI auto-switched to VLOC near the FAF. The complete record
+    must always win, even when the duplicate is closer."""
+    rwy_thr = Point(40.00, -74.00)
+    brg = 220.0
+    real_antenna = destination(rwy_thr, brg, 1.4)
+    d = NavDatabase(source="test")
+    apt = Airport("KDUP", Point(40.0, -73.98), elev_ft=100, magvar_deg=-12.0)
+    apt.runways["RW22"] = Runway("RW22", rwy_thr, brg, length_ft=7000)
+    d.add_airport(apt)
+    # the real Section P.I record - correct course, but placed FARTHER away
+    d.add_vhf(VhfNavaid("IDUP", real_antenna, 109.90, nav_class="ILSW",
+                        loc_bearing_deg=brg, runway_ident="RW22", airport_ident="KDUP"))
+    # a course-less Section D duplicate of the same ident+frequency, placed
+    # CLOSER to the test point than the real antenna - nothing to disambiguate
+    # it from the real one except the missing course data
+    stub_pos = destination(rwy_thr, reciprocal(brg), 5.5)   # near the aircraft below
+    d.add_vhf(VhfNavaid("IDUP", stub_pos, 109.90, nav_class="ITW"))
+
+    n = NavReceiver(active_mhz=109.90)
+    on_course = destination(rwy_thr, reciprocal(brg), 6.0)   # established on final
+    n.resolve(d, on_course)
+    assert n.is_localizer
+    assert n.loc_course_deg == pytest.approx(220.0)         # the real record's course
+    assert n._station.runway_ident == "RW22"
+
+
+def test_resolve_disambiguates_parallel_runways_sharing_a_frequency():
+    """F74: real airports legitimately reuse one ILS frequency between two
+    runways whose beams point in different directions (never simultaneously
+    receivable in reality, since the beams don't overlap where it matters -
+    e.g. KJFK's 109.5 serves both 22R's course 221 and 04R's course 44). The
+    front-or-back beam cone used to decide *receivability* is deliberately
+    generous per station (it has to admit a genuine back-course approach),
+    so both can independently pass it - `resolve` must still prefer whichever
+    one the aircraft is actually established on, not whichever antenna is a
+    few tenths of a mile closer."""
+    d = NavDatabase(source="test")
+    apt = Airport("KPAR", Point(40.0, -74.0), elev_ft=100, magvar_deg=0.0)
+    # runway A: course 220, antenna near the aircraft's position below
+    thrA = Point(40.00, -74.00)
+    antA = destination(thrA, 220.0, 1.4)
+    apt.runways["RW22"] = Runway("RW22", thrA, 220.0, length_ft=7000)
+    # runway B: a parallel/crossing runway, course ~40 (near A's reciprocal),
+    # antenna placed CLOSER to the test aircraft than A's real antenna
+    thrB = Point(40.02, -74.05)
+    antB = destination(thrB, 40.0, 0.3)
+    apt.runways["RW04"] = Runway("RW04", thrB, 40.0, length_ft=7000)
+    d.add_airport(apt)
+    d.add_vhf(VhfNavaid("IPAR", antA, 109.70, nav_class="ILSW",
+                        loc_bearing_deg=220.0, runway_ident="RW22", airport_ident="KPAR"))
+    d.add_vhf(VhfNavaid("IPAR", antB, 109.70, nav_class="ILSW",
+                        loc_bearing_deg=40.0, runway_ident="RW04", airport_ident="KPAR"))
+
+    n = NavReceiver(active_mhz=109.70)
+    # established on RW22's final, well aligned with A's front course
+    on_a = destination(thrA, reciprocal(220.0), 6.0)
+    n.resolve(d, on_a)
+    assert n.is_localizer and n.loc_course_deg == pytest.approx(220.0)
+    assert n._station.runway_ident == "RW22"
+
+
+def test_resolve_prefers_the_full_ils_record_at_a_second_real_airport():
+    """F74, second real-data confirmation: the course-less-duplicate pattern
+    isn't a KJFK oddity - a scan of the loaded FAA CIFP+NASR data found it
+    at 116 different airports (essentially every major ILS field). This one
+    is KYIP (Willow Run, MI) RW23: a real Section P.I record (ident ILSW,
+    109.5, course 232.7) and a course-less Section D duplicate that happens
+    to share the same literal ident ("ILSW" is both the class-code-like
+    string used elsewhere in this file for a *different* airport's stub and,
+    coincidentally, KYIP's actual assigned ILS identifier). Numbers are the
+    real published ones (not synthesised), reproduced via the synthetic
+    fixture pattern the rest of this file uses rather than a live
+    `navdata.load()` call, since the fetched FAA data isn't available in
+    every environment this suite runs in."""
+    d = NavDatabase(source="test")
+    apt = Airport("KYIP", Point(42.240275, -83.531461), elev_ft=707, magvar_deg=-6.0)
+    apt.runways["RW23"] = Runway("RW23", Point(42.244817, -83.519575), 233.0, length_ft=7543)
+    d.add_airport(apt)
+    # the real Section P.I record for RW23
+    d.add_vhf(VhfNavaid("ILSW", Point(42.228722, -83.542567), 109.5, nav_class="ILSW",
+                        loc_bearing_deg=232.7, runway_ident="RW23", airport_ident="KYIP"))
+    # the real course-less Section D duplicate, same ident+frequency,
+    # positioned closer to the approach path than the real antenna
+    d.add_vhf(VhfNavaid("ILSW", Point(42.245803, -83.515864), 109.5, nav_class="ITW"))
+
+    n = NavReceiver(active_mhz=109.5)
+    on_course = destination(Point(42.244817, -83.519575), reciprocal(232.7), 6.0)
+    n.resolve(d, on_course)
+    assert n.is_localizer
+    assert n.loc_course_deg == pytest.approx(232.7)          # the real record's course
+    assert n._station.runway_ident == "RW23"
+
+
+def test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair():
+    """F75 (validation sweep: random approaches at major-metro airports,
+    KIAD ILS 19L flagged a ~172 deg autopilot heading swing). The most
+    common real-world frequency-sharing case isn't F74's parallel-runway
+    oddity - it's one frequency shared between the two ENDS of the SAME
+    runway (a standard, intentional FAA setup; only one end is ever really
+    "on the air" at a time in reality, which this trainer's static navdata
+    doesn't model). Real KIAD 110.1 numbers: ISGC (RW19L, course 190.7) and
+    IIAD (RW01R, course 10.7, its exact reciprocal) sit almost exactly on
+    the same physical line, so beam-alignment error alone can't reliably
+    tell them apart - ordinary wind-drift noise in the aircraft's track was
+    enough to make IIAD read (very slightly) better-aligned AND closer
+    mid-approach, snapping the CDI onto the reciprocal course outright.
+    Real geometry can't fully resolve this; what actually disambiguates it
+    is the GNS's own knowledge of which station it staged the frequency
+    for (`GpsNav.approach_ref`), threaded through as `prefer_ident` - that
+    must win outright even when the other candidate is closer and (very
+    slightly) better aligned."""
+    d = NavDatabase(source="test")
+    apt = Airport("KIAD", Point(38.94, -77.44), elev_ft=313, magvar_deg=-10.0)
+    apt.runways["RW19L"] = Runway("RW19L", Point(38.955331, -77.435975), 191.0, length_ft=11500)
+    apt.runways["RW01R"] = Runway("RW01R", Point(38.923756, -77.436447), 11.0, length_ft=11500)
+    d.add_airport(apt)
+    d.add_vhf(VhfNavaid("ISGC", Point(38.919947, -77.436506), 110.1, nav_class="ILSW",
+                        loc_bearing_deg=190.7, runway_ident="RW19L", airport_ident="KIAD"))
+    d.add_vhf(VhfNavaid("IIAD", Point(38.958575, -77.435925), 110.1, nav_class="ILSW",
+                        loc_bearing_deg=10.7, runway_ident="RW01R", airport_ident="KIAD"))
+
+    # ~9nm out on 19L's final, nudged 0.05nm off the exact centreline (the
+    # kind of ordinary track noise a real crosswind-corrected approach has)
+    # - just enough for IIAD to read very slightly better-aligned AND closer
+    # than ISGC, flipping the pick to the wrong (reciprocal) station without
+    # a hint. `bearing_deg` is magnetic (navdata/model.py); navmath's
+    # destination()/reciprocal() work in true, hence the magvar conversion.
+    true_course = norm360(191.0 - 10.0)              # magnetic runway heading -> true (magvar -10)
+    base = destination(Point(38.955331, -77.435975), reciprocal(true_course), 9.0)
+    on_19l_final = destination(base, norm360(true_course + 90.0), 0.05)
+
+    unhinted = NavReceiver(active_mhz=110.1)
+    unhinted.resolve(d, on_19l_final)
+    assert unhinted._station.ident == "IIAD"                 # the (wrong) geometry-only pick
+
+    hinted = NavReceiver(active_mhz=110.1)
+    hinted.resolve(d, on_19l_final, prefer_ident="ISGC")
+    assert hinted._station.ident == "ISGC"                   # the GNS-expected station wins
+    assert hinted.loc_course_deg == pytest.approx(190.7)
+
+    # once locked onto the expected station, later hysteresis re-resolves
+    # (e.g. the aircraft moving further) must not un-pick it either
+    closer_still = destination(Point(38.955331, -77.435975), reciprocal(true_course), 6.0)
+    hinted.resolve(d, closer_still, prefer_ident="ISGC")
+    assert hinted._station.ident == "ISGC"
+
+
 # --------------------------------------------------------------------------- #
 # transponder
 # --------------------------------------------------------------------------- #

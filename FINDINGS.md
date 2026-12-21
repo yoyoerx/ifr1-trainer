@@ -191,6 +191,12 @@ the hardware — cancels Direct-To / resumes the nearest leg, deletes the
 selected Flight Plan or Catalog row, or backs out to Default NAV depending on
 context, same as the IFR-1's CLR key.
 
+**Superseded by F73:** the "cancels Direct-To" part of this was wrong - the
+Pilot's Guide has no bare-CLR shortcut for that; it's MENU > "Cancel
+Direct-To NAV?" > ENT. `C` still sends a plain CLR event (correct for
+everything else this finding covers), it just no longer cancels an active
+Direct-To on its own.
+
 ### F15 — GNS 530 bezel legend missing VNAV; GNS 430 legend on the wrong cutouts
 Playtest round 3: the 530's bottom softkey row is 6 keys (CDI/OBS/MSG/FPL/
 VNAV/PROC); the legend loop only had 5 `fx` positions, so VNAV was never
@@ -1540,6 +1546,244 @@ the Kollsman setting in its window) - the barometric setting (`sc.baro_inhg`, ed
 genuinely reachable nowhere on that layout. Added as a fourth row in `_stack_hdg_actuals`, the existing
 actual-HDG/IAS/ALT readout beside the heading indicator - exactly where suggested, and the same "actual value,
 read-only" placement convention that panel already uses.
+
+### F73 - Cancelling Direct-To used a bare CLR press instead of the documented MENU path
+
+Playtest review: F14 (playtest round 3) added a bare `CLR` press as a shortcut to cancel an
+active Direct-To, justified as "matching the hardware." Pulling the actual Pilot's Guide text
+(sec.3 pp.47-48) shows that's wrong - the documented procedure is "1. Press the direct-to key
+to display the Select Direct-to Waypoint Page. 2. Press MENU to display the Direct-to Options
+menu. 3. With 'Cancel Direct-To NAV?' highlighted, press ENT." There is no bare-CLR shortcut on
+the real unit; `CLR` alone only closes whatever dialog/page happens to be open (or backs out to
+Default NAV), same as everywhere else.
+
+**Fix:** removed the `elif self.dto is not None: cancel_direct_to()` branch from `GpsNav._cancel`
+(the F14 approximation). Added the real path instead: `_dto_menu: FplMenu | None`, opened by
+`MNU` while the Select Direct-to Waypoint Page (`_dto_dialog`) is up, offering the single entry
+`"CANCEL DIRECT-TO NAV?"`; `ENT` applies it via `_apply_dto_menu` (calls `cancel_direct_to`,
+closes both the menu and the dialog); `CLR`/a second `MNU` backs out of the menu without
+cancelling anything. Rendered as `render._dto_menu_page`, styled like the existing
+`_fpl_menu_page` pop-up, drawn with priority over the dialog beneath it. Keyboard: `X` (the
+existing MNU key) now routes to this menu whenever the DTO dialog has the keyboard - previously
+swallowed silently, since `main._on_key`'s dedicated DTO-dialog keyboard block returned
+unconditionally for any unhandled key. `C` (CLR) no longer cancels an active Direct-To by
+itself.
+
+### F74 - Playtest: KJFK ILS/LOC 22R, autopilot swung hard off course right as the CDI auto-switched to VLOC
+
+Reported directly ("flying the KJFK ILS OR LOC 22R approach. the aircraft when way to the right
+of course chasing the needle, then came back and shoots way to the left"). Reproduced headlessly
+with a closed-loop `World`/`SimModel` run (real KJFK CIFP data, a stiff crosswind, `NAV/APR`
+engaged, established well on the ILS 22R final) rather than guessed at from code alone - two
+separate real bugs, both landing right at the GNS's automatic GPS->VLOC CDI switch near the FAF
+(main.py's `_auto_vloc`, WAAS-era 530W behaviour):
+
+1. **Wrong localizer resolved.** KJFK's 109.5 MHz/IJOC legitimately appears twice in the FAA
+   data: the real Section P·I precision-approach record (course 221°, runway RW22R) and a plain
+   Section D navaid-directory duplicate of the same transmitter with no course data at all
+   (`loc_bearing_deg=None`). `RadioReceiver.resolve` picked by raw nearest distance, which on this
+   approach picked the course-less duplicate; `_bind` then had to guess a runway pairing from the
+   *duplicate's* own position via `_pair_runway`, resolving to a ~44° course - roughly the
+   *reciprocal* of the real 221°. Worse: KJFK's 109.5 is also legitimately reused by 04R's own ILS
+   (IJFK, course 44°) - a real-world frequency-sharing setup between two runways whose beams are
+   never meant to be received simultaneously. `_localizer_receivable`'s front-*or*-back cone check
+   (needed for genuine back-course approaches) means an aircraft established on 22R's front course
+   also satisfies IJFK's *back*-course cone, so both stations independently passed `_receivable`
+   and distance alone couldn't tell them apart correctly.
+   **Fix:** `NavReceiver.resolve`'s selection key is now `(no published course, beam-alignment
+   error, distance)` instead of plain distance - a record with real course data always beats a
+   course-less duplicate, and among course-having candidates the one the aircraft is actually
+   aligned with (front *or* back of its own beam, the same fold `_localizer_receivable` uses)
+   always wins over one merely a few tenths of a mile closer. The same key gates the "stay locked
+   to current station" hysteresis. `tests/test_radios.py::test_resolve_prefers_the_full_ils_record_over_a_courseless_duplicate`
+   and `::test_resolve_disambiguates_parallel_runways_sharing_a_frequency`.
+   A scan of the whole loaded database (2026-09-23, follow-up to the user asking "is there another
+   airport with a similar frequency sharing") found the *course-less-duplicate* half of this isn't
+   a KJFK oddity at all - it's present at 116 different airports (essentially every major ILS
+   field: KORD, KDFW, KDEN, KIAH, KLAX, ...), reproduced with real KYIP (Willow Run) RW23 numbers
+   in `::test_resolve_prefers_the_full_ils_record_at_a_second_real_airport`. The *two-genuinely-
+   different-runways-on-one-frequency* half, however, appears to be unique to KJFK in the current
+   AIRAC cycle (it needs an unusual four-parallel-runway layout where two separate runway pairs
+   share a traffic-flow direction) - JFK does it twice, at both 109.5 (04R/22R) and 110.9 (04L/22L).
+2. **Coupler reset on the source switch.** `Autopilot._couple` treated any change in its internal
+   `_src` label (`"APR/GPS"` -> `"APR/VLOC"`) as "a different mode/needle: start over," fully
+   resetting the S-TEC coupler - zeroing the wind-drift trim (`_xtk_i`) and restarting the whole
+   INTERCEPT -> CAP -> CAP SOFT capture timeline - even though the CDI source auto-switch is (per
+   item 1, once resolved correctly) still the same physical localizer course. That reset landed at
+   the single most course-sensitive moment of the approach.
+   **Fix:** `_couple` now only fully resets when the *lateral mode* itself changes (HDG/NAV/APR/
+   REV, the `src` prefix before `/`). A same-mode source-label change (GPS<->VLOC) keeps the
+   capture stage and trim *unless* the new source's needle reads far from centred (a genuinely
+   different/unestablished course, e.g. NAV freshly switched onto an unrelated VOR radial), in
+   which case it still resets properly rather than applying a lower-authority captured-stage gain
+   to a full-scale deflection. `tests/test_autopilot.py::test_apr_gps_to_vloc_cdi_switch_keeps_the_established_wind_trim`
+   and `::test_apr_source_switch_still_resets_on_a_genuinely_large_deviation`.
+
+With both fixed, the same closed-loop repro holds `xtk` within ~0.02 nm of centerline through the
+CDI switch and all the way to the MAP, no oscillation.
+
+### F75 - Validation sweep: random approaches at major-metro airports, KIAD ILS 19L still swung ~172°
+
+Requested directly ("select a few approaches at random from the major metropolitan areas airports
+and perform validation on them"). Built a randomized closed-loop `World`/`SimModel` sweep (real
+CIFP data, a stiff crosswind, `NAV/APR` engaged, each approach flown from ~6 nm before its FAF
+through the CDI's GPS->VLOC auto-switch) rather than eyeballing individual approaches. 7 of an
+initial random 8 (KIAH, KSFO, KJFK, KTPA, KATL, KBNA, KSAN) were clean post-F74; **KIAD ILS 19L**
+still produced a ~172° autopilot heading swing and a 0.28 nm cross-track excursion right at the
+switch. A follow-up 20-approach sweep across 20 more major airports found no further cases.
+
+Root cause is distinct from F74's two items: KIAD's 110.1 MHz is shared between **ISGC** (RW19L,
+course 190.7°) and **IIAD** (RW01R, course 10.7°) - the two ends of the *same* 11,500 ft runway, an
+intentional, completely standard FAA setup (a runway with an ILS in both directions typically
+shares one frequency, since only the active-direction installation is ever really "on the air" in
+reality). Unlike F74's two items, both records here are complete and legitimate; F74's
+beam-alignment fix can't meaningfully separate them because their courses are exact reciprocals on
+almost exactly the same physical line. Ordinary wind-drift noise in the aircraft's simulated track
+was enough to make the *wrong* end read a hair better-aligned and closer mid-approach, snapping the
+CDI onto the reciprocal course outright. No amount of RF-geometry refinement can fully solve this -
+both readings are genuinely, if fleetingly, "valid" from pure geometry.
+
+**Fix:** what actually disambiguates it is knowing which station the GNS itself expects for the
+approach it staged the frequency for - already tracked as `GpsNav.approach_ref` (e.g. `"ISGC"`).
+Threaded through as a new `prefer_ident` parameter: `NavReceiver.resolve` / `RadioStack.resolve`
+now take it, and `main.World.tick` passes `self.gns.approach_ref` (and `self.gns2.approach_ref` in
+`--dual`) on every call. `resolve`'s selection key gained a component for it -
+`(no published course, not the GNS-expected station, beam-alignment error, distance)` - so the
+expected station wins outright over a closer/marginally-better-aligned reciprocal-end station, the
+same way "has real course data" already overrides raw distance in F74. `prefer_ident` defaults to
+`""` (no preference) everywhere it isn't explicitly passed, so plain VOR/manual tuning is unaffected.
+`tests/test_radios.py::test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair`
+(unit level, real KIAD numbers) and
+`tests/test_render.py::test_world_tick_threads_the_expected_station_through_to_radios_resolve`
+(end-to-end through `World.tick`, confirming `main.py` actually wires the hint through).
+
+### F76 - Validation sweep continued (different approach *types*): RNAV/RNP approaches steering onto an unrelated runway ILS
+
+Requested directly ("Let's do more spot checking with different types of approaches"). F74/F75's
+sweep only sampled `I` (ILS) idents; broadened it to every approach-ident prefix actually present
+at major airports (`R`/RNAV(GPS), `H`/RNP, `L`/LOC-only, `S`/`V`/VOR, `X`/LDA - `_APPROACH_KIND`,
+gpsnav.py), ~90 approaches total across three sweeps. Found one more real bug: **KIND RNP approach
+H05LZ** was steering the autopilot ~35° off its own course (course 84° true) onto RW05L's separate,
+unrelated ILS (IIND, course 50°) the moment `NAV/APR` engaged - and, once that ILS's frequency got
+manually activated, the CDI's GPS->VLOC auto-switch made it worse by literally flying that ILS's
+course instead of the RNP approach at all.
+
+Root cause: `GpsNav._approach_vloc_freq`'s rule "a runway leg -> that runway's ILS localizer" fired
+for *any* approach terminating on a runway that happens to have its own ILS - which is most of
+them, since an RNAV/RNP overlay of an ILS runway is extremely common - regardless of whether the
+*loaded* approach was actually that ILS. An RNP approach can have a curved or offset final (real
+KIND H05LZ's own final course is nothing like the straight-in ILS's), so grabbing an unrelated
+runway's ILS course and flagging it `is_localizer=True` (which then arms `_auto_vloc`'s GPS->VLOC
+auto-switch) is simply wrong for GPS-based approach types - the real 530W only does this for a
+*loaded ILS*.
+
+**Fix:** gated rule 1 to the route types that genuinely fly a ground-based facility's own fixed
+course - ILS/LOC/LDA/SDF (`_APPROACH_ILS_FAMILY = {"I", "L", "B", "X", "U"}`) - using
+`Procedure.route_type` (already used elsewhere, e.g. the LPV/L-VNAV glidepath gate at
+`gpsnav.py:2774`), falling back to the approach ident's own first letter when `route_type` is
+unset. RNAV (GPS)/RNP (`R`/`P`/`J`/`H`) and VOR/NDB (`V`/`S`/`D`/`N`/`Q`/`T`) approaches now fall
+straight through to rule 2 (a `recnav_ident` on the final segment), which correctly returns nothing
+for a pure RNAV/RNP approach - no VLOC auto-tune at all, matching the real unit.
+`tests/test_gns530.py::test_rnav_approach_does_not_auto_tune_an_unrelated_runway_ils`.
+
+The remaining large heading/cross-track excursions surfaced by the broadened sweep (KIND H32-Z,
+KMDW H22LX, KEWR H29-Z, KRSW S24, KPDX VOR-A) were traced individually and are not bugs: they are
+either genuine large (20-60°) course changes on approaches with a legitimately offset/curved final
+segment - correctly triggering the documented "new course >= 10 deg reverts to CAP" rule
+(`autopilot.py`, POH p.3-5) and converging smoothly - or artifacts of the validation script's own
+simplified "FAF leg immediately followed by the MAP leg" geometry assumption, which doesn't hold
+for procedures with extra legs (holds, procedure turns) between the FAF and the runway.
+
+### F77 - Flight Plan page never scrolled past its first screenful
+
+Reported directly ("the bottom of the flight plan is not shown in the 530, the list of waypoints
+does not scroll"), from `python main.py --plan "KBOS PVD KJFK" --approach "KJFK I22R" --layout
+stack ...` - a 15-waypoint combined plan (3 route fixes + I22R's 12 approach legs), well past the
+530W's ~11-12 visible rows. `render._draw_fpl` always drew `wps[:cap]` - waypoint 0 through
+whatever fit on screen - with no scroll offset at all, so nothing past the first screenful (here,
+everything from `CORVT` on - the whole approach) could ever be seen, even with the cursor rotated
+straight past the bottom row. The NRST list page had the identical bug once (nearest-fix/airspace
+lists always started at row 0 too); this is the same fix applied to the Flight Plan page.
+
+**Fix:** `_draw_fpl` now computes a scroll `top` from the cursor's row - `max(0, min(max(0,
+len(wps) - cap), sel - cap // 2))`, i.e. keep the cursor roughly centred in the visible window,
+clamped so the window never runs past either end of the list - and draws `wps[top:top+cap]`
+instead of always `wps[:cap]`. With no cursor active (`sel < 0`) it still starts at the top,
+matching the page's normal at-a-glance behaviour. `tests/test_render.py::
+test_flight_plan_page_scrolls_to_keep_the_cursor_visible`, plus a direct replay of the reported
+command's exact plan+approach confirming the actual `CHANT` (last leg) becomes visible once
+scrolled to it.
+
+### F78 - Moving map: dinky airports cluttering the route, no chart symbols, NDBs never shown
+
+Reported directly ("on my course from PVD to KJFK, i see a lot of dinky airports... how does the
+530 handle it? and can we draw the standard symbols rather than just a dot?"). Checked the real
+Pilot's Guide (§2, "Map Setup," p.35-36) rather than guessing - this is a real, documented feature:
+airports are classified **Large** (runway > 8100 ft), **Medium** (runway > 5000 ft *or* has a
+control tower), **Small** (everything else), each independently shown/hidden and range-limited via
+the Map Page's Waypoint group settings; VORs, NDBs and intersections are separate toggleable groups
+too, plus a CLR-key quick-declutter cycle.
+
+Two real gaps against that: `main._nearby()` pulled the 6 nearest airports **regardless of size**
+(no classification at all) and explicitly passed `ndb=False` to `nearest_navaids`, so **NDBs never
+appeared on the map at all** even though `NavDatabase.nearest_navaids` already supports including
+them. The map then drew every airport/navaid as an identical plain dot - no VOR compass-rose, no
+NDB ring, no size distinction for airports.
+
+**Fix:** `Airport.size_class` (navdata/model.py) classifies per the manual's exact Large/Medium/
+Small definition. `main._nearby()` now applies a per-class range cap - Large always shown, Medium
+out to 60 nm, Small only within 15 nm (the manual doesn't publish its factory-default RNG values,
+a pilot-configurable setting on the real unit, not a fixed constant - these are the trainer's own
+reasonable choices) - and includes NDBs and VOR-DME/VORTAC-tagged navaids (`VhfNavaid.has_dme`).
+`render.py` gained `_draw_airport_symbol` (size-appropriate ringed dot), `_draw_vor_symbol`
+(compass-rose hexagon, boxed for a DME/TACAN-paired station), and `_draw_ndb_symbol` (ringed dot)
+replacing the uniform `pygame.draw.circle(..., 2)` for every "nearby" fix. Distinguishing a
+VORTAC's own TACAN shield from a plain VOR-DME's box needs a finer read of the raw ARINC facility
+class than `has_dme` gives, so both currently draw the same (documented in the code, not silently
+approximated). `tests/test_navdata_query.py::test_airport_size_class_matches_the_map_setup_page_definition`,
+`tests/test_render.py::test_nearby_declutters_small_airports_and_includes_ndb_vordme`, and
+`::test_map_draws_every_new_nearby_symbol_kind_without_error`.
+
+### F79 - PROC > Activate Approach/Vectors-To-Final joined the stale enroute leg instead of steering direct to the IAF
+
+Reported directly ("the trainer has the aircraft join the leg, but the correct behaviour should be
+to go direct from current location to the IAF or selected fix, rather than join the leg, which has
+caused issues"). Checked against the Pilot's Guide (sec.6 p.6-2, extracted directly from
+`static.garmin.com/pumac/GNS530_PilotsGuide.pdf` rather than trusting the paraphrase already in this
+file) before changing anything: *"Once an approach is selected, it may be activated for navigation
+from the Procedures Page. Activating the approach overrides the 'enroute' portion of the active
+flight plan, proceeding directly to the 'approach' portion (for a full approach, directly to the
+initial approach fix)."* Real-world pilot accounts of the 400/500-series (e.g. the Pilots of America
+thread on this exact question) independently confirm the practical behaviour: "Activate Approach"
+gives Direct-To guidance to the IAF from wherever the aircraft actually is, which is precisely why
+pilots are warned to keep the autopilot in heading mode before activating if they don't want an
+unexpected turn back toward the IAF.
+
+This is a materially different feature from the flight plan's own "Activate Leg?" (sec.5 p.5-10/
+p.5-15, DCT-twice or MNU), which *is* correctly a leg-join - navigating the plan's own course from
+whichever fix precedes the highlighted one, explicitly *not* present position to the fix (see F46,
+and `GpsNav._activate_leg`'s own docstring: "Unlike a Direct-To the course is the plan's own leg,
+not present position -> fix"). `GpsNav._activate_approach` (the PROC menu's Activate Approach /
+Activate Vectors-To-Final handler) was calling `fpl.activate_leg(target)` - literally the Activate-
+Leg mechanism - instead of `direct_to(target)`. The two are indistinguishable while the aircraft is
+still on the enroute course, which is why this shipped unnoticed; they diverge exactly in the
+scenario that matters most for a real approach activation - after ATC vectors the aircraft off that
+course - which is what the report described.
+
+**Fix:** `_activate_approach` now calls `self.direct_to(wps[target])` (present position -> IAF/FAF,
+frozen course, same mechanism every other Direct-To in the trainer already uses and F73 confirmed
+correct) instead of `self.fpl.activate_leg(target)`. `direct_to` already resumes ordinary flight-plan
+sequencing once the fix is reached, so the rest of the approach (procedure turn, FAF, missed) flies
+exactly as before - only the initial course to the IAF/FAF changed. Vectors-to-Final keeps its
+existing simplification of steering direct to the FAF rather than modelling the true extended-
+inbound-course intercept described on p.6-3 ("provides guidance to intercept the final course,
+before reaching the FAF") - a real, documented gap, but a separate scope decision from this bug and
+not part of what was reported.
+`tests/test_gns530.py::test_activate_approach_flies_direct_from_present_position_not_the_stale_leg`
+(new) plus `test_proc_select_activate_loads_and_activates_in_one_pass` and
+`test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded` (updated to assert on `gp.dto`
+instead of `gp.fpl.to_wp`, and to establish a realistic off-course position first, matching how a
+real GPS always has a position by the time PROC is pressed).
 
 ## Deferred — milestone-scale, tracked in WORKING.md
 

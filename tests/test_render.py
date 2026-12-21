@@ -16,7 +16,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 import pygame  # noqa: E402
 
-from navmath import Point, destination, great_circle_nm, initial_bearing  # noqa: E402
+from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, reciprocal  # noqa: E402
 from navdata.model import Airport, NavDatabase, Runway, VhfNavaid, Waypoint  # noqa: E402
 import gns530 as gns530_mod  # noqa: E402
 import gns430 as gns430_mod  # noqa: E402
@@ -339,6 +339,95 @@ def test_draw_flight_plan_page(db):
     sc.gns.cursor.group = list(PAGE_GROUPS).index("NAV")
     sc.gns.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
     Renderer(pygame.display.get_surface()).draw(sc)
+
+
+def test_nearby_declutters_small_airports_and_includes_ndb_vordme(db):
+    """F78 (requested directly: "a lot of dinky airports" cluttering a PVD ->
+    KJFK route). `main._nearby` used to pull the 6 nearest airports
+    regardless of size and explicitly excluded NDBs (`ndb=False`) - now it
+    classifies by `Airport.size_class` (Pilot's Guide p.36) and only shows
+    Small airports within their own, tighter range, and includes NDBs and
+    VOR-DME/VORTAC-tagged navaids too."""
+    from navdata.model import NdbNavaid
+    d = NavDatabase(source="test")
+    d.add_airport(Airport("KBIG", Point(40.0, -74.0), longest_runway_ft=10000))   # 0 nm, Large
+    d.add_airport(Airport("KFAR", Point(40.0, -73.6), longest_runway_ft=2000))    # ~28 nm, Small, far
+    d.add_airport(Airport("KNER", Point(40.02, -74.0), longest_runway_ft=2000))   # ~1.2 nm, Small, close
+    d.add_vhf(VhfNavaid("VOR1", Point(40.1, -74.0), 113.0, nav_class="V LW"))     # plain VOR
+    d.add_vhf(VhfNavaid("VDM1", Point(40.2, -74.0), 114.0, nav_class="VDHW"))     # VOR-DME
+    d.add_ndb(NdbNavaid("NDB1", Point(40.15, -74.0), 350.0))
+
+    nearby = main_mod._nearby(d, Point(40.0, -74.0), 20.0)
+    by_ident = {ident: kind for ident, _, kind in nearby}
+    assert by_ident["KBIG"] == "apt_large"
+    assert by_ident["KNER"] == "apt_small"           # close enough - still shown
+    assert "KFAR" not in by_ident                    # small and far - decluttered
+    assert by_ident["VOR1"] == "vor"
+    assert by_ident["VDM1"] == "vordme"
+    assert by_ident["NDB1"] == "ndb"                 # NDBs no longer excluded outright
+
+
+def test_map_draws_every_new_nearby_symbol_kind_without_error(db):
+    """Smoke test for the new symbol-drawing dispatch (airport size classes,
+    VOR/VOR-DME hexagons, NDB rings) - each kind must render without raising
+    and actually put pixels on screen, not silently fall through to nothing."""
+    import dataclasses
+    sc = _scene(db)
+    sc = dataclasses.replace(sc, nearby=[
+        ("BIG", destination(sc.own.pos, 10.0, 3.0), "apt_large"),
+        ("MED", destination(sc.own.pos, 30.0, 3.0), "apt_medium"),
+        ("SML", destination(sc.own.pos, 50.0, 3.0), "apt_small"),
+        ("VOR", destination(sc.own.pos, 70.0, 3.0), "vor"),
+        ("VDM", destination(sc.own.pos, 90.0, 3.0), "vordme"),
+        ("NDB", destination(sc.own.pos, 110.0, 3.0), "ndb"),
+    ])
+    surf = pygame.display.get_surface()
+    Renderer(surf).draw(sc)
+    assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
+
+
+def test_flight_plan_page_scrolls_to_keep_the_cursor_visible(db, monkeypatch):
+    """Reported directly: a long flight plan (KBOS PVD KJFK plus the KJFK
+    I22R approach's legs) never showed its later waypoints on the Flight
+    Plan page, and scrolling the cursor down didn't reveal them either -
+    `_draw_fpl` always drew from waypoint 0, with no scrolling at all (the
+    NRST page had the same bug once, fixed the same way - see the comment
+    at its own fix). Build a plan longer than the 530W's visible rows,
+    scroll the cursor near the end, and confirm a late waypoint's ident
+    actually gets drawn (not just present in the underlying flight plan)."""
+    from ifr1 import Event, Mode
+    d = NavDatabase(source="test")
+    idents = [f"WP{i:02d}" for i in range(20)]
+    for i, ident in enumerate(idents):
+        d.add_waypoint(Waypoint(ident, Point(40.0 + i * 0.1, -74.0)))
+    from gns530 import PAGE_GROUPS
+    g = gns530_mod.Gns530(d)
+    g.load_flight_plan(idents)
+    assert len(g.fpl.waypoints) == 20 > 12          # longer than the 530W ever shows unscrolled
+    g.cursor.group = list(PAGE_GROUPS).index("NAV")
+    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))   # cursor on
+    g._fpl_edit["row"] = 18                                     # scroll near the bottom
+
+    a, b = d.find("WP00")[0].pos, d.find("WP01")[0].pos
+    sim = simmod.SimModel(pos=a, heading_deg=initial_bearing(a, b), tas_kt=130.0)
+    nav, panel, st = main_mod.step_once(g, sim, 0.1, autopilot=True, magvar=0.0)
+    sc = Scene(own=st, nav=nav, panel=panel, gns=g, db=d, magvar=0.0,
+              map_range_nm=20.0, autopilot=True, fps=30.0)
+
+    r = Renderer(pygame.display.get_surface())
+    calls = []
+    orig_t = Renderer._t
+
+    def recording_t(self, s, x, y, *args, **kwargs):
+        calls.append(s)
+        return orig_t(self, s, x, y, *args, **kwargs)
+
+    monkeypatch.setattr(Renderer, "_t", recording_t)
+    r._draw_fpl(sc, pygame.Rect(0, 0, 300, 200))     # the Flight Plan page itself, not the
+    drawn = " ".join(calls)                          # always-from-top compact sidebar strip
+    assert "WP18" in drawn                           # the cursor's own row is visible
+    assert "WP00" not in drawn                        # scrolled well past the top
 
 
 def test_draw_map_page_inside_the_screen(db):
@@ -829,10 +918,13 @@ def test_on_key_plain_pageup_pagedown_changes_page_within_group(db):
     assert w.gns.cursor.page == page0
 
 
-def test_on_key_c_cancels_direct_to(db):
-    """A bare CLR press (no dialog open) had no keyboard binding at all -
-    a no-device user had no way to cancel an active Direct-To. `C` now
-    routes a plain CLR event through, same as the IFR-1's CLR key."""
+def test_on_key_c_does_not_cancel_direct_to(db):
+    """F73: a bare CLR press does NOT cancel an active Direct-To - the
+    Pilot's Guide's only documented way is DCT > MENU > "Cancel Direct-To
+    NAV?" > ENT (sec.3 p.47-48). An earlier CLR shortcut here (F14) was a
+    keyboard-convenience approximation, not the real unit's behavior, and
+    has been dropped; `C` with no dialog open now just falls through to the
+    ordinary CLR fallback (Default NAV)."""
     w = _bare_world(db)
     ui = {"layout": "gps", "map_range": 20.0, "nav1_hsi": False, "running": True,
           "time_warp": 1}
@@ -841,8 +933,51 @@ def test_on_key_c_cancels_direct_to(db):
     assert w.gns.direct_to("CHAR")
     assert w.gns.dto is not None
     main_mod._on_key(_key(pygame.K_c), w, ui)
+    assert w.gns.dto is not None                     # unaffected by a bare CLR
+
+
+def test_menu_cancel_direct_to_nav_resumes_the_closest_leg(db):
+    """F73: DCT > MENU > "Cancel Direct-To NAV?" > ENT is the Pilot's Guide's
+    documented way to cancel an active Direct-To (sec.3 p.47-48) - it drops
+    the Direct-To, closes the Select Direct-to Waypoint Page, and resumes
+    the flight plan on the closest leg, same as the old CLR shortcut did."""
+    w = _bare_world(db)
+    ui = {"layout": "gps", "map_range": 20.0, "nav1_hsi": False, "running": True,
+          "time_warp": 1}
+    w.gns.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
+    w.gns.update(Point(40.0, -74.0), 0.0, 120.0)
+    assert w.gns.direct_to("CHAR")
+    assert w.gns.dto is not None
+
+    main_mod._on_key(_key(pygame.K_d), w, ui)          # DCT re-opens the page
+    assert w.gns._dto_dialog is not None
+    main_mod._on_key(_key(pygame.K_x), w, ui)          # MNU -> Direct-to Options
+    assert w.gns._dto_menu is not None
+    assert w.gns._dto_menu.current == "CANCEL DIRECT-TO NAV?"
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)     # ENT applies it
+    assert w.gns._dto_menu is None
+    assert w.gns._dto_dialog is None
     assert w.gns.dto is None
-    assert w.gns.fpl.to_wp.ident == "BRAVO"          # resumed the nearest leg
+    assert w.gns.fpl.to_wp.ident == "BRAVO"            # resumed the nearest leg
+
+
+def test_menu_on_dto_page_clr_backs_out_without_cancelling(db):
+    """CLR (or a second MNU) on the Direct-to Options menu backs out to the
+    Select Direct-to Waypoint Page without cancelling anything."""
+    w = _bare_world(db)
+    ui = {"layout": "gps", "map_range": 20.0, "nav1_hsi": False, "running": True,
+          "time_warp": 1}
+    w.gns.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
+    w.gns.update(Point(40.0, -74.0), 0.0, 120.0)
+    assert w.gns.direct_to("CHAR")
+
+    main_mod._on_key(_key(pygame.K_d), w, ui)
+    main_mod._on_key(_key(pygame.K_x), w, ui)
+    assert w.gns._dto_menu is not None
+    main_mod._on_key(_key(pygame.K_ESCAPE), w, ui)     # CLR (the DTO menu's own keyboard route)
+    assert w.gns._dto_menu is None
+    assert w.gns._dto_dialog is not None               # still on the DCT page
+    assert w.gns.dto is not None                       # not cancelled
 
 
 def test_on_key_x_opens_and_drives_the_fpl_menu(db):
@@ -1071,6 +1206,56 @@ def test_auto_vloc_never_auto_switches_cdi_on_a_vor_approach(db):
     w.radios.resolve(db, ac, 3000.0)
     w._auto_vloc(nav)
     assert w.gns.cdi_source == "GPS"                          # never auto-switched
+
+
+def test_world_tick_threads_the_expected_station_through_to_radios_resolve(db):
+    """F75 (validation sweep, KIAD ILS 19L: a ~172 deg autopilot heading
+    swing): the most common real-world frequency-sharing case is one
+    frequency shared between the two ENDS of the same runway (real KIAD
+    110.1 numbers below - ISGC/RW19L and IIAD/RW01R, exact reciprocals,
+    almost exactly collinear). Beam-alignment error alone can't reliably
+    tell them apart, and ordinary track noise can make the *wrong* one read
+    marginally better. This is an end-to-end check (through `World.tick`,
+    not `radios.py` directly) that main.py actually threads
+    `GpsNav.approach_ref` into `RadioStack.resolve` every tick, so the
+    loaded approach's own station wins regardless."""
+    from navdata.model import Airport, Runway, Procedure, ProcedureLeg, LegType
+    thr19l = Point(38.955331, -77.435975)
+    thr01r = Point(38.923756, -77.436447)
+    apt = Airport("KIAD", Point(38.94, -77.44), elev_ft=313, magvar_deg=-10.0)
+    apt.runways["RW19L"] = Runway("RW19L", thr19l, 191.0, length_ft=11500, ils_ident="ISGC")
+    apt.runways["RW01R"] = Runway("RW01R", thr01r, 11.0, length_ft=11500, ils_ident="IIAD")
+    db.add_airport(apt)
+    db.add_vhf(VhfNavaid("ISGC", Point(38.919947, -77.436506), 110.1, nav_class="ILSW",
+                         loc_bearing_deg=190.7, runway_ident="RW19L", airport_ident="KIAD"))
+    db.add_vhf(VhfNavaid("IIAD", Point(38.958575, -77.435925), 110.1, nav_class="ILSW",
+                         loc_bearing_deg=10.7, runway_ident="RW01R", airport_ident="KIAD"))
+    db.add_procedure(Procedure(
+        airport="KIAD", ident="I19L", kind="approach", route_type="I",
+        transitions={"": (
+            ProcedureLeg(10, LegType.IF, fix_ident="ALFA"),
+            ProcedureLeg(20, LegType.CF, fix_ident="BRAVO", is_faf=True),
+            ProcedureLeg(30, LegType.CF, fix_ident="RW19L", is_map=True),
+        )},
+    ))
+
+    w = _bare_world(db)
+    w.gns.load_procedure("KIAD", "I19L")
+    assert w.gns.approach_ref == "ISGC"
+    w.radios.nav1.standby_mhz = w.gns.approach_freq
+    w.radios.nav1.swap()                                       # pilot activates it
+
+    # same off-centreline point that flips a geometry-only pick to IIAD
+    # (test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair)
+    true_course = norm360(191.0 - 10.0)
+    base = destination(thr19l, reciprocal(true_course), 9.0)
+    ac = destination(base, norm360(true_course + 90.0), 0.05)
+    w.sim.pos = ac
+    w.sim.heading = true_course
+    w.gns.fpl.activate_leg(2)                                  # BRAVO (FAF) -> RW19L
+
+    w.tick(0.1)
+    assert w.radios.nav1.station_ident == "ISGC"               # not IIAD
 
 
 def test_route_event_ap_row_drives_autopilot_and_knobs(db):

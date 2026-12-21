@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from navmath import Point, angle_diff, destination, great_circle_nm  # noqa: E402
+from navmath import Point, angle_diff, destination, great_circle_nm, initial_bearing  # noqa: E402
 from navdata.model import (  # noqa: E402
     Airport,
     LegType,
@@ -149,6 +149,52 @@ def test_approach_resolves_runway_fix_and_stages_the_ils_frequency(db):
     assert g.approach_freq == pytest.approx(110.30)    # staged from the runway ILS
     assert g.approach_ref == "ITST"
     assert g.fpl.waypoints[idents.index("BRAVO")].is_faf
+
+
+def test_rnav_approach_does_not_auto_tune_an_unrelated_runway_ils(db):
+    """F76 (validation sweep, real KIND RNP approach H05LZ: autopilot
+    steering ~35 deg off its own course): an RNAV (GPS)/RNP approach has no
+    ground-based reference at all and no reason to fly an unrelated ILS's
+    course, even when the runway it lands on happens to have one (very
+    common - most ILS runways also have an RNAV overlay). Auto-staging that
+    ILS's frequency and flagging it as a fixed-course localizer used to make
+    `_auto_vloc`'s GPS->VLOC auto-switch steer onto that unrelated course
+    once armed. Matches the real 530W, which only auto-switches CDI source
+    for a loaded ILS - an RNAV approach leaves VLOC alone entirely."""
+    from navdata.model import Airport, Runway
+    apt = Airport("KTST", Point(41.0, -74.05), elev_ft=300)
+    # RW08 has its own, unrelated ILS - a very different course than the
+    # RNAV approach below (a realistic offset/curved RNP final)
+    apt.runways["RW08"] = Runway("RW08", Point(41.0, -74.05), 80.0, ils_ident="ITST")
+    db.add_airport(apt)
+    db.add_vhf(VhfNavaid("ITST", Point(41.0, -74.02), 110.30, nav_class="ILSW"))
+    db.add_procedure(Procedure(
+        airport="KTST", ident="R08", kind="approach", route_type="R",
+        transitions={"": (
+            ProcedureLeg(10, LegType.IF, fix_ident="ALFA"),
+            ProcedureLeg(20, LegType.CF, fix_ident="BRAVO", is_faf=True),
+            ProcedureLeg(30, LegType.CF, fix_ident="RW08", is_map=True),
+        )},
+    ))
+    g = Gns530(db)
+    g.load_procedure("KTST", "R08")
+    assert g.approach_freq is None                     # no unrelated ILS staged
+    assert g.approach_ref == ""
+    assert g.approach_is_localizer is False
+
+    # a genuine ILS approach to the SAME runway still stages it correctly
+    db.add_procedure(Procedure(
+        airport="KTST", ident="I08", kind="approach", route_type="I",
+        transitions={"": (
+            ProcedureLeg(10, LegType.IF, fix_ident="ALFA"),
+            ProcedureLeg(20, LegType.CF, fix_ident="BRAVO", is_faf=True, recnav_ident="ITST"),
+            ProcedureLeg(30, LegType.CF, fix_ident="RW08", is_map=True, recnav_ident="ITST"),
+        )},
+    ))
+    g2 = Gns530(db)
+    g2.load_procedure("KTST", "I08")
+    assert g2.approach_freq == pytest.approx(110.30)
+    assert g2.approach_is_localizer is True
 
 
 def test_suspends_at_the_missed_approach_point(db):
@@ -463,6 +509,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     took a separate PROC-menu round trip after loading. Per the Pilot's
     Guide (p.61 step 5), "Activate?" at the Load?/Activate? step loads AND
     starts flying it immediately - no second PROC key press needed."""
+    gp.update(Point(40.7, -74.3), 0.0, 120.0)         # off the enroute course, like a vector
     gp.begin_proc_select()
     gp.handle_event(_fms(pressed=("ENT",)))          # SELECT APPROACH
     gp.handle_event(_fms(pressed=("ENT",)))          # pick I05
@@ -474,7 +521,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     assert gp._proc_dialog is None
     idents = [w.ident for w in gp.fpl.waypoints]
     assert idents[-3:] == ["ALFA", "BRAVO", "CHAR"]
-    assert gp.fpl.to_wp.ident == "ALFA"              # already flying the IAF
+    assert gp.dto is not None and gp.dto.target.ident == "ALFA"  # direct to the IAF
     assert not gp.suspended
 
 
@@ -524,6 +571,7 @@ def test_proc_select_loadact_back_skips_to_proc_when_trans_had_no_choices(gp):
 def test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded(gp):
     gp.load_procedure("KEND", "I05", "ALFA")
     assert gp._approach_active
+    gp.update(Point(40.7, -74.3), 0.0, 120.0)         # off the enroute course, like a vector
     gp.suspended = True
     gp.begin_proc_select()
     opts = gp._proc_dialog.options
@@ -532,7 +580,32 @@ def test_proc_menu_activate_vtf_appears_after_an_approach_is_loaded(gp):
     gp.handle_event(_fms(pressed=("ENT",)))
     assert gp._proc_dialog is None
     assert not gp.suspended
-    assert gp.fpl.to_wp.ident == "BRAVO"             # steered straight to the FAF
+    assert gp.dto is not None and gp.dto.target.ident == "BRAVO"  # direct to the FAF
+
+
+def test_activate_approach_flies_direct_from_present_position_not_the_stale_leg(gp):
+    """Reported directly from playtesting: "the trainer has the aircraft
+    join the leg, but the correct behavior should be to go direct from
+    current location to the IAF." Confirmed against the Pilot's Guide
+    sec.6 p.6-2: "Activating the approach overrides the 'enroute' portion
+    of the active flight plan, proceeding directly to the 'approach'
+    portion." That's a Direct-To (present position -> IAF), not the plan's
+    own "Activate Leg?" (which flies the leg's course from whatever fix
+    precedes the IAF, sec.5 p.5-10/5-15) - the two are visibly different
+    once the aircraft has left the enroute leg, e.g. after being vectored,
+    which is the normal case when an approach gets activated."""
+    gp.load_procedure("KEND", "I05", "ALFA")
+    off_course = Point(40.6, -74.6)                  # well off the ALFA->KEND enroute leg
+    gp.update(off_course, 0.0, 120.0)
+    gp.begin_proc_select()
+    opts = gp._proc_dialog.options
+    gp._proc_dialog.sel = opts.index("ACTIVATE APPROACH")
+    gp.handle_event(_fms(pressed=("ENT",)))
+    assert gp.dto is not None
+    assert gp.dto.target.ident == "ALFA"              # the IAF
+    assert gp.dto.origin == off_course                # from present position...
+    expected_course = initial_bearing(off_course, ALFA)
+    assert gp.dto.course == pytest.approx(expected_course)  # ...not the prior leg's course
 
 
 def test_proc_menu_lists_activate_approach_before_activate_vtf(gp):
@@ -769,17 +842,38 @@ def test_direct_to_needs_a_position(db):
     assert g.direct_to("BRAVO") is False               # no position yet
 
 
-def test_clr_cancels_an_active_direct_to_and_resumes_the_nearest_leg(g):
-    """Pilot's Guide sec.4: cancelling a Direct-To resumes the flight plan on
-    whichever leg is nearest the present position. Previously ``CLR`` (via
-    ``handle_event``, the actual IFR-1 input path) did nothing here - the
-    Direct-To just stayed active forever, with no way to back out of it."""
+def test_clr_alone_does_not_cancel_an_active_direct_to(g):
+    """F73: a bare CLR press (no dialog open) does NOT cancel an active
+    Direct-To - the Pilot's Guide's only documented way is DCT > MENU >
+    "Cancel Direct-To NAV?" > ENT (sec.3 p.47-48). An earlier CLR shortcut
+    here was a keyboard-convenience approximation, not the real unit's
+    behavior, and has been dropped."""
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
     g.update(ALFA, 0.0, 120.0)
     assert g.direct_to("DELT")
     g.update(Point(40.7, -74.0), 0.0, 120.0)           # off toward DELT, nowhere near it
     assert g.dto is not None
     g.handle_event(_fms(pressed=("CLR",)))
+    assert g.dto is not None                           # unaffected
+
+
+def test_menu_cancel_direct_to_nav_resumes_the_nearest_leg(g):
+    """Pilot's Guide sec.3 p.47-48: DCT > MENU > "Cancel Direct-To NAV?" >
+    ENT is the documented way to cancel an active Direct-To; if a flight
+    plan is still active it resumes navigating on whichever leg is nearest
+    the present position."""
+    g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
+    g.update(ALFA, 0.0, 120.0)
+    assert g.direct_to("DELT")
+    g.update(Point(40.7, -74.0), 0.0, 120.0)           # off toward DELT, nowhere near it
+    assert g.dto is not None
+    g.handle_event(_fms(pressed=("DCT",)))             # re-open the Select Direct-to page
+    g.handle_event(_fms(pressed=("MNU",)))             # -> Direct-to Options
+    assert g._dto_menu is not None
+    assert g._dto_menu.current == "CANCEL DIRECT-TO NAV?"
+    g.handle_event(_fms(pressed=("ENT",)))
+    assert g._dto_menu is None
+    assert g._dto_dialog is None
     assert g.dto is None
     ns = g.update(Point(40.7, -74.0), 0.0, 120.0)
     assert ns.mode == "LEG"                            # back on the plan, not DTO

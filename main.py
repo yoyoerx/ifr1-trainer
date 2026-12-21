@@ -457,7 +457,9 @@ class World:
             mv = self.feed.magvar_deg
             if mv is not None:
                 self.magvar = mv
-            self.radios.resolve(self.db, st.pos, st.altitude_ft)
+            self.radios.resolve(self.db, st.pos, st.altitude_ft,
+                                nav1_prefer_ident=self.gns.approach_ref,
+                                nav2_prefer_ident=self.gns2.approach_ref if self.gns2 else "")
             nav = self.gns.update(st.pos, st.track_deg, st.gs_kt, dt)
             self._auto_vloc(nav)
             self._apply_tunes()
@@ -474,7 +476,9 @@ class World:
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
         st = self.sim.state
-        self.radios.resolve(self.db, st.pos, st.altitude_ft)
+        self.radios.resolve(self.db, st.pos, st.altitude_ft,
+                            nav1_prefer_ident=self.gns.approach_ref,
+                            nav2_prefer_ident=self.gns2.approach_ref if self.gns2 else "")
         nav = self.gns.update(st.pos, st.track_deg, st.gs_kt, dt)
         self.gns.check_course_select(self._gps_pointer(), self.magvar)
         self._auto_vloc(nav)
@@ -1256,10 +1260,32 @@ def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
         return
 
 
+# Enroute declutter for the moving map's "nearby" fixes: each airport size
+# class (Pilot's Guide p.36, `Airport.size_class`) only shows out to its own
+# range, same idea as the real unit's per-category Map Setup RNG field -
+# otherwise a route between two majors is wall-to-wall dinky private strips
+# at any reasonable enroute map scale. None = always shown. The manual
+# doesn't publish its factory-default RNG values (that's a pilot-configured
+# setting on the real unit, not a fixed constant); these are the trainer's
+# own reasonable choices, not a cited number.
+_MAP_APT_RANGE_NM = {"Large": None, "Medium": 60.0, "Small": 15.0}
+
+
 def _nearby(db, pos, rng):
-    out = [(a.ident, a.pos, "apt") for a in db.nearest_airports(pos, 6, max_nm=rng * 1.4)]
-    out += [(n.ident, n.pos, "navaid")
-            for n in db.nearest_navaids(pos, 8, max_nm=rng * 1.4, ndb=False)]
+    out = []
+    for a in db.nearest_airports(pos, 20, max_nm=rng * 1.4):
+        cap = _MAP_APT_RANGE_NM[a.size_class]
+        if cap is not None and great_circle_nm(a.pos, pos) > cap:
+            continue
+        out.append((a.ident, a.pos, f"apt_{a.size_class.lower()}"))
+        if len(out) >= 6:
+            break
+    for n in db.nearest_navaids(pos, 8, max_nm=rng * 1.4, ndb=True):
+        if hasattr(n, "freq_khz"):                          # NdbNavaid has no freq_mhz/has_dme
+            kind = "ndb"
+        else:
+            kind = "vordme" if getattr(n, "has_dme", False) else "vor"
+        out.append((n.ident, n.pos, kind))
     return out
 
 
@@ -1306,6 +1332,21 @@ def _on_key(e, w: World, ui: dict) -> None:
             g.handle_event(Event(mode=Mode.FMS1, outer=1))
         return
 
+    # Direct-to Options pop-up ("Cancel Direct-To NAV?" - DCT > MENU) has the
+    # keyboard, same pattern as the Flight Plan menu above; it sits on top of
+    # the Direct-To dialog itself, so this check comes first.
+    ddlg = getattr(g, "_dto_menu", None)
+    if ddlg is not None:
+        if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
+            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
+        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
+        elif k in (pygame.K_UP, pygame.K_LEFT):
+            g.handle_event(Event(mode=Mode.FMS1, outer=-1))
+        elif k in (pygame.K_DOWN, pygame.K_RIGHT):
+            g.handle_event(Event(mode=Mode.FMS1, outer=1))
+        return
+
     if getattr(g, "_leg_confirm", None) is not None:     # "Activate Leg?" window
         if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_d):
             g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
@@ -1317,6 +1358,8 @@ def _on_key(e, w: World, ui: dict) -> None:
     if dlg is not None:                       # Direct-To page has the keyboard
         if k == pygame.K_d and dlg.leg_row is not None and not dlg.confirming:
             g.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))   # 2nd DCT -> Activate Leg?
+        elif k == pygame.K_x:
+            g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))   # -> Direct-to Options
         elif k == pygame.K_ESCAPE or k == pygame.K_BACKSPACE:
             g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
         elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
@@ -1411,12 +1454,12 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_HOME:
         g.cursor.go_to_default_nav()
     elif k == pygame.K_c:
-        # the CLR bezel key outside any modal page/dialog - cancels an
-        # active Direct-To (resumes the nearest flight-plan leg), deletes
-        # the selected Flight Plan/Catalog row, or backs out to Default
-        # NAV. `Home` above only jumps pages; this was the missing
-        # keyboard route to a bare CLR press (no-device users had no way
-        # to cancel a Direct-To without it).
+        # the CLR bezel key - closes whatever modal page/dialog is open
+        # (backing "Activate?" out to editing, or the DCT/MNU page out
+        # entirely), deletes the selected Flight Plan/Catalog row, or backs
+        # out to Default NAV. Does NOT cancel an active Direct-To by itself
+        # (F73) - `Home` above only jumps pages; this was the missing
+        # keyboard route to a bare CLR press otherwise.
         g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
     elif k == pygame.K_F11:
         w.radios.com1.set_emergency()
@@ -1455,8 +1498,10 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_r:
         g.begin_proc_select()                                     # PROC key
     elif k == pygame.K_x:
-        # MNU key - the Flight Plan / Flight Plan Catalog page menu (Invert/
-        # Copy/Sort/Delete). Previously had no keyboard route at all.
+        # MNU key - context-sensitive: the Flight Plan / Flight Plan Catalog
+        # page menu (Invert/Copy/Sort/Delete), or - with the Select Direct-to
+        # Waypoint Page open - the Direct-to Options menu ("Cancel Direct-To
+        # NAV?"). Previously had no keyboard route at all.
         g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
     elif k == pygame.K_PAGEUP:
         # plain = small (inner) knob: page within the group, e.g. Default NAV -> Map;

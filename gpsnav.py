@@ -404,6 +404,11 @@ def airport_frequencies(db, apt) -> list[FreqEntry]:
 _APPROACH_KIND = {"I": "ILS", "L": "LOC", "B": "LOC", "X": "LDA", "U": "SDF", "R": "GPS", "P": "GPS", "J": "GPS",
                   "V": "VOR", "S": "VOR", "D": "VOR", "H": "RNV", "N": "NDB", "Q": "NDB", "T": "TCN"}
 _APPROACH_RANK = ("ILS", "LOC", "LDA", "SDF", "GPS", "VOR", "RNV", "NDB", "TCN")
+# route types that genuinely fly a ground-based facility's own fixed course - the only ones
+# `_approach_vloc_freq` may auto-tune a runway's ILS for (F76). RNAV (GPS)/RNP ("R"/"P"/"J"/"H")
+# and VOR/NDB ("V"/"S"/"D"/"N"/"Q"/"T") approaches have no reason to share an unrelated runway
+# ILS's course, even when that runway happens to have one.
+_APPROACH_ILS_FAMILY = {"I", "L", "B", "X", "U"}
 
 
 def best_approach(db, ident: str) -> str:
@@ -593,6 +598,7 @@ class ProcSelect:
 # --------------------------------------------------------------------------- #
 _FPL_MENU = ["INVERT FLT PLAN", "COPY FLT PLAN", "DELETE FLT PLAN"]
 _CATALOG_MENU = ["COPY FLT PLAN", "SORT CATALOG", "DELETE FLT PLAN"]
+_DTO_MENU = ["CANCEL DIRECT-TO NAV?"]   # Select Direct-to Waypoint Page > MNU (Pilot's Guide sec.3 p.47-48)
 
 
 @dataclass
@@ -759,6 +765,7 @@ class GpsNav:
         self._course_msg: str | None = None     # the live "Set course to ###" message, if posted
         self._steep_key: tuple | None = None    # the leg "Steep turn ahead" was last posted for
         self._dto_dialog: DirectToEntry | None = None
+        self._dto_menu: FplMenu | None = None    # DCT page > MNU: "Cancel Direct-To NAV?"
         self._proc_dialog: ProcSelect | None = None   # PROC key selector overlay
         self._proc_airport = ""                        # airport of the last-loaded procedure
         self.wpt_entry = DirectToEntry.seeded("")   # WPT-page identifier lookup
@@ -922,8 +929,9 @@ class GpsNav:
         if not self.fpl.has_active_leg and len(self.fpl) >= 2:
             self.fpl.active = 1
         if is_appr:
+            route_type = getattr(proc, "route_type", "") or (ident[:1] if ident else "")
             self.approach_freq, self.approach_ref, self.approach_is_localizer = \
-                self._approach_vloc_freq(legs, apt)
+                self._approach_vloc_freq(legs, apt, route_type)
         return added
 
     def remove_procedure(self, kind: str) -> str:
@@ -952,13 +960,28 @@ class GpsNav:
             self._downgraded = self._aborted = False
         return proc_ident
 
-    def _approach_vloc_freq(self, legs, apt) -> tuple[float | None, str, bool]:
+    def _approach_vloc_freq(self, legs, apt, route_type: str = "") -> tuple[float | None, str, bool]:
         """The VLOC frequency the GNS auto-loads to standby for a VOR/ILS
         approach: the runway's ILS, else a VOR/LOC referenced by the final
         legs. The third element is True only for the ILS path - a localizer
-        has a fixed course (no OBS needed); a VOR/NDB reference does not."""
-        # 1) a runway leg -> that runway's ILS localizer
-        if apt is not None:
+        has a fixed course (no OBS needed); a VOR/NDB reference does not.
+
+        F76 (validation sweep: KIND RNP (RNAV) approach H05LZ, autopilot
+        steering ~35 deg off its own course): rule 1 used to fire for *any*
+        approach ending on a runway that happens to have its own ILS,
+        including RNAV (GPS)/RNP approaches with no ground-based reference
+        at all and no reason to share that ILS's course - H05LZ's own final
+        course is 84 true, nothing like RW05L's separate ILS at 50. Once
+        that ILS's frequency got staged and (wrongly) flagged as a fixed-
+        course localizer, `_auto_vloc`'s GPS->VLOC auto-switch treated it
+        as if H05LZ *were* that ILS, steering onto its unrelated course.
+        Gated to the ILS/LOC/LDA/SDF family (a real ground-based approach
+        that genuinely flies that facility's own course); RNAV/RNP/VOR/NDB
+        approaches skip straight to rule 2, which returns nothing when
+        there is no `recnav_ident` on the final segment - matching the real
+        530W, which only auto-switches CDI source for a loaded ILS."""
+        # 1) a runway leg -> that runway's ILS localizer (ILS/LOC/LDA/SDF only)
+        if apt is not None and route_type in _APPROACH_ILS_FAMILY:
             for leg in legs:
                 rwy = apt.runways.get((leg.fix_ident or "").strip().upper())
                 if rwy is not None and rwy.ils_ident:
@@ -1359,6 +1382,18 @@ class GpsNav:
                     self._restart_confirm = None
             return
 
+        # the Direct-to page's own MNU pop-up ("Direct-to Options": Cancel
+        # Direct-To NAV?) is a modal overlay on top of the dialog itself
+        if self._dto_menu is not None:
+            for btn in pressed:
+                if btn == "ENT":
+                    self._apply_dto_menu()
+                elif btn in ("CLR", "MNU"):
+                    self._dto_menu = None
+            if self._dto_menu is not None:
+                self._dto_menu.move(outer)
+            return
+
         # the Direct-To dialog is a modal overlay - it owns every input
         if self._dto_dialog is not None:
             for btn in pressed:
@@ -1369,6 +1404,13 @@ class GpsNav:
                     # Guide sec.4 p.60): swap to the "Activate Leg?" confirmation
                     self._leg_confirm = {"row": self._dto_dialog.leg_row}
                     self._dto_dialog = None
+                elif btn == "MNU":
+                    # Pilot's Guide sec.3 p.47-48: MENU on the Select Direct-to
+                    # Waypoint Page opens the Direct-to Options menu, whose only
+                    # entry cancels an active Direct-To (resuming the flight
+                    # plan on the closest leg) - the documented way to back out,
+                    # not a bare CLR press.
+                    self._dto_menu = FplMenu(list(_DTO_MENU))
                 elif btn in ("CLR", "DCT"):
                     self._cancel()
             # once "Activate?" is highlighted the identifier is locked in -
@@ -1741,6 +1783,20 @@ class GpsNav:
                 self.catalog_sort()
             elif choice == "DELETE FLT PLAN":
                 self.catalog_delete(self.cat_sel)
+
+    def _apply_dto_menu(self) -> None:
+        """ENT on the Direct-to Options menu (its one entry, "Cancel
+        Direct-To NAV?" - Pilot's Guide sec.3 p.47-48): cancels the active
+        Direct-To, closes the Select Direct-to Waypoint Page, and - if a
+        flight plan is still loaded - resumes it on the closest leg."""
+        menu = self._dto_menu
+        if menu is None:
+            return
+        choice = menu.current
+        self._dto_menu = None
+        if choice == "CANCEL DIRECT-TO NAV?":
+            self.cancel_direct_to()
+            self._dto_dialog = None
 
     def invert_flight_plan(self) -> None:
         """MNU > Invert Flight Plan: reverse waypoint order and fly it
@@ -2192,10 +2248,12 @@ class GpsNav:
             self._dto_dialog.confirming = False    # back out of "Activate?" to editing
         elif self._dto_dialog is not None:
             self._dto_dialog = None
-        elif self.dto is not None:
-            # CLR with no dialog open and a Direct-To active cancels it and
-            # resumes the flight plan on the nearest leg (Pilot's Guide sec.4).
-            self.cancel_direct_to()
+        # Note: a bare CLR press does NOT cancel an active Direct-To (no
+        # dialog open) - the Pilot's Guide's only documented way to do that
+        # is DCT > MENU > "Cancel Direct-To NAV?" > ENT (sec.3 p.47-48),
+        # handled by `_apply_dto_menu`. An earlier CLR shortcut here (F14)
+        # was a keyboard-convenience approximation, not the real unit's
+        # behavior - dropped (F73).
         elif self.cursor.cursor_on:
             self.cursor.toggle_cursor()
         else:                                   # nothing to cancel -> Default NAV
@@ -2400,8 +2458,31 @@ class GpsNav:
         return self.fpl.active >= iaf
 
     def _activate_approach(self, *, vtf: bool) -> None:
-        """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer to
-        the first approach fix (the FAF for VTF, else the first IAF)."""
+        """PROC > Activate Approach / Vectors-To-Final: drop SUSP and steer
+        direct from present position to the first approach fix (the FAF for
+        VTF, else the first IAF).
+
+        This is a Direct-To, not an "Activate Leg?" - Pilot's Guide sec.6
+        p.6-2: "Once an approach is selected, it may be activated for
+        navigation from the Procedures Page. Activating the approach
+        overrides the 'enroute' portion of the active flight plan,
+        proceeding directly to the 'approach' portion (for a full approach,
+        directly to the initial approach fix)." Unlike the plan's own
+        "Activate Leg?" (sec.5 p.5-10/5-15, which flies the leg's course
+        from whatever fix precedes the highlighted one - a deliberate
+        point-to-point join, F46/F66), an approach is normally activated
+        well after the aircraft has left its enroute course (typically
+        after being vectored off it), so joining the leg from a now-stale
+        prior fix would send the aircraft to intercept a course it isn't
+        anywhere near. Reported directly from playtesting: the trainer
+        joined the leg (prior fix -> IAF) instead of steering direct to the
+        IAF, which is wrong once the aircraft has diverged from that leg
+        (e.g. after vectors) - matches the guide's own contrast between the
+        two features and the previous fpl.activate_leg() call here, which
+        was actually the Activate-Leg mechanism, not Activate Approach.
+        `direct_to` already resumes normal flight-plan sequencing once the
+        IAF/FAF is reached (its own docstring), so the rest of the approach
+        flies exactly as before."""
         wps = self.fpl.waypoints
         faf = next((i for i, w in enumerate(wps) if w.is_faf), None)
         iaf = next((i for i, w in enumerate(wps) if w.is_iaf), None)
@@ -2409,10 +2490,10 @@ class GpsNav:
         if target is None or target < 1:
             self.messages.append("NO APPROACH LOADED")
             return
-        self.dto = None
         self.suspended = False
         self._susp_at = None
-        self.fpl.activate_leg(target)
+        self._hold_state = None
+        self.direct_to(wps[target])
         self.messages.append(
             "VECTORS-TO-FINAL" if vtf else f"APPROACH ACTIVE: {wps[target].ident}")
 
