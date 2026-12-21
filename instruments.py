@@ -437,7 +437,7 @@ def nav_head(receiver, ac_pos: Point, ac_alt_ft: float, gs_kt: float,
     )
 
 
-def gps_nav_head(nav, panel) -> NavHead:
+def gps_nav_head(nav, panel, card_deg: float = 0.0) -> NavHead:
     """A :class:`NavHead`-shaped view of the GPS CDI, for a NAV1 round head
     that's slaved to the GNS's own CDI/VLOC switch - the same real-world
     wiring as a GPS-slaved analog CDI: the needle shows GPS course deviation
@@ -448,10 +448,15 @@ def gps_nav_head(nav, panel) -> NavHead:
     NavHead so `render.draw_nav_head`/`draw_hsi_head` don't need a second
     drawing path. ``nav`` supplies the to-waypoint ident/distance (GPS has
     no VOR-style DME, but the "distance to the active fix" fills the same
-    display slot); ``panel`` supplies the already-computed CDI deflection."""
+    display slot); ``panel`` supplies the already-computed CDI deflection.
+    ``card_deg`` (magnetic) is where the card sits while there is no GPS
+    course to show - the receiver's own OBS setting, so the card stays where
+    the pilot left it with the flag in view (same as `nav_head`'s untuned
+    case, FINDINGS F36) instead of snapping to north."""
     cdi = getattr(panel, "cdi", None)
     if cdi is None or not getattr(cdi, "valid", False):
-        return NavHead(valid=False)
+        card = norm360(card_deg)
+        return NavHead(valid=False, course_deg=card, obs_deg=card)
     course = getattr(cdi, "course_deg", 0.0)
     return NavHead(
         valid=True,

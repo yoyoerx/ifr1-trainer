@@ -2169,3 +2169,120 @@ def test_nrst_airspace_page_shows_alert_wording_when_ahead(db):
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     surf = pygame.display.get_surface()
     Renderer(surf).draw(sc)                               # must not raise; the category lookup runs at draw time
+
+
+# --------------------------------------------------------------------------- #
+# NAV1 CRS knob as the GPS's external OBS selector (magnetic vs true)
+# --------------------------------------------------------------------------- #
+def _gps_obs_world(db, magvar):
+    w = _bare_world(db)
+    w.magvar = magvar
+    w.gns.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
+    w.gns.update(Point(40.1, -74.0), 0.0, 120.0)
+    w.gns.set_obs(100.0)                        # TRUE, as GpsNav keeps it
+    return w
+
+
+def test_nav1_crs_knob_steps_gps_obs_from_the_shown_course_in_magnetic(db):
+    """The knob is magnetic and GpsNav.obs_course is true: one click must move
+    the GPS OBS course by exactly one degree from what the card shows, not jump
+    it to the stale NAV1 knob value read as a true course."""
+    from ifr1 import Event, Mode
+    w = _gps_obs_world(db, magvar=-13.0)        # 13 W: mag = true + 13
+    w.radios.nav1.set_obs(250.0)                # knob left somewhere else
+    main_mod.route_event(Event(mode=Mode.NAV1, pressed=("KNOB",)), w)   # shift -> CRS
+    main_mod.route_event(Event(mode=Mode.NAV1, inner=1), w)
+    assert w.gns.obs_course == pytest.approx(101.0)                    # true, +1
+    assert w.radios.nav1.obs_deg == pytest.approx(114.0)               # card, magnetic
+    main_mod.route_event(Event(mode=Mode.NAV1, outer=-1), w)
+    assert w.gns.obs_course == pytest.approx(91.0)
+    assert w.radios.nav1.obs_deg == pytest.approx(104.0)
+
+
+def test_keyboard_o_steps_gps_obs_in_magnetic(db):
+    w = _gps_obs_world(db, magvar=10.0)         # 10 E: mag = true - 10
+    w.radios.nav1.set_obs(0.0)
+    ui = {"layout": "gps", "map_range": 20.0, "nav1_hsi": False, "running": True,
+          "time_warp": 1}
+    main_mod._on_key(_key(pygame.K_o, shift=True), w, ui)
+    assert w.gns.obs_course == pytest.approx(101.0)
+    assert w.radios.nav1.obs_deg == pytest.approx(91.0)
+
+
+def test_nav1_crs_knob_leaves_gps_alone_outside_gps_obs_mode(db):
+    from ifr1 import Event, Mode
+    w = _gps_obs_world(db, magvar=-13.0)
+    w.gns.clear_obs()
+    w.radios.nav1.set_obs(250.0)
+    main_mod.route_event(Event(mode=Mode.NAV1, pressed=("KNOB",)), w)
+    main_mod.route_event(Event(mode=Mode.NAV1, inner=1), w)
+    assert w.radios.nav1.obs_deg == pytest.approx(251.0)              # plain VOR knob
+    assert w.gns.obs_course == pytest.approx(100.0)
+
+
+def test_gps_obs_readouts_agree_in_magnetic(db):
+    """The GNS screen's "OBS ###" and the bezel hint under it must show the
+    same (magnetic) number - the bezel used to print the raw true course."""
+    surf = pygame.display.get_surface()
+    w = _gps_obs_world(db, magvar=-13.0)
+    nav, panel, st = main_mod.step_once(w.gns, w.sim, 0.1, autopilot=False, magvar=-13.0)
+    sc = Scene(own=st, nav=nav, panel=panel, gns=w.gns, db=db,
+               magvar=-13.0, map_range_nm=20.0, autopilot=False, fps=30.0)
+    seen = []
+    r = Renderer(surf)
+    orig = r._t
+    r._t = lambda text, *a, **k: (seen.append(text), orig(text, *a, **k))[1]
+    r.draw(sc)
+    obs = [t for t in seen if isinstance(t, str) and t.startswith("OBS ")]
+    assert obs and all(t.rstrip("°") == "OBS 113" for t in obs), obs
+
+
+def test_wind_readout_true_360_and_calm():
+    from render import wind_readout
+    assert wind_readout(300.0, 25.0) == ("300\u00b0T", "25 kt")
+    assert wind_readout(0.0, 12.0) == ("360\u00b0T", "12 kt")        # north wind is 360
+    assert wind_readout(359.6, 12.0) == ("360\u00b0T", "12 kt")
+    assert wind_readout(5.0, 8.0) == ("005\u00b0T", "8 kt")
+    assert wind_readout(270.0, 0.2) == ("---", "CALM")
+
+
+@pytest.mark.parametrize("start,key,want", [
+    ((300.0, 25.0), "wind_dir:+", (310.0, 25.0)),
+    ((297.4, 23.0), "wind_dir:+", (300.0, 23.0)),     # snap onto the grid first
+    ((297.4, 23.0), "wind_dir:-", (290.0, 23.0)),
+    ((355.0, 23.0), "wind_dir:+", (0.0, 23.0)),
+    ((5.0, 23.0), "wind_dir:-", (0.0, 23.0)),
+    ((0.0, 23.0), "wind_dir:-", (350.0, 23.0)),
+    ((300.0, 23.0), "wind_kt:+", (300.0, 25.0)),
+    ((300.0, 23.0), "wind_kt:-", (300.0, 20.0)),
+    ((300.0, 25.0), "wind_kt:+", (300.0, 30.0)),
+    ((300.0, 2.0), "wind_kt:-", (300.0, 0.0)),
+    ((300.0, 0.0), "wind_kt:-", (300.0, 0.0)),
+])
+def test_stepped_wind_stays_on_a_10deg_5kt_grid(start, key, want):
+    d, k = main_mod._stepped_wind(*start, key)
+    assert (d % 360.0, k) == pytest.approx(want)
+
+
+def test_stack_settings_shows_profile_wind_on_grid_after_a_click(db):
+    import windsaloft
+    from render import STACK_W, STACK_H
+    surf = pygame.Surface((STACK_W, STACK_H))
+    w = _bare_world(db)
+    w.sim.set_winds_aloft(windsaloft.parse_cli("3000:280/20 9000:310/30"))
+    r = Renderer(surf)
+    r.draw(_stack_scene(w, db, stack_tab="SETTINGS"))
+    ui = {"layout": "stack", "stack_tab": "SETTINGS", "time_warp": 1}
+    d0, _ = w.sim.current_wind()
+    assert d0 % 10 != 0                                  # interpolated, off the grid
+    main_mod._on_stack_click(_click(*r._stack_hit["wind_dir:+"].center), w, ui, r)
+    assert w.sim.winds_aloft is None and w.sim.wind_from % 10 == 0
+
+
+def test_bare_nav1_knob_press_does_not_move_gps_obs(db):
+    from ifr1 import Event, Mode
+    w = _gps_obs_world(db, magvar=-13.0)
+    w.radios.nav1.set_obs(250.0)
+    main_mod.route_event(Event(mode=Mode.NAV1, pressed=("KNOB",)), w)   # latch shift only
+    main_mod.route_event(Event(mode=Mode.NAV1, pressed=("SWAP",)), w)
+    assert w.gns.obs_course == pytest.approx(100.0)
