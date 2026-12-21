@@ -195,6 +195,19 @@ def test_http_get_text_400_surfaces_open_meteos_reason(monkeypatch):
         wx._http_get_text("https://example.invalid/x")
 
 
+def test_http_get_text_429_is_a_clean_data_unavailable(monkeypatch):
+    import io
+    import urllib.error
+
+    def fake_urlopen(req, timeout=None):
+        body = json.dumps({"reason": "Daily API request limit exceeded.", "error": True}).encode()
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(wx.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(wx.DataUnavailable, match="429.*Daily API request limit"):
+        wx._http_get_text("https://example.invalid/x")
+
+
 def test_winds_aloft_url_asks_for_knots_utc_and_every_pressure_level():
     url = wx.winds_aloft_url(42.36, -71.01)
     assert url.startswith("https://api.open-meteo.com/v1/gfs?")

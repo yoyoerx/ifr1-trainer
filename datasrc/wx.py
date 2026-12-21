@@ -93,7 +93,17 @@ def _http_get_text(url: str, *, timeout: int = HTTP_TIMEOUT) -> str:
             except (json.JSONDecodeError, AttributeError):
                 detail = body or exc.reason
             raise DataUnavailable(f"400 Bad Request: {url} ({detail})") from exc
-        raise
+        # anything else (429 rate limit, 5xx outage, ...) is still "not
+        # available right now" - report it cleanly, with the server's reason
+        # when it gave one (Open-Meteo: {"reason": "Daily API request limit
+        # exceeded..."}), rather than a traceback.
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        try:
+            detail = json.loads(body).get("reason") or body
+        except (json.JSONDecodeError, AttributeError):
+            detail = body
+        raise DataUnavailable(f"HTTP {exc.code} {exc.reason}: {url}"
+                              + (f" ({detail.strip()})" if detail.strip() else "")) from exc
     except urllib.error.URLError as exc:
         raise DataUnavailable(f"cannot reach {url}: {exc.reason}") from exc
 
