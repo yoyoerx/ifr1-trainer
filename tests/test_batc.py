@@ -3,7 +3,10 @@
 import datetime as dt
 import json
 import os
+import socket
+import struct
 import sys
+import threading
 import time
 from urllib.parse import parse_qsl, urlsplit
 
@@ -11,7 +14,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
-from batc import mora, ofp, route  # noqa: E402
+import main  # noqa: E402
+from batc import mora, ofp, route, server  # noqa: E402
 from batc.route import PlanError  # noqa: E402
 from batc.server import App  # noqa: E402
 from batc.weather import (ManualWinds, StationWinds, Weather, WindPoint, ceiling_ft, to_cli,  # noqa: E402
@@ -329,3 +333,54 @@ def test_saved_flights_and_aircraft(db, tmp_path):
     assert app.post("/api/flights/delete", {"name": "Home"}) == []
     app.post("/api/aircraft/save", AC)
     assert app.get("/api/aircraft", {})[-1]["id"] == "T"
+
+
+def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypatch):
+    app, started = App(tmp_path, db=db, grid={}), []
+
+    class Trainer:
+        def __init__(self, cmd, **kw):
+            started.append(cmd)
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout):
+            raise server.subprocess.TimeoutExpired("main.py", timeout)
+
+    monkeypatch.setattr(server.subprocess, "Popen", Trainer)
+    monkeypatch.setattr(server, "xplane_answers", lambda: False)
+    with pytest.raises(PlanError, match="X-Plane is not answering"):
+        app.post("/api/trainer-xplane", _form())
+    assert started == []
+    app.post("/api/trainer", _form())                    # the plain button never needs X-Plane
+    assert "--xplane-drive" not in started[0]
+    monkeypatch.setattr(server, "xplane_answers", lambda: True)
+    app.post("/api/trainer-xplane", _form())
+    cfg = main.parse_args(started[1][2:])
+    assert cfg.xplane_feed and cfg.xplane_drive
+    assert (cfg.plan[0], cfg.plan[-1]) == ("KAAA", "KBBB")
+
+
+def test_xplane_answers_needs_a_position():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sim:
+        sim.bind(("127.0.0.1", 0))
+        sim.settimeout(5)
+        port = sim.getsockname()[1]
+        assert not server.xplane_answers(0.2, xplane_port=port)
+
+        def reply():
+            while True:
+                _data, addr = sim.recvfrom(2048)
+                try:
+                    sim.sendto(b"RREF," + b"".join(struct.pack("<if", i, v) for i, v in
+                                                   ((0, 39.0), (1, -77.0), (2, 100.0))), addr)
+                except OSError:
+                    return
+                if addr != old:
+                    return
+        old = sim.recvfrom(2048)[1]                      # left over from the silent try
+        t = threading.Thread(target=reply, daemon=True)
+        t.start()
+        assert server.xplane_answers(3.0, xplane_port=port)
+        t.join(5)

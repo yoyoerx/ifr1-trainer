@@ -36,7 +36,7 @@ details summary{cursor:pointer;color:var(--mut)}
 <label>Airline (ICAO)<input class="up" name="airline" maxlength="3" placeholder="blank for GA"></label><label>Flight number<input class="up" name="flight" maxlength="7" placeholder="tail number"></label><label>People<input name="pax" inputmode="numeric" value="1"></label>
 <label>Wind from (true)<input name="wind_dir" inputmode="numeric" placeholder="live"></label><label>Wind (kt)<input name="wind_spd" inputmode="numeric" placeholder="live"></label><label>Payload (lb)<input name="payload" inputmode="numeric" placeholder="0"></label>
 <label class="w6">Aircraft<select name="ac" id="ac"></select></label></div>
-<div class="row"><button type="button" class="p" id="send">Send to BeyondATC</button><button type="submit" id="check">Check route</button><button type="button" id="fms">Save .fms for X-Plane</button><button type="button" id="tr">Fly in IFR trainer</button></div>
+<div class="row"><button type="button" class="p" id="send">Send to BeyondATC</button><button type="submit" id="check">Check route</button><button type="button" id="fms">Save .fms for X-Plane</button><button type="button" id="tr">Fly in IFR trainer</button><button type="button" id="trx">Fly in trainer + X-Plane</button></div>
 <p id="msg" role="status"></p></form></section>
 <section><h2>Saved flights</h2><div class="row" style="margin-top:0"><select id="fl" aria-label="Saved flights" style="flex:1;margin:0"></select><button id="flo">Load</button><button id="fld">Delete</button></div>
 <div class="row"><input id="fln" aria-label="Flight name" placeholder="Name this flight" style="flex:1;margin:0"><button id="fls">Save</button></div></section>
@@ -72,6 +72,7 @@ F.onsubmit=e=>{e.preventDefault();run('/api/check',v=>v.warnings.length?'Route i
 $('#send').onclick=()=>run('/api/send',v=>v.callsign+' is ready. Load the SimBrief flight in BeyondATC.');
 $('#fms').onclick=()=>run('/api/fms',v=>'Saved '+v.file+' to X-Plane\'s FMS plans folder.');
 $('#tr').onclick=()=>run('/api/trainer',()=>'The IFR trainer is starting on this route.');
+$('#trx').onclick=()=>run('/api/trainer-xplane',()=>'The trainer is following X-Plane. Take off in X-Plane, then press F12 in the trainer window.');
 async function status(){try{const s=await api('/api/status'),t=x=>new Date(x*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 $('#st').innerHTML=(s.link?'<span class="on">BeyondATC link on</span>':'<span class="off">BeyondATC link off</span>')+' &nbsp; '+(s.active?`Plan sent: <b>${esc(s.active.callsign)} ${esc(s.active.orig)}-${esc(s.active.dest)}</b> at ${t(s.active.time)}`:'No plan sent yet')+(s.link&&s.active&&s.fetched>=Math.floor(s.active.time)?` &nbsp; <span class="on">Loaded by BeyondATC at ${t(s.fetched)}</span>`:'')}catch(e){$('#st').textContent=e.message}}
 function acl(k){opts($('#ac'),acs.map(a=>[a.id,a.id+' - '+a.name]),k);aform()}function aform(){const a=acs.find(x=>x.id==$('#ac').value)||{};for(const e of A.elements)if(e.name)e.value=a[e.name]??''}$('#ac').onchange=aform;

@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import navdata
+import xplane_feed
 from datasrc.airac import cycle_from_ident
 
 from . import mora, ofp, route
@@ -133,8 +134,9 @@ class App:
         return {"active": self.store.load("active-info.json", None), "cycle": self.db.cycle,
                 "link": time.time() - link.get("beat", 0) < 15, "fetched": link.get("fetched") or 0}
 
-    def fly_in_trainer(self, p, winds) -> dict:
-        """Start ``main.py`` on this route, with the planner's winds."""
+    def fly_in_trainer(self, p, winds, *, xplane: bool = False) -> dict:
+        """Start ``main.py`` on this route, with the planner's winds. ``xplane``
+        links it to a running X-Plane: it follows the sim until F12."""
         if self.trainer is not None and self.trainer.poll() is None:
             raise PlanError("The IFR trainer is already running. Close it first.")
         form = p.form
@@ -143,6 +145,10 @@ class App:
         prof = winds.profile(p.legs[len(p.legs) // 2].point.pos)
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]
+        if xplane:
+            if not xplane_answers():
+                raise PlanError("X-Plane is not answering. Start X-Plane 12, load a flight, then try again.")
+            cmd += ["--xplane-feed", "--xplane-drive"]
         log = self.store.root / "trainer.log"
         with open(log, "wb") as f:
             self.trainer = subprocess.Popen(cmd, cwd=REPO, stdout=f, stderr=subprocess.STDOUT)
@@ -175,7 +181,7 @@ class App:
         return None
 
     def post(self, path: str, b: dict):
-        if path in ("/api/check", "/api/send", "/api/fms", "/api/trainer"):
+        if path in ("/api/check", "/api/send", "/api/fms", "/api/trainer", "/api/trainer-xplane"):
             p, winds = self.plan(b)
             plan_json = self.ofp(p, winds)            # also validates the callsign and time
             out = self.view(p, winds, plan_json)
@@ -189,8 +195,8 @@ class App:
                     raise PlanError(f"{folder} does not exist. Set \"xplane\" in data/batc/config.json.")
                 out["file"] = f"BATC_{p.dep.ident}{p.arr.ident}.fms"
                 (folder / out["file"]).write_text(ofp.fms_text(p, self.db.cycle), encoding="ascii", newline="\n")
-            elif path == "/api/trainer":
-                self.fly_in_trainer(p, winds)
+            elif path in ("/api/trainer", "/api/trainer-xplane"):
+                self.fly_in_trainer(p, winds, xplane=path.endswith("-xplane"))
             return out
         for kind, file, key, default in (("flights", "flights.json", "name", []), ("aircraft", "aircraft.json", "id", AIRCRAFT)):
             if path not in (f"/api/{kind}/save", f"/api/{kind}/delete"):
@@ -209,6 +215,18 @@ class App:
             self.store.save(file, rows)
             return rows
         return None
+
+
+def xplane_answers(wait_s: float = 2.0, **feed) -> bool:
+    """True if an X-Plane with a flight loaded is sending its position on this PC."""
+    with xplane_feed.XPlaneFeed(**feed) as f:
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            f.poll()
+            if f.alive:
+                return True
+            time.sleep(0.05)
+    return False
 
 
 def time_date():

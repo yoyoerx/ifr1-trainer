@@ -195,6 +195,9 @@ under a name.
 - **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
   uses one wind profile, from the middle of the route. Close a trainer started this way
   before starting another.
+- **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can
+  follow the flight. Load a flight in X-Plane first. The trainer follows X-Plane until you
+  take off and press `F12` in the trainer window (see "Flying X-Plane's aircraft" below).
 
 **Live winds.** With the wind boxes blank, the planner fetches NOAA forecast winds and
 temperatures (through Open-Meteo) about every 100 nm along the route, for the hour the flight
