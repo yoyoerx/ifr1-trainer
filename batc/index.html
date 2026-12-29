@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BATC Flight Planner</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#17212b;--mut:#5b6875;--line:#d5dce3;--acc:#0b62a8;--ok:#17713d;--warn:#8a5300;--err:#b3261e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#10161c;--card:#19222b;--ink:#e6ecf1;--mut:#9aa8b5;--line:#2f3b47;--acc:#6db5f2;--ok:#6fcf97;--warn:#f0b655;--err:#ff8a80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:18px;margin:0}h2{font-size:15px;margin:0 0 10px}#st{color:var(--mut)}#st b{color:var(--ink)}.on{color:var(--ok)!important}.off{color:var(--warn)!important}
+main{display:grid;grid-template-columns:minmax(340px,440px) minmax(0,1fr);gap:16px;padding:16px 20px;max-width:1400px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:16px}
+.g{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}.g>*{grid-column:span 2}.w3{grid-column:span 3}.w6{grid-column:span 6}
+label{display:block;font-size:13px;color:var(--mut)}input,select,textarea{width:100%;margin-top:3px;padding:7px 8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:5px}
+.up{text-transform:uppercase}textarea{resize:vertical;min-height:62px;font-family:ui-monospace,Consolas,monospace}
+button{font:inherit;padding:8px 14px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);cursor:pointer}button:hover{border-color:var(--acc)}
+button.p{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}#msg{margin:12px 0 0;min-height:1.4em}#msg.e{color:var(--err)}#msg.k{color:var(--ok)}
+.hint{font-size:13px;color:var(--mut);min-height:1.2em}#warn{margin:8px 0;padding-left:18px;color:var(--warn)}
+.sum{display:flex;flex-wrap:wrap;gap:6px 24px;margin-bottom:8px}.sum b{font-size:17px}pre{white-space:pre-wrap;margin:8px 0;font:13px/1.45 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+.tb{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 10px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:500;font-size:13px}th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
+svg{width:100%;height:300px;display:block;background:var(--bg);border-radius:6px;margin:8px 0}svg text{font:12px system-ui;fill:var(--ink)}
+details summary{cursor:pointer;color:var(--mut)}
+</style></head><body>
+<header><h1>BATC Flight Planner</h1><div id="st" aria-live="polite">Loading...</div></header>
+<main><div>
+<section><h2>Flight</h2><form id="f" autocomplete="off"><div class="g">
+<label>From<input class="up" name="orig" required maxlength="4"></label><label>To<input class="up" name="dest" required maxlength="4"></label><label>Alternate<input class="up" name="altn" maxlength="4"></label>
+<div class="hint w3" id="h_orig"></div><div class="hint w3" id="h_dest"></div>
+<label class="w3">Departure runway<select name="orig_rwy"></select></label><label class="w3">Arrival runway<select name="dest_rwy"></select></label>
+<label class="w3">SID<select name="sid"></select></label><label class="w3">SID transition<select name="sid_trans"></select></label>
+<label class="w3">STAR<select name="star"></select></label><label class="w3">STAR transition<select name="star_trans"></select></label>
+<label class="w6">Route (fixes and airways, blank for direct)<textarea class="up" name="route" spellcheck="false" placeholder="EMI V457 LRP"></textarea></label>
+<label>Cruise (ft)<input name="altitude" inputmode="numeric" required value="6000"></label><label>Departure (UTC)<input name="dep_time" placeholder="now + 30 min"></label><label>Rules<select name="rules"><option value="I">IFR</option><option value="V">VFR</option></select></label>
+<label>Airline (ICAO)<input class="up" name="airline" maxlength="3" placeholder="blank for GA"></label><label>Flight number<input class="up" name="flight" maxlength="7" placeholder="tail number"></label><label>People<input name="pax" inputmode="numeric" value="1"></label>
+<label>Wind from (true)<input name="wind_dir" inputmode="numeric" placeholder="live"></label><label>Wind (kt)<input name="wind_spd" inputmode="numeric" placeholder="live"></label><label>Payload (lb)<input name="payload" inputmode="numeric" placeholder="0"></label>
+<label class="w6">Aircraft<select name="ac" id="ac"></select></label></div>
+<div class="row"><button type="button" class="p" id="send">Send to BeyondATC</button><button type="submit" id="check">Check route</button><button type="button" id="fms">Save .fms for X-Plane</button><button type="button" id="tr">Fly in IFR trainer</button></div>
+<p id="msg" role="status"></p></form></section>
+<section><h2>Saved flights</h2><div class="row" style="margin-top:0"><select id="fl" aria-label="Saved flights" style="flex:1;margin:0"></select><button id="flo">Load</button><button id="fld">Delete</button></div>
+<div class="row"><input id="fln" aria-label="Flight name" placeholder="Name this flight" style="flex:1;margin:0"><button id="fls">Save</button></div></section>
+<section><details><summary>Edit aircraft</summary><form id="a" autocomplete="off"><div class="g" style="margin-top:10px">
+<label class="w3">List name<input name="id" required></label><label class="w3">Full name<input name="name"></label>
+<label>ICAO type<input class="up" name="type" maxlength="4" required></label><label>Tail number<input class="up" name="reg" maxlength="8"></label><label>Wake<select name="wake"><option>L</option><option>M</option><option>H</option><option>J</option></select></label>
+<label>Cruise (KTAS)<input name="tas" inputmode="numeric" required></label><label>Climb (fpm)<input name="climb" inputmode="numeric" required></label><label>Descent (fpm)<input name="descent" inputmode="numeric" required></label>
+<label>Fuel (lb/hr)<input name="burn" inputmode="numeric" required></label><label>Tanks (lb)<input name="tanks" inputmode="numeric"></label><label>Equipment<input class="up" name="equip"></label>
+<label>Empty (lb)<input name="oew" inputmode="numeric"></label><label>Max takeoff (lb)<input name="mtow" inputmode="numeric"></label><label>Seats<input name="seats" inputmode="numeric"></label></div>
+<div class="row"><button type="submit">Save aircraft</button><button type="button" id="ad">Delete aircraft</button></div><p class="hint">Performance figures are rough starting points. Change them to match your aircraft.</p></form></details></section>
+</div><div><section id="out"><h2>Plan</h2><p class="hint">Fill in the flight and check the route.</p></section></div></main>
+<script>
+const $=s=>document.querySelector(s),F=$('#f'),A=$('#a');let acs=[],fls=[],ap={};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(u,b){let r;try{r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{})}catch{throw Error('The planner is not running. Start it again with scripts/batc-start.cmd.')}const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+function msg(t,c){$('#msg').textContent=t;$('#msg').className=c||''}
+const opts=(s,L,keep)=>{const v=keep??s.value;s.innerHTML=L.map(([a,b])=>`<option value="${esc(a)}">${esc(b)}</option>`).join('');if(L.some(x=>x[0]==v))s.value=v};
+function form(){const o=Object.fromEntries(new FormData(F));for(const k of['orig','dest','altn','route','airline','flight'])o[k]=o[k].trim().toUpperCase();o.aircraft=acs.find(x=>x.id==o.ac);return o}
+function trans(k,keep){const p=k=='sid'?ap.orig?.sids:ap.dest?.stars,s=F[k].value,t=p?.[s]||[];opts(F[k+'_trans'],[['',t.length?'From route':'None'],...t.map(x=>[x,x])],keep)}
+async function field(k,keep={}){const id=F[k].value.trim();ap[k]=null;$('#h_'+k).textContent='';if(id.length>2)try{ap[k]=await api('/api/airport?id='+encodeURIComponent(id));$('#h_'+k).textContent=ap[k].name+', '+ap[k].elev+' ft'}catch(e){$('#h_'+k).textContent=e.message}
+const a=ap[k];opts(F[k+'_rwy'],[['','Automatic'],...(a?.runways||[]).map(r=>[r.ident,r.ident+' ('+r.len.toLocaleString()+' ft)'])],keep[k+'_rwy']);const q=k=='orig'?'sid':'star',P=Object.keys((k=='orig'?a?.sids:a?.stars)||{});opts(F[q],[['','None'],...P.map(x=>[x,x])],keep[q]);trans(q,keep[q+'_trans'])}
+F.orig.onchange=()=>field('orig');F.dest.onchange=()=>field('dest');F.sid.onchange=()=>trans('sid');F.star.onchange=()=>trans('star');
+function map(v){const P=[v.dep.pos,...v.legs.map(l=>l.pos)],la=P.map(p=>p[0]),k=Math.cos((Math.min(...la)+Math.max(...la))/2*Math.PI/180),l0=P[0][1],X=P.map(p=>((p[1]-l0+540)%360-180)*k),W=700,H=300,m=46,x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...la),y1=Math.max(...la),s=Math.min((W-2*m)/Math.max(x1-x0,.02),(H-2*m)/Math.max(y1-y0,.02)),q=X.map((x,i)=>[W/2+(x-(x0+x1)/2)*s,H/2-(la[i]-(y0+y1)/2)*s]);
+let used=[],t='';const N=[v.dep.icao,...v.legs.map(l=>l.ident)];q.forEach((c,i)=>{if(/^TO[CD]$/.test(N[i]))return;const end=i==0||i==q.length-1;t+=`<circle cx="${c[0]}" cy="${c[1]}" r="${end?5:3}" fill="var(--acc)"/>`});
+[0,q.length-1,...q.map((_,i)=>i).slice(1,-1)].forEach(i=>{if(/^TO[CD]$/.test(N[i]))return;const[c,d]=q[i];if(used.some(u=>Math.abs(u[0]-c)<52&&Math.abs(u[1]-d)<14))return;used.push([c,d]);t+=`<text x="${c+7}" y="${d-7}">${esc(N[i])}</text>`});
+return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Route map from ${esc(v.dep.icao)} to ${esc(v.arr.icao)}"><polyline fill="none" stroke="var(--acc)" stroke-width="2" points="${q.map(c=>c.join()).join(' ')}"/>${t}</svg>`}
+function show(v){const h=Math.floor(v.minutes/60),m=v.minutes%60;$('#out').innerHTML=`<h2>Plan</h2><div class="sum"><b>${esc(v.callsign)}</b><b>${esc(v.dep.icao)} ${esc(v.rwy[0])} to ${esc(v.arr.icao)} ${esc(v.rwy[1])}</b><span>${v.distance} NM</span><span>${h}h ${String(m).padStart(2,0)}m</span><span>${v.burn.toLocaleString()} lb est. burn</span><span>Cycle ${esc(v.cycle)}</span></div><p class="hint">Winds: ${esc(v.winds)}</p>
+${v.warnings.length?'<ul id="warn">'+v.warnings.map(w=>`<li>${esc(w)}</li>`).join('')+'</ul>':''}<pre>${esc(v.route)}</pre>${map(v)}
+<div class="tb"><table><thead><tr><th>Fix<th>Via<th>Course (mag)<th>NM<th>Altitude<th>MORA<th>Wind<th>OAT<th>GS<th>Elapsed</thead><tbody>${v.legs.map(l=>`<tr><td>${esc(l.ident)}<td>${esc(l.via)}<td>${String(l.mag%360).padStart(3,0)}&deg;<td>${l.dist}<td>${l.alt.toLocaleString()}<td>${l.mora?l.mora.toLocaleString():''}<td>${l.wind[1]?String(l.wind[0]).padStart(3,0)+'/'+l.wind[1]:'calm'}<td>${l.oat}&deg;C<td>${l.gs}<td>${Math.floor(l.min/60)}:${String(l.min%60).padStart(2,0)}`).join('')}</tbody></table></div>
+<pre>${Object.entries(v.reports).map(([k,r])=>esc(r.metar||k+': no current METAR')).join('\n')}</pre>${Object.values(v.reports).some(r=>r.taf)?`<details><summary>TAFs</summary><pre>${Object.values(v.reports).map(r=>esc(r.taf)).filter(Boolean).join('\n\n')}</pre></details>`:''}<details><summary>ICAO flight plan</summary><pre>${esc(v.fpl)}</pre></details>`}
+async function run(u,ok){if(!F.reportValidity())return;msg('Working...');for(const b of F.querySelectorAll('button'))b.disabled=true;try{const v=await api(u,form());if(v.legs)show(v);msg(ok(v),'k');status()}catch(e){msg(e.message,'e')}for(const b of F.querySelectorAll('button'))b.disabled=false}
+F.onsubmit=e=>{e.preventDefault();run('/api/check',v=>v.warnings.length?'Route is valid. See the notes on the plan.':'Route is valid.')};
+$('#send').onclick=()=>run('/api/send',v=>v.callsign+' is ready. Load the SimBrief flight in BeyondATC.');
+$('#fms').onclick=()=>run('/api/fms',v=>'Saved '+v.file+' to X-Plane\'s FMS plans folder.');
+$('#tr').onclick=()=>run('/api/trainer',()=>'The IFR trainer is starting on this route.');
+async function status(){try{const s=await api('/api/status'),t=x=>new Date(x*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+$('#st').innerHTML=(s.link?'<span class="on">BeyondATC link on</span>':'<span class="off">BeyondATC link off</span>')+' &nbsp; '+(s.active?`Plan sent: <b>${esc(s.active.callsign)} ${esc(s.active.orig)}-${esc(s.active.dest)}</b> at ${t(s.active.time)}`:'No plan sent yet')+(s.link&&s.active&&s.fetched>=Math.floor(s.active.time)?` &nbsp; <span class="on">Loaded by BeyondATC at ${t(s.fetched)}</span>`:'')}catch(e){$('#st').textContent=e.message}}
+function acl(k){opts($('#ac'),acs.map(a=>[a.id,a.id+' - '+a.name]),k);aform()}function aform(){const a=acs.find(x=>x.id==$('#ac').value)||{};for(const e of A.elements)if(e.name)e.value=a[e.name]??''}$('#ac').onchange=aform;
+A.onsubmit=async e=>{e.preventDefault();const a=Object.fromEntries(new FormData(A));for(const k of['tas','burn','climb','descent','oew','mtow','tanks','seats'])a[k]=Number(a[k])||0;for(const k of['type','reg','equip'])a[k]=a[k].trim().toUpperCase();try{acs=await api('/api/aircraft/save',a);acl(a.id.trim());msg('Aircraft saved.','k')}catch(x){msg(x.message,'e')}};
+$('#ad').onclick=async()=>{try{acs=await api('/api/aircraft/delete',{id:$('#ac').value});acl();msg('Aircraft deleted.','k')}catch(x){msg(x.message,'e')}};
+function fll(k){opts($('#fl'),fls.length?fls.map(x=>[x.name,x.name]):[['','No saved flights']],k)}
+$('#fls').onclick=async()=>{const n=$('#fln').value.trim()||(F.orig.value+'-'+F.dest.value).toUpperCase();try{fls=await api('/api/flights/save',{name:n,form:form()});fll(n);$('#fln').value='';msg('Saved '+n+'.','k')}catch(x){msg(x.message,'e')}};
+$('#fld').onclick=async()=>{if(!$('#fl').value)return;try{fls=await api('/api/flights/delete',{name:$('#fl').value});fll();msg('Flight deleted.','k')}catch(x){msg(x.message,'e')}};
+$('#flo').onclick=async()=>{const x=fls.find(y=>y.name==$('#fl').value);if(!x)return;const o=x.form;for(const k of['orig','dest','altn','route','altitude','dep_time','rules','airline','flight','pax','wind_dir','wind_spd','payload'])F[k].value=o[k]??'';if(acs.some(a=>a.id==o.ac)){F.ac.value=o.ac;aform()}await Promise.all([field('orig',o),field('dest',o)]);run('/api/check',()=>'Loaded '+x.name+'.')};
+(async()=>{try{[acs,fls]=await Promise.all([api('/api/aircraft'),api('/api/flights')]);acl();fll();await Promise.all([field('orig'),field('dest')])}catch(e){msg(e.message,'e')}status();setInterval(status,4000)})();
+</script></body></html>

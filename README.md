@@ -13,7 +13,7 @@ not real-world navigation.
 
 See `WORKING.md` for the detailed task tracker and `ARCHITECTURE.md` for the map.
 `FINDINGS.md` records the GNS 530 validation against the Garmin Pilot's Guide.
-860 tests passing. The trainer runs:
+Over 1,000 tests cover it (`pytest`). The trainer runs:
 
 ```
 python main.py --plan "KBOS PVD KJFK" --wind 300/25       # 530 + moving map
@@ -26,6 +26,7 @@ python main.py --dual                                     # a 530 on FMS1 + a 43
 python main.py --no-device                                # hand-fly, keyboard only
 python main.py --xplane-feed                              # take ownship position from X-Plane
 python main.py --gdl90 --gdl90-host 192.168.1.255         # feed a tablet EFB (ForeFlight etc.)
+python -m batc                                            # plan flights for BeyondATC (see below)
 ```
 
 `L` switches layout, `H` toggles NAV1 needle<->HSI, `A`/`F1..F5` work the autopilot.
@@ -61,9 +62,20 @@ instead of handing the PDF to the OS viewer; SETTINGS exposes wind and
 time-warp for changing in flight. The window resizes larger while `stack` is
 active and back down when you leave it.
 
-Any long flag can go in a config file instead (`octavi.toml` / `octavi.json` in
-the working dir or `~/.config/octavi-ifr-trainer/`, or `--config PATH`); the
-command line overrides it. Example:
+**Starting conditions.** `--altitude FT` (default 5000) and `--tas KT` (default 140) set the
+starting altitude and true airspeed. With the autopilot off, the aircraft follows the GPS
+flight plan by itself; `--manual` starts with that off so you steer with `←`/`→`, and `N`
+toggles it in flight. `--headless` runs a few frames and exits, as a smoke test.
+
+**Touching the ground ends the flight.** With the built-in flight model, reaching field
+elevation within 8 nm of an airport freezes the sim and shows **LANDED** (on a runway) or
+**CRASHED** (anywhere else). Restart the trainer to fly again. This does not apply with
+`--xplane-feed`.
+
+Any long flag can go in a config file instead: `octavi.toml` / `octavi.json` in the
+working dir, `config.toml` / `config.json` in `~/.config/octavi-ifr-trainer/`, or
+`--config PATH`. Keys use underscores (`--ap-course` is `ap_course`), and the command
+line overrides the file. Example:
 
 ```toml
 # octavi.toml
@@ -114,6 +126,12 @@ domain) for ownship magnetic variation. Each origin + licence is logged in the
 - [x] `xplane_feed.py` - optional live ownship from X-Plane over UDP (`RREF`),
       seamless fallback to the scripted model
 - [x] `gdl90_out.py` - GDL90 broadcaster (`--gdl90`) for a tablet EFB
+- [x] `foreflight_discovery.py` - finds a ForeFlight tablet for GDL90 (`--gdl90-discover`)
+- [x] `windsaloft.py` - wind + temperature profile by altitude (`--winds-aloft`)
+- [x] `datasrc/wx.py` + `wx_auto.py` - METAR/TAF/winds fetch + optional auto-refresh
+- [x] `datasrc/dtpp.py` - FAA approach plate index + PDFs (AUX > Charts, `stack` PLATE tab)
+- [x] `faa2xp/` - installs the FAA cycle into X-Plane 12
+- [x] `batc/` - flight planner that feeds BeyondATC in place of SimBrief
 - [x] `config.py` - `octavi.toml` / `octavi.json`, merged under the CLI
 - [x] `wmm.py` - WMM 2025 declination for ownship magvar (matches NOAA's table)
 - [x] `pyproject.toml` - `pip install -e .` gives the `octavi-trainer` command
@@ -133,6 +151,67 @@ python ifr1.py          # decoded view using the current LAYOUT
 If the explorer says "No IFR-1 found" but it is plugged in, another process is
 holding it open. Close X-Plane (the bundled Octavi `win.xpl` plugin grabs the
 device), MobiFlight, or the Octavi config app.
+
+## BeyondATC flight planner
+
+`batc/` is a local flight planner that stands in for SimBrief, so BeyondATC gets IFR
+plans built on the current FAA cycle. It needs the FAA data cached first
+(`python -m datasrc.faa update`) and covers the US only.
+
+```
+scripts\batc-start.cmd     # planner in the browser + BeyondATC link (administrator prompt)
+python -m batc              # just the planner, no link (--no-browser, --data-dir PATH)
+scripts\batc-undo.cmd      # clean up if the link window was closed without pressing Q
+```
+
+1. Run `scripts\batc-start.cmd` and accept the administrator prompt. The planner opens at
+   <http://127.0.0.1:8765/> and the header shows **BeyondATC link on**.
+2. Fill in the flight and press **Check route**. Notes and warnings appear on the plan.
+3. Press **Send to BeyondATC**, then load the SimBrief flight in BeyondATC as usual. The
+   header shows when BeyondATC has loaded it.
+4. Press `Q` in the link window to restore the real www.simbrief.com.
+
+**The form**
+
+| Field | Notes |
+|---|---|
+| Airports | ICAO ident, or the three-letter one. The alternate is optional. |
+| Runways | *Automatic* picks the best headwind among the longer runways, from the METAR. |
+| SID / STAR | Pick from the lists, or type them at the start and end of the route. |
+| Route | Fixes and airways, e.g. `EMI V457 LRP`. Blank is direct. |
+| Cruise | Feet; a number below 1000 is read as a flight level. |
+| Departure | UTC, e.g. `14:30`. Blank is 30 minutes from now. |
+| Airline / flight number | Leave both blank to use the aircraft's tail number as the callsign. |
+| Wind | One true direction and speed for the whole flight. Blank uses live winds (see below). |
+
+**Edit aircraft** changes the built-in profiles (PA28, C172, SR22, BE58, B738, A333) or adds
+your own; their figures are rough starting points. **Saved flights** stores the whole form
+under a name.
+
+**Other buttons**
+
+- **Save .fms for X-Plane** writes `BATC_<from><to>.fms` to X-Plane's `Output/FMS plans`.
+- **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
+  uses one wind profile, from the middle of the route. Close a trainer started this way
+  before starting another.
+
+**Live winds.** With the wind boxes blank, the planner fetches NOAA forecast winds and
+temperatures (through Open-Meteo) about every 100 nm along the route, for the hour the flight
+passes each point. Forecasts reach about two days ahead. If one cannot be fetched, the plan
+uses the nearest point within 250 nm, or calm wind with a warning.
+
+**What the link changes.** BeyondATC only fetches plans from www.simbrief.com. While the link
+window is open, that name points to this PC: `batc/link.ps1` adds two lines to the Windows
+hosts file and a certificate for that one name, valid for two days. The real SimBrief site
+cannot be reached from this PC during that time. Closing with `Q` removes both. The link needs
+port 443, so it stops with a message if another program such as IIS or Docker is using it.
+
+**Settings and files** are in `data/batc/` (not in git). `config.json` holds `xplane` (the
+X-Plane 12 folder, for .fms files) and `port` (default 8765). If something fails, look at
+`link-log.txt` for the link and `trainer.log` for a trainer started from the planner.
+
+Fuel, weights and times are estimates. NOTAMs, SIGMETs, takeoff and landing performance and
+terrain are not provided. Not for real-world flight planning.
 
 ## IFR-1 HID protocol
 
@@ -223,6 +302,7 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `↑` / `↓` | Target altitude +500 / −500 ft |
 | `,` / `.` | IAS set-point −5 / +5 kt |
 | `1` `2` `3` `4` | Time warp: 1x / 5x / 10x / 20x |
+| `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |
 | `L` | Cycle layout: gps → steam → stack → gps (→ `dual` too, with `--dual`) |
 | `H` | NAV1 CDI ↔ HSI face |
 
@@ -234,10 +314,10 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `Shift+PgUp` / `Shift+PgDn` | Page **group**: NAV → WPT → AUX → NRST (large knob) — the only keyboard route to WPT, AUX (incl. Weather), and NRST |
 | GNS pages, cursor on | On Nearest Airport / Nearest VOR, WPT > Airport Freq / VOR and NAV > NAV/COM, the large knob highlights a frequency and **ENT** puts it in the COM or VLOC **standby** field (then flip-flop) - FINDINGS F59. On Nearest ARTCC / Nearest FSS the knobs swap: **small** picks the facility, **large** the frequency - FINDINGS F62 |
 | `Tab` | CRSR (cursor on/off) |
-| `D` | Open the Direct-To entry page |
+| `D` | Open the Direct-To entry page. With the cursor on a Flight Plan leg, press `D` twice for "Activate Leg?", then `Enter` |
 | `C` | CLR — closes the Direct-To page or backs out of "Activate?", deletes the selected Flight Plan/Catalog row, or backs out to Default NAV (does **not** cancel an active Direct-To by itself — see `X` below) |
 | `R` | Open PROC (approach/SID/STAR selector) |
-| `X` | MNU — opens the Flight Plan / Flight Plan Catalog page menu (Invert/Copy/Sort/Delete), or, with the Direct-To page open, **Direct-to Options** → "Cancel Direct-To NAV?" (the documented way to cancel an active Direct-To and resume the flight plan on the closest leg); Up/Down/Enter/Esc drive it once open |
+| `X` | MNU — opens the Flight Plan / Flight Plan Catalog page menu (Invert/Copy/Sort/Delete, plus Activate Leg with the cursor on a leg), or, with the Direct-To page open, **Direct-to Options** → "Cancel Direct-To NAV?" (the documented way to cancel an active Direct-To and resume the flight plan on the closest leg); Up/Down/Enter/Esc drive it once open |
 | `[` / `]` | Map range out / in |
 | `Home` | Jump to Default NAV page |
 | `S` | Suspend (SUSP) |
@@ -303,8 +383,18 @@ disconnects to a flashing RDY (5 s); from RDY it switches the unit off.
 | `Enter` | Confirm / advance |
 | `Esc` / `Backspace` | Back out |
 
-One known gap: COM/NAV/XPDR standby-frequency tuning is IFR-1-only — it has
-no keyboard fallback today.
+*Flight Plan page with the cursor on* (`Tab`):
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Pick a row |
+| `Enter` | Open the row for editing; `←`/`→` move the cursor, `↑`/`↓` change the character, `Enter` confirms |
+| `Backspace` | CLR: ask to remove the selected waypoint (`Enter` confirms), or back out of an edit |
+
+One known gap: there is no keyboard key that dials a COM, NAV or transponder
+standby value; that needs the IFR-1. Without it you can still send a listed
+frequency to standby with `Enter` from the GNS pages (above), and tune COM2/NAV2
+with the mouse in the `stack` layout.
 
 ## Time warp
 
@@ -338,7 +428,9 @@ X-Plane install:
 * **airspace** (Class Airspace shapefile, opt-in) — Class B/C/D boundaries, for
   the Nearest Airspace page and the map overlay. ~150 MB zipped; not fetched
   by default — `python -m datasrc.faa update --kinds cifp,nasr,artcc,airspace`.
-  See FINDINGS F62.
+  See FINDINGS F62. With airspace cached, the message page also warns when you
+  are near, heading into or inside Class B/C/D airspace; these alerts cannot be
+  turned off (FINDINGS F63).
 
 `python -m datasrc.faa update` fetches + caches them under `data/faa/<cycle>/`
 with a `manifest.json`; `navdata.load()` parses them and stamps the validity
@@ -469,6 +561,11 @@ python -m faa2xp status  --xplane "..."
 python -m faa2xp restore --xplane "..." --yes    # exact undo (originals put back)
 ```
 
+`scripts\update-navdata.ps1` does the whole refresh in one step: it fetches the current FAA
+cycle and, if X-Plane is behind, builds and reinstalls. It skips X-Plane while the sim is
+running and logs to `data\logs\update-navdata.log`, so it suits Windows Task Scheduler on
+each 28-day cycle date. Pass `-XPlane` and `-Python` if your paths differ from its defaults.
+
 It writes only into `Custom Data/` (`earth_nav/fix/awy/hold.dat` merged over the
 default files, plus a copy of the default `CIFP/` and `FAACIFP18`, which X-Plane overrides US
 procedures from) and never
@@ -488,6 +585,7 @@ real viewer's pan/zoom/search instead of a reimplementation.
 ```
 python -m datasrc.dtpp update-index         # fetch the chart index (~16 MB, once per cycle)
 python -m datasrc.dtpp list KLNS            # see what's available before flying
+python -m datasrc.dtpp fetch KLNS 4         # download chart #4 without opening it
 python -m datasrc.dtpp open KLNS 4          # fetch + open chart #4 from that list directly
 ```
 
@@ -513,7 +611,8 @@ its own kinematic model (kept synced to the last live position, so no jump).
 `python main.py --gdl90` broadcasts ownship as **GDL90** on UDP:4000 so
 ForeFlight / Garmin Pilot / FltPlan Go show the aeroplane moving. Off by
 default — when slaved to X-Plane, use the sim's own "Send to ForeFlight"
-instead. `--gdl90-host` sets the destination (default `255.255.255.255`).
+instead. `--gdl90-host` sets the destination (default `255.255.255.255`) and
+`--gdl90-port` the port (default 4000).
 
 Broadcast doesn't reach every network — some Wi-Fi setups (hotel/FBO
 guest networks, some home routers) isolate clients from each other and

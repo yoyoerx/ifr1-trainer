@@ -36,10 +36,11 @@ py-modules = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["datasrc*", "navdata*", "faa2xp*"]
+include = ["datasrc*", "navdata*", "faa2xp*", "batc*"]
 
 [tool.setuptools.package-data]
 "*" = ["assets/fonts/*", "assets/instruments/**/*", "assets/wmm/*"]
+batc = ["index.html", "link.ps1", "ofp_skeleton.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
