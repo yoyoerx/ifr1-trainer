@@ -97,6 +97,7 @@ TIME_WARP_LEVELS = (1, 5, 10, 20)   # keyboard 1/2/3/4; see _on_key and run()'s 
 # so ground contact is only ever checked near a known airport; well away
 # from one there's nothing to check against.
 _GROUND_CHECK_NM = 8.0
+_XP_TAKEOVER_MIN_KT = 50.0       # F12: below this X-Plane is still on the ground
 
 
 # --------------------------------------------------------------------------- #
@@ -108,6 +109,7 @@ class Config:
         self.approach = str(c.get("approach", "")).split()  # [ICAO, IDENT, TRANSITION?]
         self.no_device = bool(c["no_device"])
         self.xplane_feed = bool(c["xplane_feed"])
+        self.xplane_drive = bool(c.get("xplane_drive", False))
         self.xplane_host = str(c["xplane_host"])
         self.gdl90_discover = bool(c.get("gdl90_discover", False))
         self.gdl90 = bool(c["gdl90"]) or self.gdl90_discover  # discovery implies sending
@@ -206,6 +208,10 @@ def parse_args(argv=None) -> Config:
                         "the GPS desired track")
     p.add_argument("--xplane-feed", dest="xplane_feed", action="store_true", default=S,
                    help="take live ownship position from X-Plane over UDP")
+    p.add_argument("--xplane-drive", dest="xplane_drive", action="store_true", default=S,
+                   help="fly X-Plane's aircraft from the trainer, so tools that watch X-Plane "
+                        "(BeyondATC) follow this flight; with --xplane-feed, start by following "
+                        "X-Plane and press F12 to take over")
     p.add_argument("--xplane-host", dest="xplane_host", default=S,
                    help="X-Plane host for the position feed (default 127.0.0.1)")
     p.add_argument("--gdl90", action="store_true", default=S,
@@ -400,6 +406,20 @@ class World:
             except Exception as exc:               # noqa: BLE001 - feed is optional
                 print(f"X-Plane feed not started ({exc}); using the built-in model.")
 
+        self.xp_drive = None
+        if getattr(cfg, "xplane_drive", False):
+            try:
+                import xplane_drive
+                self.xp_drive = xplane_drive.XPlaneDriver(
+                    host=cfg.xplane_host, sim_first=self.feed is not None).open()
+                if self.feed is None:
+                    self.xp_drive.engage()
+                    print(f"X-Plane drive: flying the aircraft in X-Plane at {cfg.xplane_host}:49000")
+                else:
+                    print("X-Plane drive: following X-Plane - press F12 in flight to take over")
+            except Exception as exc:               # noqa: BLE001 - X-Plane is optional
+                print(f"X-Plane drive not started ({exc}).")
+
         self.wx_updater = None
         if cfg.wx_auto_refresh:
             try:
@@ -435,6 +455,38 @@ class World:
         if profile is not None:
             self.sim.set_winds_aloft(profile)
 
+    @property
+    def driving_xplane(self) -> bool:
+        """True while the trainer's flight model is moving X-Plane's aircraft."""
+        return self.xp_drive is not None and self.xp_drive.engaged
+
+    def toggle_xplane_drive(self) -> None:
+        """F12: hand the aircraft between X-Plane's physics and the trainer."""
+        if self.xp_drive is None:
+            print("X-Plane drive is off (start with --xplane-drive)")
+            return
+        if self.xp_drive.engaged:
+            if self.feed is None:
+                print("X-Plane drive: add --xplane-feed to hand the aircraft back in flight")
+                return
+            self.xp_drive.release()
+            self.paused, self.ground_status = False, ""
+            print("X-Plane drive: X-Plane has the aircraft")
+            return
+        st = self.feed.state if self.feed is not None else None
+        if st is None:
+            print("X-Plane drive: no position from X-Plane yet")
+            return
+        if st.gs_kt < _XP_TAKEOVER_MIN_KT:
+            print("X-Plane drive: the trainer cannot taxi - take off in X-Plane first")
+            return
+        self._sync_sim_from(st)
+        # hold what X-Plane was flying; an engaged autopilot re-commands next tick
+        self.sim.command(altitude=st.altitude_ft, tas=self.sim.tas, clear_vs=True)
+        self._ias_managed = False
+        self.xp_drive.engage()
+        print("X-Plane drive: the trainer has the aircraft")
+
     def _sync_sim_from(self, st) -> None:
         """Keep the fallback model parked on the live position so a feed dropout
         does not teleport the aircraft."""
@@ -464,7 +516,7 @@ class World:
         ext = None
         if self.feed is not None:
             self.feed.poll()
-            ext = self.feed.state
+            ext = None if self.driving_xplane else self.feed.state
         self.feed_live = ext is not None
 
         if ext is not None:
@@ -992,6 +1044,7 @@ def run(cfg: Config) -> int:
     nearby: list = []
     last_pos = None
     last_leds = -1
+    last_driving = None
     last_layout = ui["layout"]
 
     while ui["running"]:
@@ -1027,7 +1080,8 @@ def run(cfg: Config) -> int:
         # real frame, using the last sub-tick's Frame. A live X-Plane feed sets
         # its own pace regardless (it's the real world's clock, not ours), so
         # warp has no effect while one is connected.
-        warp = max(1, int(ui.get("time_warp", 1)))
+        # X-Plane and its ATC run in real time too, so no warp while driving it.
+        warp = 1 if w.driving_xplane else max(1, int(ui.get("time_warp", 1)))
         fr = None
         for _ in range(warp):
             fr = w.tick(dt)
@@ -1038,6 +1092,14 @@ def run(cfg: Config) -> int:
 
         if gdl90 is not None:
             gdl90.send(fr.own)
+
+        if w.xp_drive is not None:
+            w.xp_drive.send(fr.own, stopped=w.paused)
+            w.xp_drive.sync_radios(w)
+            if w.driving_xplane != last_driving:
+                last_driving = w.driving_xplane
+                pygame.display.set_caption("Octavi IFR-1 trainer - " + (
+                    "flying X-Plane" if last_driving else "following X-Plane (F12 to take over)"))
 
         if device is not None:
             leds = w.ap.led_bitmask()
@@ -1087,6 +1149,8 @@ def run(cfg: Config) -> int:
         device.close()
     if w.feed is not None:
         w.feed.close()
+    if w.xp_drive is not None:
+        w.xp_drive.close()                 # gives the aircraft back to X-Plane
     if gdl90 is not None:
         gdl90.close()
     if ff_listener is not None:
@@ -1528,6 +1592,8 @@ def _on_key(e, w: World, ui: dict) -> None:
         g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
     elif k == pygame.K_F11:
         w.radios.com1.set_emergency()
+    elif k == pygame.K_F12:
+        w.toggle_xplane_drive()
     elif k == pygame.K_a:
         w.ap.press_ap()
     elif k == pygame.K_F1:

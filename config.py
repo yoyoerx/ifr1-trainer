@@ -57,6 +57,7 @@ DEFAULTS: dict[str, object] = {
     "manual": False,
     "ap_course": "manual",  # NAV on the GPS flies the HSI course pointer ("manual") or the DTK ("auto")
     "xplane_feed": False,
+    "xplane_drive": False,      # the trainer flies X-Plane's aircraft (see xplane_drive.py)
     "xplane_host": "127.0.0.1",
     "gdl90": False,
     "gdl90_host": "255.255.255.255",

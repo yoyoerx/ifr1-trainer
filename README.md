@@ -130,6 +130,7 @@ domain) for ownship magnetic variation. Each origin + licence is logged in the
 - [x] `windsaloft.py` - wind + temperature profile by altitude (`--winds-aloft`)
 - [x] `datasrc/wx.py` + `wx_auto.py` - METAR/TAF/winds fetch + optional auto-refresh
 - [x] `datasrc/dtpp.py` - FAA approach plate index + PDFs (AUX > Charts, `stack` PLATE tab)
+- [x] `xplane_drive.py` - flies X-Plane's aircraft from the trainer, so BeyondATC can follow it
 - [x] `faa2xp/` - installs the FAA cycle into X-Plane 12
 - [x] `batc/` - flight planner that feeds BeyondATC in place of SimBrief
 - [x] `config.py` - `octavi.toml` / `octavi.json`, merged under the CLI
@@ -335,6 +336,7 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `O` / `Shift+O` | NAV1 OBS −1 / +1 |
 | `K` / `P` | NAV2 OBS −1 / +1 |
 | `F11` | COM1 emergency (121.5) |
+| `F12` | With `--xplane-drive --xplane-feed`: take the aircraft from X-Plane / give it back |
 | `A` | AP master |
 | `F1` `F2` `F3` `F4` `F5` `F6` | AP: HDG / NAV / APR / REV / ALT / VS |
 | `G` | GPSS toggle |
@@ -605,6 +607,29 @@ another machine). `xplane_feed.py` subscribes over UDP (`RREF`) to
 `true_airspeed` / `phi` / `theta`. While the sim is answering, its position
 drives the trainer; if the feed goes quiet for ~2 s the trainer falls back to
 its own kinematic model (kept synced to the last live position, so no jump).
+
+## Flying X-Plane's aircraft, for BeyondATC (optional)
+
+BeyondATC connects to X-Plane 12 through its own plugin, which runs inside X-Plane, so it
+cannot see the trainer directly. `--xplane-drive` goes through X-Plane instead: the trainer
+moves X-Plane's aircraft, and BeyondATC follows X-Plane as it normally does. X-Plane 12 has to
+be running with a flight loaded, and the BeyondATC plugin installed.
+
+```
+python main.py --xplane-feed --xplane-drive --plan "KFDK EMI KLNS"   # take off in X-Plane, then F12
+python main.py --xplane-drive --plan "KFDK EMI KLNS"                 # airborne from the start
+```
+
+With both flags the trainer starts by following X-Plane, so you can get your clearance, taxi and
+take off there (the trainer has no ground handling). Once airborne above 50 kt, press `F12`: X-Plane's
+physics switch off and the trainer's flight model and autopilot fly. Press `F12` again to
+give it back for the landing. The window title says who is flying. Quitting also gives it back.
+
+COM1/COM2 active and standby, the transponder code and mode, and the altimeter setting stay the
+same on both sides; the last change on either side wins, so a frequency BeyondATC tunes shows up
+in the trainer. IDENT is sent as well. Time warp is held at 1x while the trainer is flying X-Plane.
+It uses X-Plane's standard UDP port 49000 (`--xplane-host` for another machine); X-Plane must
+not have "Disable Incoming Traffic" set under Settings > Network.
 
 ## Tablet EFB output (optional)
 
