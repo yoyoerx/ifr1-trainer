@@ -63,10 +63,36 @@ def test_airway_segments_and_format():
     # awy_rows directly; the ER record layout is exercised end to end by the real build
     from faa2xp.extract import awy_rows
     from navdata.model import AirwayPoint
-    pts = [(AirwayPoint(10, "AAA", "K6", "E", min_alt_ft=18000, max_alt_ft=45000), ("E", "A")),
+    pts = [(AirwayPoint(10, "AAA", "K6", "E", distance_nm=40.0, min_alt_ft=18000, max_alt_ft=45000), ("E", "A")),
            (AirwayPoint(20, "BBB", "K6", "D"), ("D", " "))]
     (r,) = awy_rows("J90", pts)
     assert fmt_awy(r) == "  AAA K6 11   BBB K6  3 N 2 180 450 J90"
+
+
+def _awy_pairs(er):
+    return {(r.a_ident, r.b_ident) for r in rows(*er).awy}
+
+
+def test_airway_is_not_joined_across_the_end_of_a_published_segment():
+    # verbatim CIFP records: V457 ends at MRB (flag E, no outbound distance), and Alaska has its own V457
+    er = ["SCANER       V457        5100ILI  PADB0N    OL                        04930118     090000570017500                         ",
+          "SCANER       V457        5110MARVNPAEA0E    OL                        049300820475 090000570017500                         ",
+          "SUSAER       V457        0200EMI  K6D 0V    OL                        269101862357 04000     17500                         ",
+          "SUSAER       V457        0210RUANEK6EA0E    OL                        269102242675 04000     17500                         ",
+          "SUSAER       V457        0220MRB  K6D 0VE   OL                                2675                                         "]
+    assert ("MRB", "ILI") not in _awy_pairs(er)
+    assert {("EMI", "RUANE"), ("RUANE", "MRB"), ("ILI", "MARVN")} <= _awy_pairs(er)
+
+
+def test_airway_continues_through_a_fix_listed_in_two_coverage_areas():
+    # verbatim CIFP records: PINSO closes the PAC stretch of A342 and opens the CAN one, both as seq 0120
+    er = ["SCANER       A342        0120PINSOP EA0E   PO                         07551739     18000     60000                         ",
+          "SCANER       A342        0130AMONDPAEA0E    O                         076512780773 18000     60000                         ",
+          "SPACER       A342        0110OPAKEP EA0E    O                         074912750766 18000     60000                         ",
+          "SPACER       A342        0120PINSOP EA0EE  CO                                 0763                                         "]
+    pairs = {frozenset(p) for p in _awy_pairs(er)}
+    assert {frozenset(("OPAKE", "PINSO")), frozenset(("PINSO", "AMOND"))} <= pairs
+    assert frozenset(("PINSO",)) not in pairs                    # no zero-length leg
 
 
 def _fake_xp(tmp_path, default_lines=True):

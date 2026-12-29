@@ -3,14 +3,13 @@
 Task tracker for **octavi-ifr-trainer**. Newest status at the top of each list.
 `[ ]` todo · `[~]` in progress · `[x]` done · `[-]` dropped.
 
-Last updated: 2026-09-18 (stack layout: Phase 0-5 complete + several
-follow-ups, + NAV1/GPS-CDI wiring fix + PROC Load?/Activate? fix,
-860 tests green)
+Last updated: 2026-12-29 (BeyondATC flight planner added; docs checked
+against the code)
 
 Prior task history (M0–M16, the initial build through the playtest-fix rounds)
 is archived in `archive/WORKING-2026-09-11.md`, refreshed here to start a clean
 slate for the next project. `FINDINGS.md` remains the permanent log of every
-bug fixed against the Pilot's Guide/playtest feedback (F1–F35 so far) and is
+bug fixed against the Pilot's Guide/playtest feedback (F1–F79 so far) and is
 **not** archived — keep adding to it as before.
 
 ---
@@ -213,6 +212,13 @@ Pilot-selectable intercept angle (R9), control-wheel steering, yaw damper: not w
 (POH sec.2): back burner - the trainer always starts airborne, so there is no start-up sequence to hang them on.
 
 ## Done log
+
+- **2026-12-29** — BeyondATC flight planner (`batc/`, `scripts/batc-start.cmd`,
+  `scripts/batc-undo.cmd`): plans on the cached FAA cycle and serves the plan
+  to BeyondATC in SimBrief's format, with live winds from the per-station
+  forecasts in `datasrc.wx`. Also fixed `faa2xp` joining separate
+  stretches of airways that share a name (V457 in PA and Alaska). README,
+  ARCHITECTURE and CLAUDE.md checked against the code and updated.
 
 - **2026-09-24** — F78: moving map declutter + real symbols (requested
   directly: too many small airports cluttering a PVD->KJFK route).

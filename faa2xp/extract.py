@@ -137,10 +137,17 @@ def _awy_type(sec: str, sub: str) -> int:
 
 
 def awy_rows(ident: str, pts: list) -> list[AwyRow]:
-    """Consecutive-pair segments of one airway; ``pts`` = [(AirwayPoint, (section, subsection))]."""
+    """Consecutive-pair segments of one airway; ``pts`` = [(AirwayPoint, (section, subsection))].
+
+    A point with no outbound distance ends a published segment (it is the record
+    flagged ``E`` in column 41): the next one belongs to a separate stretch, often
+    another airway with the same name (V457 is in both Pennsylvania and Alaska).
+    """
     high = ident[:1] in ("J", "Q")
     out = []
     for (pa, sa), (pb, sb) in zip(pts, pts[1:]):
+        if pa.distance_nm is None:
+            continue
         base = pa.min_alt_ft // 100 if pa.min_alt_ft else (180 if high else 20)
         top = pa.max_alt_ft // 100 if pa.max_alt_ft else (450 if high else 180)
         out.append(AwyRow(pa.fix_ident, pa.fix_region, _awy_type(*sa), pb.fix_ident, pb.fix_region,
@@ -179,7 +186,7 @@ def extract(source) -> Extracted:
             apt_elev[ln[6:10].strip()] = opt_int(ln[56:61]) or 0
     vhf_keys: set = set()
     ndb_keys: set = set()
-    awy_acc: dict[str, list] = {}
+    awy_acc: dict[tuple[str, str], list] = {}   # (airway, coverage area): areas number their points separately
     hold_legs: list[tuple] = []
     seen_fix: set = set()
     for ln in lines:
@@ -213,12 +220,12 @@ def extract(source) -> Extracted:
                                       ENRT_FIX_CODE if sec == "E" else TERM_FIX_CODE, ident))
             elif sec == "E" and sub_de == "R":
                 ident, pt = _airway_point_from_line(ln)
-                awy_acc.setdefault(ident, []).append((pt, (ln[36:37], ln[37:38])))
+                awy_acc.setdefault((ident, ln[1:4]), []).append((pt, (ln[36:37], ln[37:38])))
             elif sec == "P" and sub_p in ("D", "E", "F") and ln[47:49] in ("HA", "HF", "HM"):
                 hold_legs.append((ln[6:10].strip(), _leg_from_line(ln)))
         except ValueError:
             out.notes.append(f"skipped malformed record {ln[:30]!r}")
-    for ident, pts in awy_acc.items():
+    for (ident, _area), pts in awy_acc.items():
         pts.sort(key=lambda p: p[0].seq)
         out.awy += awy_rows(ident, pts)
     seen_hold: set = set()

@@ -25,11 +25,12 @@ sections.
 
 ```
 pip install -e .[dev]              # editable install + pytest (assets resolve via __file__)
-pytest                              # full suite (~800+ tests, headless-safe)
+pytest                              # full suite (1,000+ tests, headless-safe)
 pytest tests/test_gpsnav.py         # single file — note: gpsnav core is tested via test_gns530.py's scenarios
 pytest tests/test_ifr1.py -k name   # single test
 python main.py --plan "KBOS PVD KJFK" --wind 300/25
 python main.py --no-device          # hand-fly, keyboard only, no IFR-1 needed
+python -m batc                      # BeyondATC flight planner (local web UI), separate from main.py
 python -m datasrc.faa update        # fetch/cache the current FAA CIFP+NASR cycle (required before first run)
 ```
 
@@ -53,6 +54,7 @@ ifr1.py (HID in) --events--> gns530/gns430 (thin views over gpsnav.GpsNav, the a
                      sim_model.py or xplane_feed.py (motion) --> instruments.py (CDI/HSI/DME math) --> render.py (pygame)
 navdata/  (loaded nav DB, used by gpsnav + sim_model)      navmath.py (pure geometry, used by everyone)
 datasrc/  (offline: fetch FAA CIFP+NASR / weather / charts, cache, manifest — never in the loop)
+faa2xp/   (offline: install the FAA cycle into X-Plane 12)      batc/ (separate process: SimBrief stand-in for BeyondATC)
 ```
 
 Key structural points to internalize before making changes:
@@ -72,6 +74,10 @@ Key structural points to internalize before making changes:
   chart files offline (CLI only); `navdata/` parses the cached FAA CIFP/NASR
   into the in-memory `NavDatabase` the trainer actually queries. Don't add
   network calls to `navdata/` or any module in the runtime loop.
+- **`batc/` reuses `navdata/`, `navmath`, `windsaloft`, `wmm` and `datasrc.wx`** but is
+  never imported by the trainer loop; it starts `main.py` as a separate process. A
+  change to `datasrc.wx`'s fetch/cache functions affects it too. See
+  `ARCHITECTURE.md` §5.5.
 - **Units/angle conventions are load-bearing** (see `ARCHITECTURE.md` §4):
   nm/kt/ft/degrees, true bearings unless a name ends `_mag`, cross-track `+`
   = ownship right of course, wind direction is meteorological (from-direction).
