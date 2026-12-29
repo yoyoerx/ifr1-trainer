@@ -8,6 +8,8 @@ flights, aircraft and settings live in the same (gitignored) folder.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import datetime as dt
 import json
 import subprocess
@@ -23,13 +25,13 @@ from urllib.parse import parse_qsl, urlsplit
 import navdata
 from datasrc.airac import cycle_from_ident
 
-from . import mora, ofp, route
+from . import foreflight, mora, ofp, route
 from .route import PlanError
 from .weather import ManualWinds, Weather, to_cli, wind_points
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-DEFAULT_CONFIG = {"xplane": "E:/SteamLibrary/steamapps/common/X-Plane 12", "port": 8765}
+DEFAULT_CONFIG = {"xplane": "E:/SteamLibrary/steamapps/common/X-Plane 12", "port": 8765, "receive": False, "receive_port": 8766}
 _FIELDS = ("id", "type", "name", "reg", "tas", "burn", "climb", "descent", "equip", "wake", "oew", "mtow", "tanks", "seats")
 AIRCRAFT = [dict(zip(_FIELDS, row)) for row in (
     ("PA28", "PA28", "Piper Cherokee 180", "N180PA", 119, 69, 600, 500, "SFG/C", "L", 1301, 2400, 300, 4),
@@ -78,6 +80,8 @@ class App:
         self.store.save("config.json", self.cfg)
         self.wx = Weather(self.root)
         self.trainer: subprocess.Popen | None = None
+        self.receiver: foreflight.Receiver | None = None
+        self.incoming: dict | None = None            # last plan sent from the iPad
 
     # -- planning -----------------------------------------------------------
     def plan(self, form: dict):
@@ -128,10 +132,41 @@ class App:
                       "wind": [round(x.wind[0]) % 360, round(x.wind[1])], "oat": round(x.oat_c),
                       "mora": mora.mora_at(self.grid, x.point.pos)} for x in p.legs]}
 
+    # -- ForeFlight ---------------------------------------------------------
+    def import_plan(self, b: dict) -> dict:
+        """``b`` holds ``file`` (base64 of a .fpl) or ``text`` (a route)."""
+        try:
+            raw = base64.b64decode(b["file"]) if b.get("file") else str(b.get("text") or "").encode()
+        except (binascii.Error, TypeError, ValueError):
+            raise PlanError("That file could not be read.") from None
+        return foreflight.import_plan(self.db, raw)
+
+    def take(self, raw: bytes) -> str:
+        plan = foreflight.import_plan(self.db, raw)
+        self.incoming = plan | {"id": time.time()}
+        return f"The planner has {plan['label']}. Press Load in the planner."
+
+    def receive(self, on: bool) -> dict:
+        """Open or close the port the iPad sends plans to, and remember the choice."""
+        if on and self.receiver is None:
+            port = int(self.cfg["receive_port"])
+            try:
+                self.receiver = foreflight.Receiver(port, self.take)
+            except OSError:
+                raise PlanError(f"Port {port} is busy. Set \"receive_port\" in data/batc/config.json.") from None
+        elif not on and self.receiver is not None:
+            self.receiver.close()
+            self.receiver = None
+        self.cfg["receive"] = on
+        self.store.save("config.json", self.cfg)
+        return self.status()
+
     def status(self) -> dict:
         link = self.store.load("link-status.json", {})
         return {"active": self.store.load("active-info.json", None), "cycle": self.db.cycle,
-                "link": time.time() - link.get("beat", 0) < 15, "fetched": link.get("fetched") or 0}
+                "link": time.time() - link.get("beat", 0) < 15, "fetched": link.get("fetched") or 0,
+                "receive": self.receiver.url if self.receiver else "",
+                "incoming": self.incoming and {k: self.incoming[k] for k in ("id", "label")}}
 
     def fly_in_trainer(self, p, winds) -> dict:
         """Start ``main.py`` on this route, with the planner's winds."""
@@ -157,6 +192,8 @@ class App:
     def get(self, path: str, q: dict):
         if path == "/api/status":
             return self.status()
+        if path == "/api/incoming":
+            return self.incoming
         if path == "/api/flights":
             return self.store.load("flights.json", [])
         if path == "/api/aircraft":
@@ -175,6 +212,10 @@ class App:
         return None
 
     def post(self, path: str, b: dict):
+        if path == "/api/import":
+            return self.import_plan(b)
+        if path == "/api/receive":
+            return self.receive(bool(b.get("on")))
         if path in ("/api/check", "/api/send", "/api/fms", "/api/trainer"):
             p, winds = self.plan(b)
             plan_json = self.ofp(p, winds)            # also validates the callsign and time
@@ -259,7 +300,7 @@ def make_handler(app: App, port: int):
 
         def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
-            if "application/json" not in (self.headers.get("Content-Type") or "") or n > 1_000_000:
+            if "application/json" not in (self.headers.get("Content-Type") or "") or n > 2 * foreflight.MAX_BYTES:
                 return self._reply(400, {"error": "Bad request."})
             raw = self.rfile.read(n)
             self._api(lambda: app.post(self.path, json.loads(raw)), serial=True)
@@ -287,6 +328,11 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_browser:
             webbrowser.open(url)
         return 1
+    if app.cfg["receive"]:
+        try:
+            print(f"Receiving ForeFlight plans at {app.receive(True)['receive']}")
+        except PlanError as exc:
+            print(exc)
     print(f"Flight planner ready at {url} (cycle {app.db.cycle}). Close this window to stop it.", flush=True)
     if not args.no_browser:
         webbrowser.open(url)

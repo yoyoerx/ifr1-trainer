@@ -188,6 +188,26 @@ scripts\batc-undo.cmd      # clean up if the link window was closed without pres
 your own; their figures are rough starting points. **Saved flights** stores the whole form
 under a name.
 
+**Plans from ForeFlight**
+
+In ForeFlight on the iPad, open the plan on Maps, tap **FPL**, then **Send To** and
+**Share FPL File** (names can differ between versions). There are three ways in:
+
+- **File:** save or mail the `.fpl` file to this PC and choose it under *From ForeFlight*.
+- **Route text:** copy the route in ForeFlight and paste it, airports included. This keeps
+  the airway, SID and STAR names exactly as planned.
+- **Wi-Fi:** tick **Receive plans from the iPad over Wi-Fi**. The planner shows an address
+  such as `http://192.168.1.20:8766/`. Allow Python through the Windows firewall on private
+  networks if asked. Then make a shortcut once in the iPad's Shortcuts app: turn on *Show in
+  Share Sheet* for files, and add *Get Contents of URL* with that address, method POST,
+  request body *File*, file *Shortcut Input*. After that, share the FPL file to the shortcut
+  and press **Load** in the planner. The PC's address can change; the planner always shows
+  the current one.
+
+The `.fpl` file lists plain fixes, so the planner matches them to a SID, STAR or airway and
+says which procedure it filled in. User waypoints are left out, with a note. Nothing goes to
+BeyondATC until you press **Send to BeyondATC**.
+
 **Other buttons**
 
 - **Save .fms for X-Plane** writes `BATC_<from><to>.fms` to X-Plane's `Output/FMS plans`.
@@ -207,7 +227,8 @@ cannot be reached from this PC during that time. Closing with `Q` removes both. 
 port 443, so it stops with a message if another program such as IIS or Docker is using it.
 
 **Settings and files** are in `data/batc/` (not in git). `config.json` holds `xplane` (the
-X-Plane 12 folder, for .fms files) and `port` (default 8765). If something fails, look at
+X-Plane 12 folder, for .fms files), `port` (default 8765) and `receive_port` (default 8766,
+for plans sent from the iPad). If something fails, look at
 `link-log.txt` for the link and `trainer.log` for a trainer started from the planner.
 
 Fuel, weights and times are estimates. NOTAMs, SIGMETs, takeoff and landing performance and

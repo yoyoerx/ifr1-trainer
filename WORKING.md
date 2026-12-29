@@ -213,6 +213,9 @@ Pilot-selectable intercept angle (R9), control-wheel steering, yaw damper: not w
 
 ## Done log
 
+- **2026-12-29** — ForeFlight plans in the BeyondATC planner (`batc/foreflight.py`): `.fpl`
+  file, pasted route text, or sent from the iPad over Wi-Fi (off by default). Not yet tried
+  with a file from a real iPad.
 - **2026-12-29** — BeyondATC flight planner (`batc/`, `scripts/batc-start.cmd`,
   `scripts/batc-undo.cmd`): plans on the cached FAA cycle and serves the plan
   to BeyondATC in SimBrief's format, with live winds from the per-station
