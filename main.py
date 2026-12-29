@@ -5,8 +5,8 @@
     python main.py --layout steam         # start on the steam-gauge panel
     python main.py --xplane-feed          # take live ownship position from a running X-Plane
     python main.py --winds-aloft "3000:280/20/-05 9000:300/35/-15 18000:310/55/-30"
-    python main.py --wx-region BOS --wx-station BOS    # fly a fetched/cached forecast
-                                           # (fetch first: python -m datasrc.wx winds-aloft BOS)
+    python main.py --wx-station KBOS      # fly a fetched/cached winds-aloft forecast
+                                           # (fetch first: python -m datasrc.wx winds-aloft KBOS)
     python main.py --time-warp 5          # start at 5x sim speed (keys 1-4 change it live)
     python main.py --gdl90 --gdl90-discover   # broadcast GDL90, then auto-switch to a
                                            # discovered ForeFlight tablet's unicast address
@@ -170,13 +170,14 @@ def parse_args(argv=None) -> Config:
                         '"ALT:DIR/SPD[/TEMPC] ..." e.g. '
                         '"3000:280/20/-05 9000:300/35/-15 18000:310/55/-30"')
     p.add_argument("--wx-region", dest="wx_region", default=S,
-                   help="NWS FD region to read a cached winds-aloft fetch from "
-                        "(python -m datasrc.wx winds-aloft REGION), e.g. BOS")
+                   help="obsolete and ignored: the NWS retired its regional winds-aloft "
+                        "(FB) tables on 2026-11-03; use --wx-station alone")
     p.add_argument("--wx-station", dest="wx_station", default=S,
-                   help="station within --wx-region whose profile to fly with")
+                   help="airport/navaid whose cached winds-aloft forecast to fly with "
+                        "(python -m datasrc.wx winds-aloft IDENT), e.g. KBOS")
     p.add_argument("--wx-auto-refresh", dest="wx_auto_refresh", action="store_true", default=S,
                    help="keep re-fetching METAR/TAF (for the flight plan's airports) and, "
-                        "with --wx-region, winds-aloft in the background while running "
+                        "with --wx-station, winds-aloft in the background while running "
                         "(opt-in: this is the one place the trainer talks to the network "
                         "on its own, on a timer - see --wx-*-minutes)")
     p.add_argument("--wx-metar-minutes", dest="wx_metar_minutes", type=float, default=S,
@@ -251,25 +252,34 @@ def _initial_position(db, gns):
     return (apt.pos if apt else Point(42.36, -71.01)), 0.0
 
 
-def _load_cached_winds_aloft(region: str, station: str):
-    """--wx-region/--wx-station: read a profile out of a winds-aloft fetch
-    already cached by `python -m datasrc.wx winds-aloft REGION` (data is never
+def _load_cached_winds_aloft(station: str):
+    """--wx-station: read the profile for the forecast hour nearest now out of
+    a winds-aloft fetch already cached by `python -m datasrc.wx winds-aloft
+    STATION` (or by --wx-auto-refresh's background poller; data is never
     pulled from the network inside the trainer loop - see ARCHITECTURE.md's
     "Data fetch is a separate CLI" principle). ``None`` (falls back to
     --wind) if nothing usable is cached, with a note explaining why."""
     try:
         from datasrc.wx import default_data_root, load_winds_aloft_profile
-        profile = load_winds_aloft_profile(default_data_root(), region, station)
+        profile = load_winds_aloft_profile(default_data_root(), station)
     except Exception as exc:                  # noqa: BLE001 - best-effort convenience
         print(f"note: could not read cached winds aloft for {station} ({exc})")
         return None
     if profile is None:
-        print(f"note: no cached winds-aloft data for {station} in region {region} "
-              f"- run: python -m datasrc.wx winds-aloft {region}")
+        print(f"note: no cached winds-aloft data for {station} "
+              f"- run: python -m datasrc.wx winds-aloft {station}")
         return None
-    print(f"winds aloft: {station} from region {region} cache "
+    print(f"winds aloft: {station} forecast from cache "
           f"({len(profile.levels)} level{'s' if len(profile.levels) != 1 else ''})")
     return profile
+
+
+def _wx_station_point(db, ident: str):
+    """``(IDENT, lat, lon)`` for a --wx-station ident from the loaded nav
+    data (airport first, then navaid/fix), or ``None`` if it isn't there."""
+    ident = ident.strip().upper()
+    hit = db.airport(ident) or next(iter(db.find(ident)), None)
+    return None if hit is None else (ident, hit.pos.lat, hit.pos.lon)
 
 
 def _local_magvar(db, pos):
@@ -334,13 +344,16 @@ class World:
         start, hdg = _initial_position(self.db, self.gns)
         winds_aloft = cfg.winds_aloft
         # only re-apply a fresher winds-aloft profile automatically (see
-        # wx_auto below) when it came from the region/station cache in the
-        # first place - an explicit --winds-aloft profile is the pilot's
-        # own numbers and is never silently overwritten.
-        self._wx_from_cache = winds_aloft is None and bool(cfg.wx_region) and bool(cfg.wx_station)
-        self._wx_region, self._wx_station = cfg.wx_region, cfg.wx_station
+        # wx_auto below) when it came from the station cache in the first
+        # place - an explicit --winds-aloft profile is the pilot's own
+        # numbers and is never silently overwritten.
+        if getattr(cfg, "wx_region", ""):
+            print("note: --wx-region is obsolete and ignored (the NWS retired its regional "
+                  "winds-aloft tables on 2026-11-03); --wx-station alone picks the forecast")
+        self._wx_from_cache = winds_aloft is None and bool(cfg.wx_station)
+        self._wx_station = cfg.wx_station.upper()
         if self._wx_from_cache:
-            winds_aloft = _load_cached_winds_aloft(cfg.wx_region, cfg.wx_station)
+            winds_aloft = _load_cached_winds_aloft(self._wx_station)
         self.sim = simmod.SimModel(pos=start, heading_deg=hdg, altitude_ft=cfg.altitude,
                                    tas_kt=cfg.tas, wind_from_deg=cfg.wind_from,
                                    wind_kt=cfg.wind_kt, winds_aloft=winds_aloft)
@@ -391,10 +404,13 @@ class World:
         if cfg.wx_auto_refresh:
             try:
                 import wx_auto
-                region = cfg.wx_region or None
+                point = _wx_station_point(self.db, self._wx_station) if self._wx_station else None
+                if self._wx_station and point is None:
+                    print(f"note: {self._wx_station} not in the nav data - "
+                          "winds aloft will not auto-refresh")
                 self.wx_updater = wx_auto.WxAutoUpdater(
                     stations=self.gns.wx_station_idents,
-                    region=(lambda: region) if region else None,
+                    winds_station=(lambda: point) if point else None,
                     on_winds_aloft=self._reload_cached_winds_aloft if self._wx_from_cache else None,
                     metar_s=cfg.wx_metar_minutes * 60.0,
                     taf_s=cfg.wx_taf_minutes * 60.0,
@@ -402,8 +418,8 @@ class World:
                 ).start()
                 print(f"weather auto-refresh: METAR/{cfg.wx_metar_minutes:.0f}min "
                       f"TAF/{cfg.wx_taf_minutes:.0f}min" +
-                      (f" winds-aloft/{cfg.wx_winds_aloft_minutes:.0f}min ({region})"
-                       if region else ""))
+                      (f" winds-aloft/{cfg.wx_winds_aloft_minutes:.0f}min ({point[0]})"
+                       if point else ""))
             except Exception as exc:               # noqa: BLE001 - auto-refresh is optional
                 print(f"weather auto-refresh not started ({exc}).")
 
@@ -411,11 +427,11 @@ class World:
         """`wx_auto`'s on-winds-aloft callback: after a background refetch,
         pull the newer profile out of the cache and hand it to the sim -
         only wired up when the active profile itself came from the
-        --wx-region/--wx-station cache (never overrides an explicit
+        --wx-station cache (never overrides an explicit
         --winds-aloft). Runs on the updater's background thread; assigning
         `SimModel.winds_aloft` is a single attribute set, safe enough under
         the GIL for a hobby trainer with no other writer of that field."""
-        profile = _load_cached_winds_aloft(self._wx_region, self._wx_station)
+        profile = _load_cached_winds_aloft(self._wx_station)
         if profile is not None:
             self.sim.set_winds_aloft(profile)
 

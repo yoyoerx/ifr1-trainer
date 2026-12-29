@@ -5,8 +5,9 @@ This models the real "winds aloft" forecast (the FAA/NWS FD product): a small
 table of levels, each with a wind (direction/speed) and an outside-air
 temperature, that `sim_model.SimModel` interpolates against the ownship's
 current altitude. A profile can come from the command line
-(:func:`parse_cli`) or from a fetched/cached FD forecast
-(``datasrc.wx`` -> :meth:`WindsAloftProfile.from_fd_levels`).
+(:func:`parse_cli`) or from a fetched/cached forecast (``datasrc.wx``, which
+interpolates NOAA model data to the FB table altitudes since the NWS retired
+the FB text tables in Nov 2026 -> :meth:`WindsAloftProfile.from_fd_levels`).
 
 No I/O here - pure data + interpolation, like `navmath.py`.
 """

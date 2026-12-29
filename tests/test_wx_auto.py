@@ -23,14 +23,19 @@ def _stub_http(monkeypatch):
     """No real network from any test in this file."""
     metar_json = '[{"icaoId": "KLNS", "rawOb": "KLNS METAR"}]'
     taf_json = '[{"icaoId": "KLNS", "rawTAF": "KLNS TAF"}]'
-    fd_text = "FT  3000   \nBOS 2113   \n"
+    winds_json = ('{"elevation": 5, "hourly": {"time": [1766325600], '
+                  + ", ".join(f'"{v}_{p}hPa": [{x}]' for p in (850, 700)
+                              for v, x in (("wind_speed", 20), ("wind_direction", 270),
+                                           ("temperature", -5),
+                                           ("geopotential_height", 1500 if p == 850 else 3000)))
+                  + '}}')
 
     def fake_get(url, timeout=wx.HTTP_TIMEOUT):
         if "metar" in url:
             return metar_json
         if "taf" in url:
             return taf_json
-        return fd_text
+        return winds_json
 
     monkeypatch.setattr(wx, "_http_get_text", fake_get)
 
@@ -77,22 +82,23 @@ def test_poll_once_skips_metar_and_taf_with_no_stations():
     assert u.fetch_count == 0
 
 
-def test_poll_once_fetches_winds_aloft_when_a_region_is_given(tmp_path):
-    u = WxAutoUpdater(stations=lambda: [], region=lambda: "BOS", root=tmp_path)
+def test_poll_once_fetches_winds_aloft_when_a_station_is_given(tmp_path):
+    u = WxAutoUpdater(stations=lambda: [], winds_station=lambda: ("KBOS", 42.36, -71.01),
+                      root=tmp_path)
     u.poll_once(now=0.0)
-    assert wx.load_winds_aloft_profile(tmp_path, "BOS", "BOS") is not None
+    assert wx.load_winds_aloft_profile(tmp_path, "KBOS") is not None
     assert u.fetch_count == 1
 
 
-def test_poll_once_skips_winds_aloft_without_a_region(tmp_path):
-    u = WxAutoUpdater(stations=lambda: [], region=lambda: "", root=tmp_path)
+def test_poll_once_skips_winds_aloft_without_a_station(tmp_path):
+    u = WxAutoUpdater(stations=lambda: [], winds_station=lambda: None, root=tmp_path)
     u.poll_once(now=0.0)
     assert u.fetch_count == 0
 
 
 def test_on_winds_aloft_callback_fires_after_a_successful_fetch(tmp_path):
     calls = []
-    u = WxAutoUpdater(stations=lambda: [], region=lambda: "BOS",
+    u = WxAutoUpdater(stations=lambda: [], winds_station=lambda: ("KBOS", 42.36, -71.01),
                       on_winds_aloft=lambda: calls.append(1), root=tmp_path)
     u.poll_once(now=0.0)
     assert calls == [1]
@@ -103,7 +109,7 @@ def test_on_winds_aloft_callback_does_not_fire_on_a_fetch_failure(tmp_path, monk
                         lambda url, timeout=wx.HTTP_TIMEOUT: (_ for _ in ()).throw(
                             wx.DataUnavailable("boom")))
     calls = []
-    u = WxAutoUpdater(stations=lambda: [], region=lambda: "BOS",
+    u = WxAutoUpdater(stations=lambda: [], winds_station=lambda: ("KBOS", 42.36, -71.01),
                       on_winds_aloft=lambda: calls.append(1), root=tmp_path)
     u.poll_once(now=0.0)
     assert calls == []

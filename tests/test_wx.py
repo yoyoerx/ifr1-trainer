@@ -23,6 +23,23 @@ def _fd_text(levels_used, groups_by_station):
     return "\n".join(lines)
 
 
+def _om_json(*, times=(1766325600,), elevation_m=10.0, wind=lambda p: (270.0, 20.0),
+             temp=lambda p: -10.0, height_m=None):
+    """A synthetic Open-Meteo /v1/gfs pressure-level response. Heights default
+    to the ISA pressure altitude of each level (so MSL and flight-level
+    interpolation agree); ``wind(p)`` -> (from_deg, kt), ``temp(p)`` -> C."""
+    height_m = height_m or (lambda p: wx.pressure_altitude_ft(p) / 3.28084)
+    hourly = {"time": list(times)}
+    for p in wx.MODEL_PRESSURE_LEVELS_HPA:
+        d, k = wind(p)
+        hourly[f"wind_direction_{p}hPa"] = [d] * len(times)
+        hourly[f"wind_speed_{p}hPa"] = [k] * len(times)
+        hourly[f"temperature_{p}hPa"] = [temp(p)] * len(times)
+        hourly[f"geopotential_height_{p}hPa"] = [height_m(p)] * len(times)
+    return json.dumps({"latitude": 42.36, "longitude": -71.01, "elevation": elevation_m,
+                       "hourly": hourly})
+
+
 # --------------------------------------------------------------------------- #
 # FD group decode                                                            #
 # --------------------------------------------------------------------------- #
@@ -133,12 +150,19 @@ def test_fetch_taf_parses_fields():
     assert "TAF KLNS" in reports[0].raw
 
 
-def test_fetch_winds_aloft_decodes_and_raises_when_empty():
-    text = _fd_text([3000, 6000], {"BOS": ["2113", "2225-04"]})
-    stations = wx.fetch_winds_aloft("BOS", get_text=lambda url: text)
-    assert stations[0].ident == "BOS"
+def test_fetch_winds_aloft_decodes_the_model_response_and_raises_when_empty():
+    fc = wx.fetch_winds_aloft("kbos", 42.36, -71.01, get_text=lambda url: _om_json())
+    assert fc.station == "KBOS"
+    assert len(fc.hours) == 1
+    valid, rows = fc.hours[0]
+    assert valid.startswith("2025-12-21T14:00")
+    assert [r[0] for r in rows] == list(wx.FD_LEVELS)
+    assert all(r[1] == pytest.approx(270.0) and r[2] == pytest.approx(20.0) for r in rows)
+    empty = json.dumps({"elevation": 10, "hourly": {"time": []}})
     with pytest.raises(wx.DataUnavailable):
-        wx.fetch_winds_aloft("ZZZ", get_text=lambda url: "FT  3000\n")
+        wx.fetch_winds_aloft("ZZZ", 0.0, 0.0, get_text=lambda url: empty)
+    with pytest.raises(wx.DataUnavailable):
+        wx.fetch_winds_aloft("ZZZ", 0.0, 0.0, get_text=lambda url: "<html>")
 
 
 def test_http_get_text_400_surfaces_the_json_error_detail(monkeypatch):
@@ -158,33 +182,93 @@ def test_http_get_text_400_surfaces_the_json_error_detail(monkeypatch):
         wx._http_get_text("https://example.invalid/x")
 
 
-def test_fetch_winds_aloft_bad_region_lists_the_valid_ones():
-    """A bad `region` should tell the pilot what to try instead, not just
-    that the fetch failed."""
-    def get_text(url):
-        raise wx.DataUnavailable("400 Bad Request: ... (Invalid value for region)")
+def test_http_get_text_400_surfaces_open_meteos_reason(monkeypatch):
+    import io
+    import urllib.error
 
-    with pytest.raises(wx.DataUnavailable, match="BOS.*MIA.*CHI.*DFW.*SLC.*SFO"):
-        wx.fetch_winds_aloft("BWI", get_text=get_text)
+    def fake_urlopen(req, timeout=None):
+        body = json.dumps({"error": True, "reason": "Latitude must be in range"}).encode()
+        raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(wx.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(wx.DataUnavailable, match="Latitude must be in range"):
+        wx._http_get_text("https://example.invalid/x")
 
 
-def test_fetch_winds_aloft_lowercases_the_region_in_the_request_url():
-    """AWC's windtemp endpoint 400s on an uppercase `region`
-    ({"status":"error","error":"Invalid value for region"}), unlike every
-    other AWC endpoint here - confirmed live (`region=BOS` -> 400,
-    `region=bos` -> 200). The CLI/README document region codes upper-case
-    (`BOS`, `MIA`, ...), so the fetch itself must lower-case it for the URL
-    regardless of what case the caller passed."""
-    text = _fd_text([3000], {"BOS": ["2113"]})
-    seen = {}
+def test_http_get_text_429_is_a_clean_data_unavailable(monkeypatch):
+    import io
+    import urllib.error
 
-    def get_text(url):
-        seen["url"] = url
-        return text
+    def fake_urlopen(req, timeout=None):
+        body = json.dumps({"reason": "Daily API request limit exceeded.", "error": True}).encode()
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(body))
 
-    wx.fetch_winds_aloft("BOS", get_text=get_text)
-    assert "region=bos" in seen["url"]
-    assert "region=BOS" not in seen["url"]
+    monkeypatch.setattr(wx.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(wx.DataUnavailable, match="429.*Daily API request limit"):
+        wx._http_get_text("https://example.invalid/x")
+
+
+def test_winds_aloft_url_asks_for_knots_utc_and_every_pressure_level():
+    url = wx.winds_aloft_url(42.36, -71.01)
+    assert url.startswith("https://api.open-meteo.com/v1/gfs?")
+    assert "latitude=42.3600" in url and "longitude=-71.0100" in url
+    assert "wind_speed_unit=kn" in url and "timeformat=unixtime" in url
+    for p in wx.MODEL_PRESSURE_LEVELS_HPA:
+        for var in ("wind_speed", "wind_direction", "temperature", "geopotential_height"):
+            assert f"{var}_{p}hPa" in url
+    assert "models=" not in url
+    assert "models=ncep_hrrr_conus" in wx.winds_aloft_url(0, 0, model="ncep_hrrr_conus")
+
+
+def test_pressure_altitude_matches_the_standard_atmosphere():
+    assert wx.pressure_altitude_ft(1013.25) == pytest.approx(0.0, abs=1)
+    assert wx.pressure_altitude_ft(500) == pytest.approx(18289, abs=30)
+    assert wx.pressure_altitude_ft(300) == pytest.approx(30065, abs=30)
+    assert wx.pressure_altitude_ft(200) == pytest.approx(38662, abs=60)
+
+
+def test_model_to_fb_levels_interpolates_by_height_below_18000():
+    levels = [wx.ModelLevel(900, 3000.0, 180.0, 10.0, 10.0),
+              wx.ModelLevel(800, 7000.0, 180.0, 30.0, 2.0)]
+    rows = wx.model_to_fb_levels(levels, fb_levels=(3000, 6000))
+    assert rows[0] == (3000, 180.0, 10.0, 10.0)
+    alt, d, k, t = rows[1]
+    assert (alt, d) == (6000, 180.0)
+    assert k == pytest.approx(25.0) and t == pytest.approx(4.0)
+
+
+def test_model_to_fb_levels_blends_direction_through_north_not_south():
+    levels = [wx.ModelLevel(900, 2000.0, 350.0, 20.0), wx.ModelLevel(800, 4000.0, 10.0, 20.0)]
+    (alt, d, k, t), = wx.model_to_fb_levels(levels, fb_levels=(3000,))
+    assert d == pytest.approx(0.0, abs=0.1) or d == pytest.approx(360.0, abs=0.1)
+    assert k == pytest.approx(19.7, abs=0.1)
+    assert t is None
+
+
+def test_model_to_fb_levels_uses_pressure_altitude_for_flight_levels():
+    """FL240+ on the FB table are pressure altitudes - a warm column whose
+    400 hPa surface sits well above 23 600 ft still gives 400 hPa's wind at
+    FL236-ish, not by its geometric height."""
+    levels = [wx.ModelLevel(400, 25500.0, 250.0, 40.0),     # PA ~23 574 ft
+              wx.ModelLevel(350, 28000.0, 250.0, 60.0)]     # PA ~26 600 ft
+    (alt, d, k, _t), = wx.model_to_fb_levels(levels, fb_levels=(24000,))
+    f = (24000 - wx.pressure_altitude_ft(400)) / (wx.pressure_altitude_ft(350) - wx.pressure_altitude_ft(400))
+    assert k == pytest.approx(40 + 20 * f, abs=0.1)
+
+
+def test_model_to_fb_levels_drops_levels_within_1500ft_of_the_ground():
+    rows = wx.model_to_fb_levels(
+        [wx.ModelLevel(1000, 0.0, 90.0, 5.0), wx.ModelLevel(700, 10000.0, 90.0, 5.0)],
+        ground_ft=5300.0, fb_levels=(3000, 6000, 9000))
+    assert [r[0] for r in rows] == [9000]
+
+
+def test_fetch_winds_aloft_ground_elevation_from_the_response_trims_low_levels():
+    fc = wx.fetch_winds_aloft("KASE", 39.22, -106.87,
+                              get_text=lambda url: _om_json(elevation_m=2400.0))   # ~7900 ft
+    rows = fc.hours[0][1]
+    assert rows[0][0] == 12000
+    assert fc.elevation_ft == pytest.approx(7874, abs=1)
 
 
 # --------------------------------------------------------------------------- #
@@ -212,22 +296,27 @@ def test_staleness_minutes_computes_elapsed_time():
     assert wx.staleness_minutes(payload, on=later) == pytest.approx(90.0)
 
 
-def test_load_winds_aloft_profile_builds_a_profile_for_one_station(tmp_path):
-    text = _fd_text([3000, 6000, 9000], {"BOS": ["2113", "2225-04", "2321-09"]})
-    stations = wx.decode_fd_text(text)
-    wx._cache(tmp_path, "windtemp", "BOS",
-             {"region": "BOS", "fcst": "06",
-              "stations": [{"ident": s.ident, "levels": list(s.levels)} for s in stations]})
-    profile = wx.load_winds_aloft_profile(tmp_path, "BOS", "BOS")
-    assert profile is not None
-    from_deg, kt = profile.wind_at(6000)
-    assert from_deg == pytest.approx(220.0)
-    assert kt == pytest.approx(25.0)
+def test_load_winds_aloft_profile_picks_the_forecast_hour_nearest_now(tmp_path):
+    import datetime as dt
+    t0 = 1766325600                                           # 2025-12-21 14:00Z
+    text = _om_json(times=(t0, t0 + 3600, t0 + 7200))
+    data = json.loads(text)
+    data["hourly"]["wind_speed_700hPa"] = [10.0, 20.0, 30.0]  # ~9 900 ft
+    data["hourly"]["wind_speed_750hPa"] = [10.0, 20.0, 30.0]  # ~8 100 ft
+    wx.fetch_and_cache_winds_aloft(tmp_path, "KBOS", 42.36, -71.01,
+                                   get_text=lambda url: json.dumps(data))
+    on = dt.datetime.fromtimestamp(t0 + 3600 + 600, dt.timezone.utc)   # 15:10Z
+    profile = wx.load_winds_aloft_profile(tmp_path, "kbos", on=on)
+    assert profile.wind_at(9000)[1] == pytest.approx(20.0)
+    late = dt.datetime.fromtimestamp(t0 + 99 * 3600, dt.timezone.utc)
+    assert wx.load_winds_aloft_profile(tmp_path, "KBOS", on=late).wind_at(9000)[1] == pytest.approx(30.0)
 
 
-def test_load_winds_aloft_profile_none_when_station_not_in_report(tmp_path):
+def test_load_winds_aloft_profile_none_for_a_legacy_fd_cache_file(tmp_path):
+    """A `windtemp/BOS_latest.json` written by the old FD-region fetch has
+    no hourly data - read as nothing cached, not a crash."""
     wx._cache(tmp_path, "windtemp", "BOS", {"region": "BOS", "stations": []})
-    assert wx.load_winds_aloft_profile(tmp_path, "BOS", "ZZZ") is None
+    assert wx.load_winds_aloft_profile(tmp_path, "BOS") is None
 
 
 def test_load_metar_and_taf_round_trip(tmp_path):
@@ -259,12 +348,15 @@ def test_fetch_and_cache_taf_writes_a_per_station_cache_and_returns_reports(tmp_
     assert wx.load_taf(tmp_path, "KLNS") == reports[0]
 
 
-def test_fetch_and_cache_winds_aloft_writes_the_region_cache(tmp_path):
-    text = _fd_text([3000, 6000], {"BOS": ["2113", "2225-04"]})
-    stations = wx.fetch_and_cache_winds_aloft(tmp_path, "BOS", get_text=lambda url: text)
-    assert stations[0].ident == "BOS"
-    profile = wx.load_winds_aloft_profile(tmp_path, "BOS", "BOS")
-    assert profile is not None
+def test_fetch_and_cache_winds_aloft_writes_the_station_cache(tmp_path):
+    fc = wx.fetch_and_cache_winds_aloft(tmp_path, "KBOS", 42.36, -71.01,
+                                        get_text=lambda url: _om_json())
+    assert fc.station == "KBOS"
+    payload = wx.load_latest(tmp_path, "windtemp", "KBOS")
+    assert payload["lat"] == pytest.approx(42.36) and payload["hours"]
+    profile = wx.load_winds_aloft_profile(tmp_path, "KBOS")
+    assert profile is not None and profile.wind_at(6000) == pytest.approx((270.0, 20.0))
+    assert profile.temp_at(6000) == pytest.approx(-10.0)
 
 
 def test_fetch_and_cache_functions_default_to_the_module_http_get_text(tmp_path, monkeypatch):
@@ -288,7 +380,7 @@ def test_cli_metar_multiple_idents_are_each_individually_addressable(tmp_path, m
 
 
 def test_load_winds_aloft_profile_none_when_nothing_cached(tmp_path):
-    assert wx.load_winds_aloft_profile(tmp_path, "BOS", "BOS") is None
+    assert wx.load_winds_aloft_profile(tmp_path, "BOS") is None
 
 
 # --------------------------------------------------------------------------- #
@@ -317,9 +409,35 @@ def test_cli_status_reports_a_cached_entry(tmp_path, capsys):
 
 
 def test_cli_winds_aloft_unavailable_returns_2(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(wx, "_http_get_text", lambda url, timeout=wx.HTTP_TIMEOUT: "FT  3000\n")
-    rc = wx.main(["--data-dir", str(tmp_path), "winds-aloft", "ZZZ"])
+    monkeypatch.setattr(wx, "_http_get_text",
+                        lambda url, timeout=wx.HTTP_TIMEOUT: '{"hourly": {"time": []}}')
+    rc = wx.main(["--data-dir", str(tmp_path), "winds-aloft", "ZZZ", "--lat", "1", "--lon", "2"])
     assert rc == 2
+
+
+def test_cli_winds_aloft_with_lat_lon_prints_and_caches(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(wx, "_http_get_text", lambda url, timeout=wx.HTTP_TIMEOUT: _om_json())
+    rc = wx.main(["--data-dir", str(tmp_path), "winds-aloft", "KBOS",
+                  "--lat", "42.36", "--lon", "-71.01"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "KBOS" in out and "270@20" in out
+    assert wx.load_winds_aloft_profile(tmp_path, "KBOS") is not None
+
+
+def test_cli_winds_aloft_resolves_the_station_from_nav_data(tmp_path, monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(wx, "resolve_station_position", lambda ident, data_dir=None: (40.0, -75.0))
+    monkeypatch.setattr(wx, "_http_get_text",
+                        lambda url, timeout=wx.HTTP_TIMEOUT: seen.setdefault("url", url) and _om_json())
+    assert wx.main(["--data-dir", str(tmp_path), "winds-aloft", "KLNS"]) == 0
+    assert "latitude=40.0000" in seen["url"] and "longitude=-75.0000" in seen["url"]
+
+
+def test_cli_winds_aloft_unknown_station_asks_for_lat_lon(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(wx, "resolve_station_position", lambda ident, data_dir=None: None)
+    assert wx.main(["--data-dir", str(tmp_path), "winds-aloft", "ZZZZ"]) == 2
+    assert "--lat" in capsys.readouterr().err
 
 
 REAL_FD = """(Extracted from FBUS31 KWNO 192001)

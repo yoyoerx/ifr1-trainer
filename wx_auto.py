@@ -11,8 +11,8 @@ the file they're reading was written by a pilot's one-off CLI run or by this
 poller.
 
 It runs in its own daemon thread so a slow or hung HTTP request never stalls
-the ~30 Hz render/physics loop. Station/region lookups are callables
-(`stations`, `region`) rather than a fixed list, so the poller always fetches
+the ~30 Hz render/physics loop. Station lookups are callables
+(`stations`, `winds_station`) rather than a fixed list, so the poller always fetches
 for whatever the flight plan currently says, even if it changes mid-session.
 """
 
@@ -29,12 +29,13 @@ __all__ = ["WxAutoUpdater", "METAR_REFRESH_S", "TAF_REFRESH_S", "WINDS_ALOFT_REF
 # How often each product is worth re-fetching, in seconds - not how often the
 # source actually publishes a new one (a METAR can update anytime a SPECI is
 # warranted; TAFs are scheduled ~4x/day plus amendments; the FD winds/temps
-# aloft forecast is likewise issued ~4x/day for a 6/12/24 h window). These
+# aloft model point forecast updates hourly at best and each fetch carries 24
+# hourly forecasts, so hourly re-fetching is plenty). These
 # defaults trade "as live as practical" against not hammering a free public
 # API from a training app running for hours.
 METAR_REFRESH_S = 20 * 60        # 15-30 min asked for; 20 catches a SPECI reasonably promptly
 TAF_REFRESH_S = 60 * 60          # hourly is generous against a ~4x/day + amendments cadence
-WINDS_ALOFT_REFRESH_S = 60 * 60  # ditto - the FD table doesn't change on METAR timescales
+WINDS_ALOFT_REFRESH_S = 60 * 60  # ditto - winds aloft don't change on METAR timescales
 
 _POLL_STEP_S = 5.0   # how often the thread wakes to check what's due (also its shutdown latency)
 
@@ -44,10 +45,10 @@ class WxAutoUpdater:
 
     ``stations`` is called each cycle to get the current list of ICAO idents
     to fetch METAR/TAF for (typically ``GpsNav.wx_station_idents``).
-    ``region`` (optional) returns the NWS FD region code for winds-aloft, or
-    falsy to skip that product entirely - there's no lat/lon-to-region
-    lookup table here, so this only runs when the pilot has told the trainer
-    which region via ``--wx-region``. ``on_winds_aloft`` (optional) is called
+    ``winds_station`` (optional) returns ``(ident, lat, lon)`` for the
+    winds-aloft point forecast, or falsy to skip that product entirely - it
+    only runs when the pilot asked for one via ``--wx-station``.
+    ``on_winds_aloft`` (optional) is called
     after each successful winds-aloft fetch, e.g. to re-apply the refreshed
     profile to the sim's wind model.
 
@@ -59,7 +60,7 @@ class WxAutoUpdater:
         self,
         *,
         stations: Callable[[], list[str]],
-        region: Callable[[], str] | None = None,
+        winds_station: Callable[[], tuple[str, float, float] | None] | None = None,
         on_winds_aloft: Callable[[], None] | None = None,
         root=None,
         metar_s: float = METAR_REFRESH_S,
@@ -68,7 +69,7 @@ class WxAutoUpdater:
         poll_step_s: float = _POLL_STEP_S,
     ):
         self._stations = stations
-        self._region = region
+        self._winds_station = winds_station
         self._on_winds_aloft = on_winds_aloft
         self._root = root or wxmod.default_data_root()
         self._metar_s = max(60.0, float(metar_s))     # floor: never hammer faster than 1/min
@@ -117,9 +118,9 @@ class WxAutoUpdater:
         if idents and now >= self._next_taf:
             self._fetch_taf(idents)
             self._next_taf = now + self._taf_s
-        region = self._region() if self._region else None
-        if region and now >= self._next_winds:
-            self._fetch_winds(region)
+        point = self._winds_station() if self._winds_station else None
+        if point and now >= self._next_winds:
+            self._fetch_winds(*point)
             self._next_winds = now + self._winds_s
 
     def _run(self) -> None:
@@ -143,9 +144,9 @@ class WxAutoUpdater:
         except Exception as exc:                       # noqa: BLE001
             self.last_taf_error = str(exc)
 
-    def _fetch_winds(self, region: str) -> None:
+    def _fetch_winds(self, station: str, lat: float, lon: float) -> None:
         try:
-            wxmod.fetch_and_cache_winds_aloft(self._root, region)
+            wxmod.fetch_and_cache_winds_aloft(self._root, station, lat, lon)
             self.last_winds_error = ""
             self.fetch_count += 1
             if self._on_winds_aloft is not None:
