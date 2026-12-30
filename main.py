@@ -1086,7 +1086,7 @@ def run(cfg: Config) -> int:
     ui = {"layout": cfg.layout, "map_range": 20.0, "nav1_hsi": False, "running": True,
           "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
           "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
-    photo = _photo_controls(w, ui)
+    photo = _photo_controls(w, ui, keep_hours=ui["photo_panel"] and not cfg.headless)
     ident_audio = None
     if not cfg.headless:
         try:
@@ -1219,6 +1219,7 @@ def run(cfg: Config) -> int:
 
     if ident_audio is not None:
         ident_audio.close()
+    photo.save_hours()
     if device is not None:
         device.close()
     if flight_log is not None:
@@ -1407,11 +1408,12 @@ def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
     return from_deg, kt
 
 
-def _photo_controls(w: World, ui: dict):
+def _photo_controls(w: World, ui: dict, *, keep_hours: bool = False):
     """The N7153W panel's mouse, wired to the actions that live in this file."""
+    import photo_panel
     from photo_controls import PhotoControls
     return PhotoControls(w, ui, bezel=_fms_bezel, open_chart=_open_selected_chart, turn_obs=_turn_nav1_obs,
-                         ias_step=_IAS_STEP_KT)
+                         ias_step=_IAS_STEP_KT, hours_file=photo_panel.ART_DIRS[0] / "hours.json" if keep_hours else None)
 
 
 def _turn_nav1_obs(w: World, delta: float) -> None:

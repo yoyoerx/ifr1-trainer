@@ -317,3 +317,41 @@ def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeyp
     w.gns._dto_dialog = None
     press(c, "gns:ENT")
     assert opened == [w.gns]
+
+
+def test_airspeed_and_attitude_knobs(rig, monkeypatch):
+    c, w, _ = rig
+    f = c.tas_factor
+    roll(c, "tas", 2, monkeypatch)
+    assert f < c.tas_factor < f * 1.01
+    ias = w.ias_target
+    roll(c, "tas", -500, monkeypatch)
+    assert c.tas_factor == pc._TAS_F[0] and w.ias_target == ias        # stops, and is not the speed set-point
+    c.tas_factor = pp.true_airspeed_factor(w.sim.altitude, w.sim.oat_c)
+    assert "set" in c.describe("tas")[1]
+    roll(c, "bar", 4, monkeypatch)
+    assert c.bar_deg == pytest.approx(1.0)
+    press(c, "bar", dx=-15)
+    assert c.bar_deg == pytest.approx(.75)
+    roll(c, "bar", 500, monkeypatch)
+    assert c.bar_deg == pc._BAR_DEG
+
+
+def test_hour_meters_run_and_are_kept(rig, tmp_path):
+    c, w, ui = rig
+    tach, hobbs = c.tach_hours, c.hobbs_hours
+    w.t += 3600.0
+    c.tick()
+    assert c.hobbs_hours == pytest.approx(hobbs + 1)
+    assert tach + .4 < c.tach_hours < tach + 1.15           # by engine speed
+    w.paused = True                                         # the flight has ended
+    w.t += 3600.0
+    c.tick()
+    assert c.hobbs_hours == pytest.approx(hobbs + 1)
+    c._hours_file = tmp_path / "n7153w" / "hours.json"
+    c.save_hours()
+    kw = dict(bezel=None, open_chart=None, turn_obs=None)
+    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, **kw)
+    assert (again.tach_hours, again.hobbs_hours) == pytest.approx((c.tach_hours, c.hobbs_hours), abs=1e-3)
+    c._hours_file.write_text("not json")
+    assert pc.PhotoControls(w, ui, hours_file=c._hours_file, **kw).hobbs_hours == pp.HOBBS_HOURS

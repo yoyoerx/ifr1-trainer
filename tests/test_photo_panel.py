@@ -168,3 +168,33 @@ def test_compass_shows_the_wet_compass_reading_and_the_heading_indicator_does_no
     assert seen == {"compass": 64.0, "dg": 90.0}
     p.draw(pygame.Surface(SIZE), sixpack=dataclasses.replace(sp, compass_deg=None), **kw)
     assert seen["compass"] == 90.0
+
+
+def test_true_airspeed_ring_reads_the_real_true_airspeed_under_the_needle():
+    from sim_model import tas_from_ias
+    for ias, alt, oat in ((104, 4380, 7.0), (110, 8000, -10.0), (95, 1000, 30.0)):
+        f = pp.true_airspeed_factor(alt, oat)
+        tas = tas_from_ias(ias, alt, oat)
+        assert f * ias == pytest.approx(tas, rel=.002)
+        assert pp.tas_ring_temp(f, alt) == pytest.approx(oat)         # that altitude stands over that temperature
+        assert pp.asi_angle(tas / f) == pytest.approx(pp.asi_angle(ias), abs=.2)   # and that TAS mark under the needle
+
+
+def test_number_drums_roll_and_carry():
+    assert pp.drum_positions(270622, 6, rolling=True) == [2, 7, 0, 6, 2, 2]
+    assert pp.drum_positions(270622.5, 6, rolling=True)[-1] == pytest.approx(2.5)
+    assert pp.drum_positions(1099.5, 4, rolling=True) == pytest.approx([1, .5, 9.5, 9.5])
+    assert pp.drum_positions(8761.9, 5, rolling=False) == [0, 8, 7, 6, 1]        # steps, so it stays readable
+    assert pp.drum_positions(8761.99, 5, rolling=False)[-1] == pytest.approx(1.8)
+
+
+def test_ring_bar_and_hours_change_what_is_drawn():
+    p = pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=())
+    def shot(draw):
+        s = pygame.Surface(SIZE)
+        draw(s)
+        return pygame.image.tobytes(s, "RGB")
+    assert shot(lambda s: p.draw_airspeed(s, 100, 1.0)) != shot(lambda s: p.draw_airspeed(s, 100, 1.1))
+    assert shot(lambda s: p.draw_attitude(s, 0, 0)) != shot(lambda s: p.draw_attitude(s, 0, 0, 3.0))
+    assert shot(lambda s: p.draw_tachometer(s, 2300, 10.0)) != shot(lambda s: p.draw_tachometer(s, 2300, 11.0))
+    assert shot(lambda s: p.draw_hobbs(s, 10.0)) != shot(lambda s: p.draw_hobbs(s, 11.0))

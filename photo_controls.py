@@ -11,11 +11,14 @@ The GNS bezel actions that open files live in ``main.py``; it passes them in as
 """
 from __future__ import annotations
 
+import json
 import math
 import time
+from pathlib import Path
 
 import pygame
 
+import photo_panel
 from ifr1 import LONG_PRESS_S, Event, Mode
 
 TIP_S = 4.0              # a tooltip goes away this long after the mouse last did something
@@ -23,6 +26,9 @@ CV_TIMEOUT_S = 30.0      # the 430's tuning cursor returns to COM after this lon
 ENTRY_TIMEOUT_S = 45.0   # an unfinished squawk code is dropped
 LAMP_TEST_S = 2.0
 _BARO = (28.00, 31.00)
+_TAS_F = (0.90, 1.45)    # how far the true-airspeed ring turns, as TAS / IAS
+_BAR_DEG = 5.0           # and the miniature airplane, degrees of pitch either way
+TACH_HOUR_RPM = 2400.0   # the tachometer's hours run at clock speed at this rpm, slower below it
 _AMBER = (255, 138, 40)
 
 
@@ -64,6 +70,7 @@ CONTROLS = {
        for b, x in zip(("min", "sec", "go"), xs)},
     # flight instruments: the knob, or the dial itself for the trainer's own set-points
     "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "hdgbug": ("c", 1313, 569, 30),
+    "tas": ("c", 568, 547, 36), "bar": ("c", 931, 560, 38),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -121,7 +128,8 @@ class Timer:
 
 
 class PhotoControls:
-    def __init__(self, w, ui: dict, *, bezel, open_chart, turn_obs, ias_step: float = 5.0, clock=time.monotonic):
+    def __init__(self, w, ui: dict, *, bezel, open_chart, turn_obs, ias_step: float = 5.0, clock=time.monotonic,
+                 hours_file=None):
         self.w, self.ui = w, ui
         self._bezel, self._open_chart, self._turn_obs, self._ias_step = bezel, open_chart, turn_obs, ias_step
         self._clock = clock
@@ -138,6 +146,12 @@ class PhotoControls:
         self.xtimer = Timer()
         self.timers = [Timer() for _ in range(3)]
         self._test_until = -1e9
+        self.tas_factor = photo_panel.true_airspeed_factor(6000, 0)      # as the ring was left in the photo
+        self.bar_deg = 0.0
+        self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
+        self._hours_t = w.t
+        self._hours_file = Path(hours_file) if hours_file else None
+        self._load_hours()
         self._k = 1.0
         self._zoom = None
 
@@ -155,8 +169,7 @@ class PhotoControls:
                 return name
             if kind == "r" and a <= x < a + size[0] and b <= y < b + size[1]:
                 return name
-        from photo_panel import SCREENS
-        a, b, c, d = SCREENS["gns"]
+        a, b, c, d = photo_panel.SCREENS["gns"]
         return "screen" if a <= x < a + c and b <= y < b + d else ""
 
     @property
@@ -205,7 +218,8 @@ class PhotoControls:
         return False
 
     def tick(self) -> None:
-        """Once a frame: fire a hold, drop an unfinished squawk code."""
+        """Once a frame: run the hour meters, fire a hold, drop an unfinished squawk code."""
+        self._run_hours()
         now = self._clock()
         if self._down and self._held_since is not None and \
                 now - self._held_since >= _AT_ONCE_HOLD_S.get(self._down, LONG_PRESS_S):
@@ -214,6 +228,38 @@ class PhotoControls:
             self._active = now
         if self.entry and now - self._entry_at > ENTRY_TIMEOUT_S:
             self.entry = ""
+
+    # -- hour meters ------------------------------------------------------
+    def _run_hours(self) -> None:
+        """Both run on session time (so faster under time warp) while the
+        engine would be: not once the flight has ended on the ground."""
+        t, was = self.w.t, self._hours_t
+        self._hours_t = t
+        if getattr(self.w, "paused", False) or t <= was:
+            return
+        st = self.w.sim.state
+        h = (t - was) / 3600.0
+        self.hobbs_hours += h
+        self.tach_hours += h * photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
+
+    def _load_hours(self) -> None:
+        try:
+            d = json.loads(self._hours_file.read_text(encoding="utf-8")) if self._hours_file else {}
+            tach, hobbs = float(d.get("tach", self.tach_hours)), float(d.get("hobbs", self.hobbs_hours))
+            if 0 <= tach < 1e6 and 0 <= hobbs < 1e6:
+                self.tach_hours, self.hobbs_hours = tach, hobbs
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass                               # no file yet, or not ours: start from the photo's
+
+    def save_hours(self) -> None:
+        if self._hours_file is None:
+            return
+        try:
+            self._hours_file.parent.mkdir(parents=True, exist_ok=True)
+            self._hours_file.write_text(json.dumps({"tach": round(self.tach_hours, 4),
+                                                    "hobbs": round(self.hobbs_hours, 4)}), encoding="utf-8")
+        except OSError as exc:
+            print(f"note: could not save the hour meters ({exc})")
 
     # -- actions ----------------------------------------------------------
     def _gns(self, *, outer=0, inner=0, press="") -> None:
@@ -293,6 +339,10 @@ class PhotoControls:
             self.timers[int(name[1])].add(n * (60 if name.endswith("min") else 1) * big)
         elif name == "baro":
             w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
+        elif name == "tas":                    # up turns the ring toward higher or hotter
+            self.tas_factor = max(_TAS_F[0], min(_TAS_F[1], self.tas_factor * math.exp(.003 * n * big)))
+        elif name == "bar":
+            self.bar_deg = max(-_BAR_DEG, min(_BAR_DEG, self.bar_deg + .25 * n * big))
         elif name == "obs":
             self._turn_obs(w, n * big)
         elif name == "hdgbug":
@@ -439,6 +489,14 @@ class PhotoControls:
         turn = "wheel or click left/right"
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
+        if name == "tas":
+            st = w.sim.state
+            oat = w.sim.oat_c
+            mark = photo_panel.tas_ring_temp(self.tas_factor, st.altitude_ft)
+            return f"True airspeed ring: {st.altitude_ft / 1000:.1f} thousand ft is at {mark:.0f} C", \
+                f"outside air is {oat:.0f} C: {'set, read TAS under the needle' if abs(mark - oat) < 1.5 else turn}   Shift: x10"
+        if name == "bar":
+            return f"Miniature airplane {self.bar_deg:+.1f} deg", f"{turn}   Shift: x10"
         if name == "obs":
             return f"Course {r.nav1.obs_deg:03.0f}", f"{turn}   Shift: x10"
         if name == "hdgbug" or (name == "hdg" and w.ap.roll_engaged):

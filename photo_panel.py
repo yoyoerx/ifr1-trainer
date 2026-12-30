@@ -51,16 +51,24 @@ PIVOTS = {"airspeed": (507, 422), "altimeter": (526, 785), "tachometer": (2931, 
 SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
 MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
 COMPASS = (88, 517, 134, 100)
-STRIPS = {  # (rect, three gauges of (legend, scale, pointer 0..1, coloured arcs))
-    "fuel": ((2529, 668, 482, 72), (("FUEL - GAL", "E  1/2  25", 0.72, ()),
-                                    ("FUEL PRESS", "0  5  10 15", 0.27, ((0.0, 0.32, "g"), (0.32, 0.38, "r"))),
-                                    ("FUEL - GAL", "E  1/2  25", 0.66, ()))),
-    "oil": ((2529, 847, 482, 66), (("OIL PRESS", "0  50  100", 0.72, ((0.3, 0.5, "y"), (0.5, 0.92, "g"))),
-                                   ("GEN AMPS", "0  20  40", 0.3, ()),
-                                   ("OIL TEMP", "60 200 260", 0.5, ((0.05, 0.9, "g"), (0.9, 1.0, "r"))))),
+# The edge-meter strips: (rect, gauges). A gauge is (legend, middle as a fraction of the strip,
+# half-width of its scale in px, dots 0..1, numbers under some of them, pointer 0..1, coloured bands),
+# from the uncovered part of the original photo.
+_FUEL = (0, .25, .5, .75, 1), {0: "E", .5: "1/2", 1: "25"}
+STRIPS = {
+    "fuel": ((2529, 668, 482, 72), (("FUEL - GAL", .125, 36, *_FUEL, .70, ()),
+                                    ("FUEL PRESS", .494, 40, (0, .32, .64, 1), {0: "0", .32: "5", .64: "10", 1: "15"}, .27,
+                                     ((-.09, -.03, "r"), (0, .40, "g"), (.41, .48, "r"))),
+                                    ("FUEL - GAL", .859, 36, *_FUEL, .62, ()))),
+    "oil": ((2529, 847, 482, 66), (("OIL PRESS", .125, 38, (0, .5, 1), {0: "0", .5: "50", 1: "100"}, .72,
+                                    ((.27, .5, "y"), (.5, .88, "g"), (.88, .95, "r"))),
+                                   ("GEN AMPS", .494, 27, (0, .5, 1), {0: "0", .5: "20", 1: "40"}, .3, ()),
+                                   ("OIL TEMP", .859, 38, (0, .5, 1), {0: "60", .5: "200", 1: "260"}, .45,
+                                    ((0, .08, "y"), (.08, .9, "g"), (.9, .97, "r"))))),
 }
+_STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
-KNOBS = ((568, 547, 34), (931, 560, 38))
+KNOBS = ((569, 550, 31), (931, 560, 38))
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
 PAINT = (226, 226, 212)
@@ -68,6 +76,7 @@ FACE = (17, 18, 19)
 GREEN, YELLOW, RED = (30, 128, 60), (222, 176, 24), (196, 36, 30)
 TACH_ARCS = ((800, 2050, GREEN), (2050, 2350, YELLOW), (2350, 2700, GREEN))   # N7153W's, plus a red line at 2700
 TACH_RIM = (2946, 417)                                     # middle of the face in the close-up; the hub is off to one side
+TACH_HOURS, HOBBS_HOURS = 2706.22, 876.1                  # what the photo shows
 LIME, ORANGE = (214, 232, 40), (236, 92, 24)
 _SS = 2                               # moving parts are drawn at 2x and smoothed down
 
@@ -77,6 +86,16 @@ _ASI = ((0, 0), (40, 20.7), (50, 34.8), (60, 52.4), (70, 69.5), (80, 88.6), (90,
 # the tachometer close-up's own marks, seen at that angle (rpm -> degrees)
 _TACH_ART = ((0, 226.4), (500, 260.3), (1000, 299.6), (1500, 340.3), (2000, 19.9 + 360), (2500, 58.0 + 360),
              (3000, 97.5 + 360), (3500, 138.6 + 360))
+# the true-airspeed ring: its two windows on the airspeed dial, as (degrees, inner radius,
+# outer radius) about the needle's hub in master px, traced from the close-up
+TAS_WINDOW = ((163, 104, 134), (180, 104.5, 134), (197, 104, 132), (209, 103.5, 130), (225, 101, 127), (245.5, 97.5, 122.5))
+ALT_WINDOW = ((-17.5, 106, 122), (0, 107, 128), (20, 107, 122))
+_TEMP_DEG = -0.52                     # the printed -30..30 C scale under the top window, dial degrees per degree C
+# the hour meters' number drums, master px: (centre x, centre y, width, height)
+TACH_DRUMS = ((2873, 462.2, 22, 24), (2897.7, 462.3, 24, 24), (2922.7, 462.5, 23.5, 24), (2947.2, 462.8, 23, 24),
+              (2971.4, 463.2, 21.5, 24), (2994.3, 463.6, 22, 24))
+HOBBS_DRUMS = ((2531.8, 1203, 14, 17), (2548, 1203.3, 14, 17), (2564, 1203.6, 14, 17), (2581, 1203.9, 14, 17),
+               (2596.5, 1204.2, 14, 17))
 _VSI = ((0, 0), (500, 55), (1000, 105), (1500, 146), (2000, 172))
 # altimeter close-up, the same way (digit on the dial -> degrees)
 _ALT_ART = tuple((d, d * 36 + e) for d, e in enumerate((-2, -.5, 0, 2, -1, -2.6, -2, -1, 0, -.5, -2)))
@@ -122,6 +141,29 @@ def rpm_estimate(ias_kt: float, vs_fpm: float) -> float:
     return max(1000.0, min(2650.0, 2430 + (ias_kt - 105) * 11 + max(-600.0, min(600.0, vs_fpm)) * 0.5))
 
 
+def true_airspeed_factor(pressure_alt_ft: float, oat_c: float) -> float:
+    """TAS / IAS for a pressure altitude and outside air temperature."""
+    delta = (1.0 - 6.8756e-6 * pressure_alt_ft) ** 5.2559
+    return math.sqrt((oat_c + 273.15) / 288.15 / delta)
+
+
+def tas_ring_temp(factor: float, pressure_alt_ft: float) -> float:
+    """The temperature (C) an altitude mark sits over with the ring set to ``factor``."""
+    return factor ** 2 * 288.15 * (1.0 - 6.8756e-6 * pressure_alt_ft) ** 5.2559 - 273.15
+
+
+def drum_positions(units: float, n: int, *, rolling: bool) -> list[float]:
+    """Where each of ``n`` number drums stands, left to right, for a count of
+    ``units`` of the last one: 3.5 is halfway from 3 to 4. The last drum turns
+    steadily (``rolling``) or steps; each other one turns with the last tenth
+    of the drum to its right, as the pin between them makes it."""
+    last = units % 10 if rolling else math.floor(units) % 10 + max(0.0, units % 1 - .95) * 20
+    out = [last]
+    for i in range(1, n):
+        out.append(math.floor(units / 10 ** i) % 10 + max(0.0, out[-1] - 9.0))
+    return out[::-1]
+
+
 def _find_art(stem: str, dirs) -> pygame.Surface | None:
     for d in dirs:
         for ext in (".png", ".jpg", ".jpeg", ".webp"):
@@ -158,8 +200,15 @@ class PhotoPanel:
             self.bg.blit(pygame.transform.smoothscale(art, size), (0, 0))
         else:
             self._plain_background()
+        self._hobbs = self._tach_face = None           # the same for the hour meters
+        self._asi_ring = None                          # (ring setting, airspeed face drawn with it)
         self._pivots: dict = {}                        # dial -> needle centre on a close-up, 2x px
         self._statics = {n: self._static(n, art_dirs) for n in DIALS}
+        if "airspeed" in self._pivots:                 # the photo's own altitude ring, showing past the dial's edge
+            at = (PIVOTS["airspeed"][0] * self.k, PIVOTS["airspeed"][1] * self.k)
+            for i in range(10):                        # carries the window on into the bezel's shadow
+                rim = [(a, 122 + i * 1.2, 124 + i * 1.2) for a in range(-19, 21)]
+                pygame.draw.polygon(self.bg, tuple(round(c - 9 * i) for c in (118, 119, 117)), self._window(at, rim, self.k))
         self._attitude_ball = self._ball()
         self._paint_strips()
         self._knobs = [self._cut_knob(*kn) for kn in KNOBS] if self.has_art else []
@@ -293,20 +342,25 @@ class PhotoPanel:
             K = self.k * _SS
             s = pygame.Surface((round(w * K), round(h * K)))
             s.fill((20, 22, 23))
-            cw = s.get_width() / 3
-            for i, (legend, scale, val, arcs) in enumerate(gauges):
-                x0, x1 = cw * (i + .16), cw * (i + .84)
-                if i:
-                    pygame.draw.line(s, (52, 54, 56), (cw * i, 0), (cw * i, s.get_height()), max(1, round(2 * K)))
-                for a, b, c in arcs:
-                    pygame.draw.rect(s, col[c], (x0 + (x1 - x0) * a, 29 * K, (x1 - x0) * (b - a), 9 * K))
-                for j, t in enumerate(scale.split()):
-                    f = j / (len(scale.split()) - 1)
-                    self.text(s, t, x0 + (x1 - x0) * f, 14 * K, 17 * K)
-                    pygame.draw.circle(s, PAINT, (x0 + (x1 - x0) * f, 34 * K), 4 * K)
-                self.text(s, legend, cw * (i + .5), 54 * K, 16 * K)
-                px = x0 + (x1 - x0) * val
-                pygame.draw.line(s, (240, 240, 232), (px + 14 * K, h * K), (px, 27 * K), max(2, round(4 * K)))
+            W = s.get_width()
+            for f in _STRIP_DIVIDERS:
+                pygame.draw.line(s, (52, 54, 56), (W * f, 0), (W * f, s.get_height()), max(1, round(2 * K)))
+            for legend, mid, half, dots, numbers, val, bands in gauges:
+                cx = W * mid
+                at = lambda f: cx + (2 * f - 1) * half * K
+                for a, b, c in bands:
+                    top, tall = (26, 15) if c == "r" else (29, 9)
+                    pygame.draw.rect(s, col[c], (at(a), top * K, at(b) - at(a), tall * K))
+                for f in dots:
+                    pygame.draw.circle(s, PAINT, (at(f), 34 * K), 3.6 * K)
+                for f, t in numbers.items():
+                    self.text(s, t, at(f), 14 * K, 15 * K)
+                self.text(s, legend, cx, 54 * K, 15 * K)
+                # the pointer turns about a point under the middle of the scale, hidden below the window
+                cy, top = (h + 20) * K, 27 * K
+                tx = cx + (at(val) - cx) * (cy - top) / (cy - 34 * K)      # so it crosses the dots at ``val``
+                pygame.draw.polygon(s, (240, 240, 232), [(tx - 1.4 * K, top), (tx + 1.4 * K, top),
+                                                         (cx + 3.5 * K, cy), (cx - 3.5 * K, cy)])
             r = self.rect((x, y, w, h))
             self.bg.blit(pygame.transform.smoothscale(s, r.size), r)
 
@@ -425,12 +479,6 @@ class PhotoPanel:
         self.text(s, "TACHOMETER", r, r * .72, r * .10)
         self.text(s, "R.P.M.", r, r * 1.62, r * .07)
         self.text(s, "HUNDREDS", r, r * 1.73, r * .07)
-        w = r * .11
-        for i, d in enumerate("230622"):               # the hour meter, as in the photo
-            q = pygame.Rect(0, 0, w * .92, r * .17)
-            q.center = (r * .70 + i * w, r * 1.26)
-            pygame.draw.rect(s, (150, 148, 132), q)
-            self.text(s, d, *q.center, r * .13, (22, 22, 20))
 
     def _face_egt(self, s, r):
         cy = r * 1.48
@@ -486,8 +534,10 @@ class PhotoPanel:
 
     PITCH = .032                       # dial radii per degree of pitch
 
-    def draw_attitude(self, dst, pitch, bank):
+    def draw_attitude(self, dst, pitch, bank, bar_deg=0.0):
+        """``bar_deg``: how far the knob has raised the miniature airplane, in degrees of pitch."""
         r = self._r("attitude")
+        by = r - bar_deg * self.PITCH * r
         pitch = max(-28.0, min(28.0, pitch))
         ball = self._attitude_ball
         # cut the part around the current pitch, then roll it about the dial centre
@@ -502,9 +552,9 @@ class PhotoPanel:
         pygame.draw.polygon(s, LIME, [(r, r * .24), (r * .93, r * .40), (r * 1.07, r * .40)], max(2, round(r * .02)))
         hw = max(3, round(r * .045))
         for q in (-1, 1):
-            pygame.draw.lines(s, LIME, False, [(r + q * r * .56, r), (r + q * r * .20, r),
-                                               (r + q * r * .16, r + r * .08)], hw)
-        pygame.draw.circle(s, LIME, (r, r), max(3, round(r * .035)))
+            pygame.draw.lines(s, LIME, False, [(r + q * r * .56, by), (r + q * r * .20, by),
+                                               (r + q * r * .16, by + r * .08)], hw)
+        pygame.draw.circle(s, LIME, (r, by), max(3, round(r * .035)))
         # the mask plate across the bottom, where the caging knob sits
         pygame.draw.rect(s, (22, 23, 25), (0, round(r * 1.68), 2 * r, r))
         self._put(dst, "attitude", s)
@@ -518,8 +568,56 @@ class PhotoPanel:
         pygame.draw.circle(s, (34, 35, 37), (x, y), max(2, r * size))
         pygame.draw.circle(s, (74, 76, 78), (x - r * size * .25, y - r * size * .25), max(1, r * size * .4))
 
-    def draw_airspeed(self, dst, ias_kt):
+    def _window(self, at, win, K=None):
+        K = K or self.k * _SS
+        return [self._pt(0, ro * K, a, at) for a, _ri, ro in win] + [self._pt(0, ri * K, a, at) for a, ri, _ro in reversed(win)]
+
+    def _tas_ring(self, factor):
+        """The airspeed face with the true-airspeed ring turned to ``factor``."""
+        key = round(factor, 4)
+        if self._asi_ring and self._asi_ring[0] == key:
+            return self._asi_ring[1]
         s, r = self._base("airspeed")
+        at, K, ink = self._pivots.get("airspeed") or (r, r), self.k * _SS, (34, 35, 38)
+        # Each mark goes where the needle stands when that is the true airspeed, so the
+        # needle reads right anywhere in the window (the real ring is only close).
+        ring = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+        n = 33
+        edge = [(163 + 82.5 * i / n, *(_interp([(w[0], w[j]) for w in TAS_WINDOW], 163 + 82.5 * i / n) for j in (1, 2)))
+                for i in range(n + 1)]
+        for i, (p, q) in enumerate(zip(edge, edge[1:])):       # in the sun at the bottom, sky-lit at the side
+            f = i / (n - 1)
+            c = tuple(round(u + (v - u) * f) for u, v in zip((216, 211, 194), (186, 194, 206)))
+            pygame.draw.polygon(ring, c, self._window(at, (p, q)))
+        for v in range(90, 221, 5):
+            a = asi_angle(v / factor / KT_TO_MPH)
+            if not 155 < a < 252:
+                continue
+            ri = _interp([(w[0], w[1]) for w in TAS_WINDOW], a) * K
+            self._tick(ring, r, ri - K, ri + (8 if v % 10 == 0 else 6) * K, a, 2.2 * K, ink, at=at)
+            if v % 10 == 0:
+                self.text(ring, v, *self._pt(r, ri + 15 * K, a, at), 11.5 * K, ink, rot=180 - a, font="B612-Regular.ttf")
+        if self._pivots.get("airspeed"):                   # a smudge beside the window in the close-up
+            pygame.draw.polygon(s, (25, 27, 32), self._window(at, ((-26, 99.5, 109), (-17.5, 99.5, 109))))
+        pygame.draw.polygon(ring, (178, 180, 176), self._window(at, ALT_WINDOW))
+        for ft in range(-2000, 24001, 1000):
+            a = tas_ring_temp(factor, ft) * _TEMP_DEG
+            if not -25 < a < 27:
+                continue
+            ri = _interp([(w[0], w[1]) for w in ALT_WINDOW], a) * K
+            self._tick(ring, r, ri - K, ri + 5 * K, a, 1.8 * K, ink, at=at)
+            if ft % 2000 == 0:
+                self.text(ring, ft // 1000, *self._pt(r, ri + 11.5 * K, a, at), 9.5 * K, ink, rot=-a, font="B612-Regular.ttf")
+        mask = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+        for win in (TAS_WINDOW, ALT_WINDOW):
+            pygame.draw.polygon(mask, (255, 255, 255, 255), self._window(at, win))
+        ring.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        s.blit(ring, (0, 0))
+        self._asi_ring = (key, s)
+        return s
+
+    def draw_airspeed(self, dst, ias_kt, tas_factor=1.0):
+        s, r = self._tas_ring(tas_factor).copy(), self._r("airspeed")
         at = self._pivots.get("airspeed")
         self._hand(s, r, asi_angle(max(0.0, ias_kt)), r * .84, r * .06, at=at)
         self._hub(s, r, at=at)
@@ -623,8 +721,41 @@ class PhotoPanel:
         pygame.draw.rect(s, ORANGE, q)
         self.text(s, label, x, y, r * .11, (30, 12, 6))
 
-    def draw_tachometer(self, dst, rpm):
-        s, r = self._base("tachometer")
+    def _drums(self, dst, cells, positions, dark, shift=(0, 0), K=None, ink=(226, 226, 214)):
+        """Number drums; the last ``dark`` of them are black with light digits."""
+        K = K or self.k
+        for i, ((x, y, w, h), pos) in enumerate(zip(cells, positions)):
+            black = i >= len(cells) - dark
+            c = pygame.Surface((max(3, round(w * K)), max(4, round(h * K))))
+            W, H = c.get_size()
+            for j in range(H):                             # round, so lit across the middle
+                f = .62 + .38 * math.sin(math.pi * (j + .5) / H)
+                pygame.draw.line(c, tuple(round(v * f) for v in ((40, 42, 45) if black else (206, 204, 188))), (0, j), (W, j))
+            for d in (0, 1):
+                self.text(c, (int(pos) + d) % 10, W / 2, H * (.5 + d - pos % 1), H * .80, ink if black else (28, 28, 27),
+                          font="B612-Regular.ttf")
+            dst.blit(c, c.get_rect(center=((x - shift[0]) * K, (y - shift[1]) * K)))
+
+    def draw_hobbs(self, dst, hours):
+        q = self.rect((2523, 1194, 82, 19))
+        pos = tuple(round(p, 1) for p in drum_positions(hours * 10, 5, rolling=False))
+        if self._hobbs and self._hobbs[0] == pos:
+            dst.blit(self._hobbs[1], q)
+            return
+        s = pygame.Surface((q.w * _SS, q.h * _SS))
+        s.fill((25, 26, 27))
+        self._drums(s, HOBBS_DRUMS, pos, 5, (2523, 1194), self.k * _SS)
+        self._hobbs = (pos, pygame.transform.smoothscale(s, q.size))
+        dst.blit(self._hobbs[1], q)
+
+    def draw_tachometer(self, dst, rpm, hours=TACH_HOURS):
+        pos = tuple(round(p, 1) for p in drum_positions(hours * 100, 6, rolling=True))
+        if self._tach_face is None or self._tach_face[0] != pos:
+            s, r = self._base("tachometer")
+            x, y, mr = DIALS["tachometer"]
+            self._drums(s, TACH_DRUMS, pos, 2, (x - mr, y - mr), self.k * _SS)
+            self._tach_face = (pos, s)
+        s, r = self._tach_face[1].copy(), self._r("tachometer")
         at = self._pivots.get("tachometer")
         self._hand(s, r, _interp(_TACH_ART, rpm) if at else tach_angle(rpm), r * .82, r * .065, at=at)
         self._hub(s, r, at=at)
@@ -713,8 +844,9 @@ class PhotoPanel:
         dst.blit(self.bg, (0, 0))
         g = lambda k: getattr(sixpack, k, 0.0)
         ias, vs = g("airspeed_kt"), g("vsi_fpm")
-        self.draw_airspeed(dst, ias)
-        self.draw_attitude(dst, g("pitch_deg"), g("bank_deg"))
+        c = controls
+        self.draw_airspeed(dst, ias, *(() if c is None else (c.tas_factor,)))
+        self.draw_attitude(dst, g("pitch_deg"), g("bank_deg"), c.bar_deg if c else 0.0)
         self.draw_heading(dst, norm360(g("heading_deg")))
         self.draw_altimeter(dst, g("altitude_ft") + (baro_inhg - 29.92) * 1000.0, baro_inhg)
         self.draw_vsi(dst, vs)
@@ -723,7 +855,8 @@ class PhotoPanel:
         self.draw_clock(dst)
         wet = getattr(sixpack, "compass_deg", None)
         self.draw_compass(dst, g("heading_deg") if wet is None else wet)
-        self.draw_tachometer(dst, rpm_estimate(ias, vs))
+        self.draw_tachometer(dst, rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
+        self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)

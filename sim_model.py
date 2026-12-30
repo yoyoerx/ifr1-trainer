@@ -141,6 +141,12 @@ class SimModel:
     def _oat_here(self) -> float | None:
         return self.winds_aloft.temp_at(self.altitude) if self.winds_aloft is not None else None
 
+    @property
+    def oat_c(self) -> float:
+        """Outside air temperature: the forecast's, or the standard atmosphere's."""
+        t = self._oat_here()
+        return 15.0 - 1.98 * self.altitude / 1000.0 if t is None else t
+
     def command(self, *, heading: float | None = None, altitude: float | None = None,
                 tas: float | None = None, ias: float | None = None,
                 vs: float | None = None, clear_vs: bool = False,

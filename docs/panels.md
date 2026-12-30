@@ -66,6 +66,10 @@ The magnetic compass has the errors of a real one, sized by the magnetic dip whe
 
 It settles a few seconds after the wings are level and the speed is steady. The heading indicator does not drift.
 
+The tachometer's hours and the Hobbs meter run with the flight, faster under time warp. The Hobbs runs at clock speed and
+the tach hours by engine speed (even at 2400 rpm). They start at the photo's readings and are kept in
+`data/panels/n7153w/hours.json`; delete it to start over, or edit it to match the airplane.
+
 ### Mouse
 
 The mouse works its buttons and knobs. Point at one to see what it does and its value. Click a
@@ -82,6 +86,10 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   count-up timer.
 - **Timers**: MIN and SEC (click or wheel) set a countdown and STOP/START runs it; with nothing set it counts
   up from zero. The display flashes when a countdown ends. Hold any of the three buttons to reset.
+- **True airspeed ring**: turn the airspeed indicator's knob until your pressure altitude (thousands of feet, top
+  window; the transponder shows it) stands over the outside air temperature (C, warm to the left). Then read true
+  airspeed in mph under the needle, in the white window. The knob's tooltip gives the outside air temperature.
+- **Miniature airplane**: the attitude indicator's knob moves the yellow bar up and down.
 - **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
   indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
   changes the speed, altitude or heading to fly, because the airplane has no control for those.
