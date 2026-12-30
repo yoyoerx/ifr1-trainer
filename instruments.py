@@ -211,6 +211,7 @@ class SixPack:
     heading_deg: float = 0.0        # magnetic
     turn_rate_dps: float = 0.0
     slip_skid: float = 0.0
+    compass_deg: float | None = None   # wet compass (`WetCompass`), magnetic; None = no errors modelled
 
 
 # --------------------------------------------------------------------------- #
@@ -471,6 +472,63 @@ def gps_nav_head(nav, panel, card_deg: float = 0.0) -> NavHead:
         gs_valid=bool(getattr(cdi, "vdev_valid", False)),
         dme_nm=getattr(nav, "dist_nm", None),
     )
+
+
+_KT_FPS, _G_FPS2 = 1.68781, 32.174
+_CARD_TILT_MAX = math.tan(math.radians(18.0))   # the float touches the bowl beyond this
+
+
+def compass_pull(acc_n: float, acc_e: float, dip_deg: float) -> tuple[float, float]:
+    """Where the north end of a wet compass's card is pulled, in degrees east of
+    magnetic north, and how hard (1 = as in level, unaccelerated flight).
+
+    The card hangs level with the *apparent* vertical, so accelerating
+    (``acc_n``/``acc_e``, ft/s2, magnetic axes) tilts it and lets the
+    downward part of the earth's field (``dip_deg``) turn it. That one effect
+    is both the northerly turning error and the acceleration error."""
+    an, ae = acc_n / _G_FPS2, acc_e / _G_FPS2
+    tilt = math.hypot(an, ae)
+    if tilt > _CARD_TILT_MAX:
+        an, ae = an * _CARD_TILT_MAX / tilt, ae * _CARD_TILT_MAX / tilt
+    size = math.sqrt(1.0 + an * an + ae * ae)
+    dn, de, dd = -an / size, -ae / size, 1.0 / size          # apparent down
+    z = math.tan(math.radians(dip_deg))                      # field: 1 north, z down
+    along = dn + z * dd
+    bn, be, bd = 1.0 - along * dn, -along * de, z - along * dd      # its part in the plane of the card
+    return math.degrees(math.atan2(be, bn)), math.sqrt(bn * bn + be * be + bd * bd)
+
+
+class WetCompass:
+    """The magnetic compass: a card that swings, damped by the fluid, toward
+    `compass_pull`. Stepped with the session's ``dt``, so it behaves the same
+    under time warp."""
+
+    PERIOD_S = 4.0          # free swing in level flight
+    DAMPING = 0.45          # of critical: it overshoots a little and settles
+    SMOOTH_S = 1.0          # acceleration is taken over about this long (an X-Plane feed comes in steps)
+    JUMP_KT = 40.0          # a bigger change than this in one step is a reposition, not flying
+
+    def __init__(self):
+        self._vel: tuple[float, float] | None = None
+        self.offset = 0.0                      # card's north, degrees east of magnetic north
+        self._rate = 0.0
+
+    def update(self, heading_mag: float, tas_kt: float, dip_deg: float, dt: float) -> float:
+        """The heading it shows, degrees magnetic."""
+        h = math.radians(heading_mag)
+        v = (tas_kt * math.cos(h), tas_kt * math.sin(h))
+        if self._vel is None or math.dist(v, self._vel) > self.JUMP_KT:
+            self._vel, self.offset, self._rate = v, 0.0, 0.0
+        if dt > 0.0:
+            f = 1.0 - math.exp(-dt / self.SMOOTH_S)
+            acc = [(new - old) * _KT_FPS / self.SMOOTH_S for new, old in zip(v, self._vel)]
+            self._vel = tuple(old + (new - old) * f for new, old in zip(v, self._vel))
+            target, pull = compass_pull(*acc, dip_deg)
+            w = math.tau / self.PERIOD_S
+            err = math.degrees(math.sin(math.radians(target - self.offset)))
+            self._rate += (w * w * pull * err - 2.0 * self.DAMPING * w * self._rate) * dt
+            self.offset = (self.offset + self._rate * dt + 180.0) % 360.0 - 180.0
+        return norm360(heading_mag - self.offset)
 
 
 def six_pack(own, magvar_deg: float = 0.0) -> SixPack:

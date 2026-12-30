@@ -1,0 +1,209 @@
+# Controls
+
+[Back to the README](../README.md)
+
+- [IFR-1](#ifr-1)
+- [Keyboard](#keyboard)
+- [Morse idents](#morse-idents)
+- [Autopilot](#autopilot)
+- [Time warp](#time-warp)
+
+For the mouse on the `stack` and `n7153w` panels, see [panels.md](panels.md).
+
+## IFR-1
+
+### FMS1 and FMS2 modes: the GNS
+
+| IFR-1 (FMS1/FMS2 mode) | GNS 530 bezel                          |
+|------------------------|----------------------------------------|
+| outer knob             | large (outer) knob - page group / cursor field (stops at the ends, no wrap) |
+| inner knob             | small (inner) knob - page / character (no wrap) |
+| KNOB push              | CRSR                                    |
+| DCT                    | opens the **Select Direct-To** page: big knob = cursor, small knob = character, ENT resolves + activates, CLR closes the page. MENU opens **Direct-to Options** → "Cancel Direct-To NAV?" → ENT cancels an active Direct-To and resumes the flight plan on the closest leg. |
+| MNU                    | MENU                                    |
+| CLR                    | CLR (with nothing open: Default NAV page) |
+| ENT                    | ENT                                     |
+| SWAP                   | CDI source toggle (GPS <-> VLOC)        |
+| AP, HDG, NAV           | CDI, OBS (also releases SUSP), MSG      |
+| APR, ALT               | FPL, VNAV                               |
+| VS                     | PROC: opens the **PROC selector**: menu (Select Approach / Arrival / Departure, plus Activate Approach / Vectors-To-Final once one is loaded) → procedure list → transition list (incl. VECTORS) → loads it and jumps to the Flight Plan page. Knob scrolls, ENT confirms, CLR steps back / closes. |
+
+Hold **CLR** for the Default NAV page. With the cursor on, the pages work like this:
+
+- On Nearest Airport, Nearest VOR, WPT > Airport Freq, WPT > VOR and NAV > NAV/COM, the outer knob
+  highlights a frequency and **ENT** puts it in COM or VLOC **standby**.
+- On Nearest ARTCC and Nearest FSS the knobs swap: inner picks the facility, outer the frequency.
+- On AUX > Weather the outer knob changes airport. On AUX > Charts the outer knob picks the airport,
+  the inner knob the chart, and **ENT** opens it.
+
+### Radio, transponder and autopilot modes
+
+In the other modes the mode selector routes the knobs and the AP row drives the
+autopilot. In every one of them the **KNOB press toggles a latched
+"shift"**: it stays on until you press the knob again or move the mode
+selector, and a `SHIFT …` hint shows what it does:
+
+| Mode | knobs (normal) | SWAP | shift latched |
+|---|---|---|---|
+| COM1 | outer MHz, inner kHz | flip active/standby | knob → heading bug |
+| COM2 | outer MHz, inner kHz | flip active/standby | knob → altimeter setting |
+| NAV1 / NAV2 | outer MHz, inner kHz | flip active/standby | knob turns the OBS / CRS card |
+| XPDR | inner = digit value, outer = digit select (underlined) | **IDENT** pulse | knob → transponder mode |
+| AP | outer = altitude select (100 ft), inner = the [modifier knob](#modifier-knob-and-disconnect) (ALT 20 ft, VS 100 fpm) | — | inner → **IAS set-point** (5 kt) |
+
+The **IAS set-point** is a pseudo speed manager (there is no throttle model): it
+holds an indicated airspeed and the sim converts it to TAS for the current
+altitude, so a constant-IAS climb reads rising TAS and groundspeed. The keyboard's
+`,` and `.` trim the same set-point.
+
+Hold **SWAP** in COM1 or COM2 for 121.500.
+
+## Keyboard
+
+The keyboard works alongside the IFR-1 or without it (`--no-device`).
+
+With the cursor on (`Tab`), `PgUp`/`PgDn` act as the inner knob and `Shift+PgUp`/`Shift+PgDn` as the outer
+one, so you can scroll lists and change fields.
+
+**What the keyboard can't do.** It has no key to dial a frequency or set the transponder. You can put a frequency
+listed on a GNS page in standby with `Enter`, then swap it to active with `F` or `W`. To dial any other
+frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
+
+### Anytime
+
+| Key | Action |
+|---|---|
+| `Esc` | Quit |
+| `←` / `→` | Manual heading −5° / +5° |
+| `↑` / `↓` | Target altitude +500 / −500 ft (ends a vertical speed flown by hand) |
+| `,` / `.` | IAS set-point −5 / +5 kt |
+| `1` `2` `3` `4` | [Time warp](#time-warp): 1x / 5x / 10x / 20x |
+| `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |
+| `L` | Next panel (see [panels.md](panels.md)) |
+| `Z` | Enlarge the GNS screen (`n7153w` layout) |
+| `H` | NAV1 round CDI ↔ HSI (`steam`) |
+
+### GNS pages and flight plan
+
+| Key | Action |
+|---|---|
+| `PgUp` / `PgDn` | Page within the current group (small knob) |
+| `Shift+PgUp` / `Shift+PgDn` | Page **group**: NAV → WPT → AUX → NRST (large knob) |
+| `Tab` | CRSR (cursor on/off) |
+| `Enter` | ENT: put the highlighted frequency in standby (Nearest, waypoint and NAV/COM pages), open the highlighted airport or navaid, open a chart, arm VNAV, recall a stored flight plan, or answer "Yes" in a confirmation window |
+| `D` | Open the Direct-To entry page. With the cursor on a Flight Plan leg, press `D` twice for "Activate Leg?", then `Enter` |
+| `C` | CLR: back out of a page, delete the selected Flight Plan or Catalog row, or return to Default NAV. It does **not** cancel an active Direct-To; use `X` for that |
+| `R` | Open PROC (approach/SID/STAR selector) |
+| `X` | MNU: the page menu on Flight Plan and Flight Plan Catalog (invert, copy, sort, delete, activate leg). With the Direct-To page open, it offers "Cancel Direct-To NAV?", which returns to the closest leg of the flight plan. `↑`/`↓`, `Enter` and `Esc` work the menu |
+| `[` / `]` | Map range out / in |
+| `Home` | Jump to Default NAV page |
+| `S` | Suspend (SUSP) |
+| `V` | CDI source (GPS ↔ VLOC) |
+| `Y` | 530W only: step the simulated WAAS condition through OK, ADV LOST, DEGRADED and LOSS |
+| `B` | OBS on/off |
+| `-` / `=` | OBS course −1 / +1 (hold `Shift` for ×10) |
+| `M` | Messages page |
+| `U` | `--dual` only: swap which unit the keys in this table work. `KBD FMS2` shows while it is the second |
+
+### Radios and autopilot
+
+| Key | Action |
+|---|---|
+| `O` / `Shift+O` | NAV1 OBS −1 / +1 |
+| `K` / `P` | NAV2 OBS −1 / +1 |
+| `F` / `Shift+F` | Swap standby and active on COM1 / COM2 |
+| `W` / `Shift+W` | Swap standby and active on NAV1 / NAV2 |
+| `F11` | COM1 emergency (121.5) |
+| `E` / `T` | Hear COM2 on/off (`Shift+E`: COM1) / transmit on COM1 or COM2 |
+| `I` `J` | COM1 / COM2 volume up; with `Shift` down |
+| `F7` `F8` | Hear the NAV1 / NAV2 Morse ident on/off |
+| `F9` `F10` | NAV1 / NAV2 ident volume up; with `Shift` down |
+| `F12` | With `--xplane-drive --xplane-feed`: take the aircraft from X-Plane / give it back |
+| `A` | AP master |
+| `F1` `F2` `F3` `F4` `F5` `F6` | AP: HDG / NAV / APR / REV / ALT / VS |
+| `G` | GPSS toggle |
+| `9` / `0` | AP VS knob −1 / +1 |
+
+### While a page is asking for input
+
+These pages take over the keys above until you close them.
+
+**Direct-To page** (opened by `D` or the IFR-1 DCT key):
+
+| Key | Action |
+|---|---|
+| `←` / `→` | Move identifier cursor |
+| `↑` / `↓` | Scroll character at cursor |
+| `Enter` | Confirm ident → "Activate?" → confirm again to activate |
+| `Esc` / `Backspace` | Back out one step (editing → close) |
+
+**PROC selector** (opened by `R`):
+
+| Key | Action |
+|---|---|
+| `↑`/`←`, `↓`/`→` | Move selection |
+| `Enter` | Confirm / advance |
+| `Esc` / `Backspace` | Back out |
+
+**Flight Plan page with the cursor on** (`Tab`):
+
+| Key | Action |
+|---|---|
+| `↑` / `↓` | Pick a row |
+| `Enter` | Open the row for editing; `←`/`→` move the cursor, `↑`/`↓` change the character, `Enter` confirms |
+| `Backspace` | CLR: ask to remove the selected waypoint (`Enter` confirms), or back out of an edit |
+
+## Morse idents
+
+Select NAV1 or NAV2 on the audio panel (`F7` / `F8`, or the GMA 340 keys on
+`--layout n7153w`) to hear the Morse ident of the VOR or localizer that receiver is picking up; both start
+off. It is keyed as FAA navaids are (AC 00-31A): a 1020 Hz tone, 0.125 s dots, sent every 7.5 seconds. Where
+the station has a DME, every fourth one is silent, because that is the DME's turn. Out of range there is no
+ident. Time warp does not speed it up, and the dot beside the ident on screen blinks with it.
+
+## Autopilot
+
+The autopilot follows the S-TEC Fifty Five X. [AUTOPILOT_POH_REVIEW.md](AUTOPILOT_POH_REVIEW.md) compares it
+with the manual point by point.
+
+### The course knob (`--ap-course`)
+
+The NAV1 CRS knob (`O` / `Shift+O`) changes what the
+autopilot flies **only on a VOR**. On a GPS leg, NAV and APR fly the GPS desired track, and on a localizer they
+fly the beam, wherever the knob is set. You still turn the knob yourself so that the HSI reads correctly, and the
+530 posts **"Set course to ###°"** when it is more than 10° off (Pilot's Guide p.175). `--ap-course auto` makes
+the pointer follow the GPS track or beam instead (display only; config key `ap_course`, default `manual`). The
+S-TEC manual says the same for GPSS (NAV pressed twice); plain NAV and a localizer use the HSI course there, and
+the trainer deliberately does not ([FINDINGS.md](../FINDINGS.md) F80).
+
+### Modes
+
+Master (`A`) brings up **RDY** and nothing steers; `F1`/`F2`/`F3`/`F4` (HDG/NAV/APR/REV)
+engage a roll mode; ALT/VS (`F5`/`F6`) are ignored until one is engaged (S-TEC POH sec.3.1.4/3.1.5). Pressing
+the engaged mode's button again releases it back to RDY. Pressing APR replaces GPSS.
+
+### Glideslope
+
+Pressing APR on an ILS arms only the localizer. With **ALT engaged** (S-TEC POH sec.3.2.1.1) the GS
+arms itself once you are within 50% of the localizer and more than 10% below the beam, and engages at 5% GDI. APR
+while it is armed disarms it (GS flashes) and APR again re-arms it; ALT with the beam available engages it
+immediately. NAV, APR, REV and GS blink beyond 50% needle deflection or on a flag.
+
+### Modifier knob and disconnect
+
+The AP-mode inner knob (or `9`/`0`) is the S-TEC modifier knob: **ALT** moves the held altitude
+20 ft per click (+/-360 ft from where it was captured), **VS** 100 fpm per click (+/-1600 fpm from the rate that VS
+captured, 1600 max). VS captures the rate you are flying when you press it. With a roll mode engaged the AP key
+disconnects to a flashing RDY (5 s); from RDY it switches the unit off.
+
+## Time warp
+
+Keys `1`/`2`/`3`/`4` set the
+simulation speed to 1x/5x/10x/20x at any point while running (`--time-warp`
+picks the starting speed: `python main.py --time-warp 5`). An amber
+`WARP 5x`-style annunciator appears in the top strip whenever it's above 1x,
+so you can always tell.
+
+The trainer runs several normal-length steps for each frame it draws, so the autopilot, sequencing
+and turn anticipation behave the same as at 1x. Warp has no effect while
+`--xplane-feed` is connected or the trainer is flying X-Plane, because X-Plane runs in real time.

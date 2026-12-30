@@ -242,12 +242,14 @@ class Scene:
     selector_mode: str = ""          # IFR-1 mode selector position (COM1 / NAV1 / ...)
     ias_target: float = 0.0          # pseudo speed-manager set-point, kt IAS
     ias_managed: bool = False        # True once the pilot has trimmed it
-    t: float = 0.0                   # elapsed session seconds - drives the VLOC ident blink
+    t: float = 0.0                   # elapsed session seconds
+    ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
+    photo: object = None              # photo_controls.PhotoControls (n7153w layout's mouse)
     sixpack: object = None            # instruments.SixPack
     nav1_head: object = None          # instruments.NavHead
     nav2_head: object = None
@@ -265,6 +267,9 @@ class Scene:
     wind_kt: float = 0.0              # World.wind_kt, for the SETTINGS tab
     wind_aloft: bool = False          # wind shown is from a winds-aloft profile
     plate_filter: str = "ALL"         # PLATE tab: "ALL" or one chart_code (IAP/DP/STAR/...)
+
+    # -- N7153W photo panel (layout="n7153w") --
+    gns_zoom: bool = False            # show the GNS screen enlarged over the engine gauges
 
 
 class Renderer:
@@ -298,6 +303,8 @@ class Renderer:
         self._plate_cache: dict[str, pygame.Surface] = {}
         self._plate_loading: set[str] = set()
         self._plate_error: dict[str, str] = {}
+        # "n7153w" layout: the photo panel, built for one window size
+        self._photo = None
 
     def lcd(self, value, x, y, *, color=GPS_GREEN, big=False, right=False, center=False):
         """Digital readout in the LCD font. `value` must be digits / '.' / ':' / '-'."""
@@ -312,6 +319,8 @@ class Renderer:
             self._steam_layout(sc)
         elif sc.layout == "stack":
             self._stack_layout(sc)
+        elif sc.layout == "n7153w":
+            self._n7153w_layout(sc)
         elif sc.layout == "dual" and sc.gns2 is not None:
             self._dual_layout(sc)
         else:
@@ -434,11 +443,11 @@ class Renderer:
         n1 = pygame.Rect(mid_x, top, mid_w, inst_h)
         n2 = pygame.Rect(mid_x, n1.bottom + gap, mid_w, inst_h)
         hd = pygame.Rect(mid_x, n2.bottom + gap, mid_w, avail - inst_h * 2 - gap * 2)
-        scene_t = getattr(sc, "t", 0.0)
+        ident_t = getattr(sc, "ident_t", 0.0)
         nav1_nh, nav1_kind = self._nav1_view(sc)
-        draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, t=scene_t, source_kind=nav1_kind)
+        draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, t=ident_t, source_kind=nav1_kind)
         nav2_nh, nav2_kind = self._nav2_view(sc)
-        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, t=scene_t, source_kind=nav2_kind)
+        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, t=ident_t, source_kind=nav2_kind)
         draw_hdg_indicator(self.surf, hd, sc.sixpack, self,
                            hdg_bug=getattr(sc.ap, "heading_bug", None) if sc.ap else None)
         # Actual HDG/IAS/ALT, next to the HDG dial - the same placement
@@ -480,6 +489,10 @@ class Renderer:
         for i, (key, label, rx_, fmt, col) in enumerate(rows):
             y = rect.y + 22 + i * row_h
             self._t(label, rect.x + 8, y + 4, font=self.f_sm, color=DIM)
+            heard = radios.audio.hears(key)         # click the name: hear this radio or not
+            self._t(radios.audio.label(key), rect.x + 8, y + 18, font=self.f_sm,
+                    color=GPS_GREEN if heard else RED if key == "com2" else DIM)
+            self._stack_hit[f"radio:{key}:listen"] = pygame.Rect(rect.x + 4, y, 44, 32)
             self.lcd(fmt.format(rx_.active_mhz), rect.x + 50, y, color=col)
             sw = pygame.Rect(rect.x + 138, y, 26, 20)
             self.lcd(fmt.format(rx_.standby_mhz), rect.x + 170, y, color=AMBER)
@@ -565,9 +578,10 @@ class Renderer:
         ident = idents[ai]
         charts = self._dtpp_charts_for(ident)
         if not charts:
-            self._t(f"no charts cached for {ident}", rect.x, y, font=self.f_sm, color=DIM)
-            self._t("datasrc.dtpp update-index", rect.x, y + 16,
-                   font=self.f_sm, color=DIM)
+            self._t(f"no charts for {ident}", rect.x, y, font=self.f_sm, color=DIM)
+            if self._dtpp_index is None:
+                self._stack_hit["plate:load"] = self._t(
+                    "[ download chart list ]", rect.x, y + 16, font=self.f_sm, color=AMBER)
             return
         ci = max(0, min(len(charts) - 1, getattr(gns, "chart_sel", 0)))
         if len(charts) > 1:                         # multiple plates for this airport
@@ -762,16 +776,16 @@ class Renderer:
         nav_h = (top_h - gap) // 2
         n1 = pygame.Rect(nav_x, sp_rect.y, nav_w, nav_h)
         n2 = pygame.Rect(nav_x, n1.bottom + gap, nav_w, nav_h)
-        scene_t = getattr(sc, "t", 0.0)
+        ident_t = getattr(sc, "ident_t", 0.0)
         nav1_nh, nav1_kind = self._nav1_view(sc)
         if sc.nav1_hsi:
             draw_hsi_head(self.surf, n1, nav1_nh, sc.panel, "NAV1 / HSI", self,
-                          radius=gauge_rad, t=scene_t)
+                          radius=gauge_rad, t=ident_t)
         else:
-            draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, radius=gauge_rad, t=scene_t,
+            draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, radius=gauge_rad, t=ident_t,
                           source_kind=nav1_kind)
         nav2_nh, nav2_kind = self._nav2_view(sc)
-        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, radius=gauge_rad, t=scene_t,
+        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, radius=gauge_rad, t=ident_t,
                       source_kind=nav2_kind)
 
         # bottom: full-width radio strip, autopilot programmer beneath it.
@@ -782,12 +796,56 @@ class Renderer:
                          selector_mode=getattr(sc, "selector_mode", ""),
                          shift_mode=(getattr(sc, "selector_mode", "")
                                      if getattr(sc, "shift_hint", "") else ""),
-                         t=scene_t)
+                         t=ident_t)
 
         ap_rect = pygame.Rect(8, rad_rect.bottom + gap, WIN_W - 16, ap_h)
         draw_ap_panel(self.surf, ap_rect, sc.ap, sc.magvar, self,
                       ias_bug=(sc.ias_target if getattr(sc, "ias_managed", False)
                                else None))
+
+    # -- N7153W photo panel --------------------------------------------
+    def _n7153w_layout(self, sc: Scene) -> None:
+        """The photorealistic Cherokee panel (`photo_panel.py`). The GNS screen
+        is the same one every other layout draws, scaled into the photo's GNS
+        430; that is as small as the real one, so a click on it (or Z) also
+        shows it full size over the engine gauges."""
+        import photo_panel
+        size = self.surf.get_size()
+        if self._photo is None or (self._photo.w, self._photo.h) != size:
+            self._photo = photo_panel.PhotoPanel(size, _FONT_DIR)
+        pp = self._photo
+        pp.draw(self.surf, sixpack=sc.sixpack, nav_head=self._nav1_view(sc)[0], radios=sc.radios,
+                markers=getattr(sc.panel, "markers", None), baro_inhg=sc.baro_inhg, t=sc.t, controls=sc.photo)
+        self._stack_hit.clear()
+        slot = pp.rect(photo_panel.SCREENS["gns"])
+        self._stack_hit["gns_zoom"] = slot
+        if sc.gns_zoom:
+            zoom = pp.rect(photo_panel.ZOOM)
+            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * 0.72)))
+            zoom.bottom = pp.rect(photo_panel.ZOOM).bottom
+            pygame.draw.rect(self.surf, (22, 24, 26), zoom.inflate(12, 12), border_radius=8)
+            pygame.draw.rect(self.surf, (92, 98, 104), zoom.inflate(12, 12), 1, border_radius=8)
+            self._gns_into(sc, zoom, max(440, min(zoom.w, 520)))
+            self._stack_hit["gns_zoom:off"] = zoom
+        self._gns_into(sc, slot, 400)
+        self._annunciator_bar(sc, width=size[0], status=_ap_status(sc))
+        if sc.photo is not None:
+            sc.photo.set_scale(pp.k, self._stack_hit.get("gns_zoom:off"))
+            sc.photo.draw_hover(self.surf, pp)
+
+    def _gns_into(self, sc: Scene, dst: pygame.Rect, width: int) -> None:
+        """Draw the GNS screen at ``width`` px, where its text fits, then
+        scale it into ``dst``."""
+        page = pygame.Surface((width, max(1, round(width * dst.h / dst.w))))
+        radios = sc.radios
+        main, self.surf = self.surf, page
+        try:
+            self._gns_screen(sc, page.get_rect(), getattr(self._variant(sc), "screen_rows", 12),
+                             (radios.com1, radios.nav1, "1") if radios else None)
+        finally:
+            self.surf = main
+        self.surf.blit(page if page.get_size() == dst.size
+                       else pygame.transform.smoothscale(page, dst.size), dst)
 
     # -- text helper --------------------------------------------------
     def _t(self, s, x, y, *, font=None, color=TEXT, right=False, center=False):
@@ -823,9 +881,9 @@ class Renderer:
         return lines
 
     # -- top annunciator strip -------------------------------------
-    def _annunciator_bar(self, sc: Scene):
-        pygame.draw.rect(self.surf, PANEL, (0, 0, WIN_W, 24))
-        pygame.draw.line(self.surf, EDGE, (0, 24), (WIN_W, 24))
+    def _annunciator_bar(self, sc: Scene, width: int = WIN_W, status: str = ""):
+        pygame.draw.rect(self.surf, PANEL, (0, 0, width, 24))
+        pygame.draw.line(self.surf, EDGE, (0, 24), (width, 24))
         x = 8
         anns = list(getattr(sc.nav, "annunciators", ()) or ())
         if sc.autopilot:
@@ -844,7 +902,9 @@ class Renderer:
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14
-        self._t(f"{sc.fps:4.0f} fps", WIN_W - 8, 4, font=self.f_sm, color=DIM, right=True)
+        if status:
+            self._t(status, width - 90, 4, font=self.f_sm, color=CYAN, right=True)
+        self._t(f"{sc.fps:4.0f} fps", width - 8, 4, font=self.f_sm, color=DIM, right=True)
 
     # -- the GPS unit (left column: 530 or 430) ------------------------
     def _variant(self, sc: Scene):
@@ -932,6 +992,14 @@ class Renderer:
             pygame.draw.rect(self.surf, PANEL, (x0, y0, w, h), border_radius=8)
             pygame.draw.rect(self.surf, EDGE, (x0, y0, w, h), width=1, border_radius=8)
             scr = pygame.Rect(x0 + 12, y0 + 12, w - 24, h - 150)
+        self._gns_screen(sc, scr, rows, freq)
+        if bezel is None:
+            self._bezel_labels(sc, x0, scr.bottom + 22, w)
+        else:
+            self._bezel_key_labels(x0, y0, bw, bh, var)
+
+    def _gns_screen(self, sc: Scene, scr: pygame.Rect, rows: int, freq: tuple | None = None):
+        """The unit's screen alone, without any faceplate, in ``scr``."""
         pygame.draw.rect(self.surf, (4, 8, 6), scr)
         pygame.draw.rect(self.surf, EDGE, scr, width=1)
 
@@ -974,10 +1042,6 @@ class Renderer:
 
         self._turn_advisory(sc, scr)
         self._cdi_strip(sc, pygame.Rect(scr.x, scr.bottom - cdi_h, scr.w, cdi_h))
-        if bezel is None:
-            self._bezel_labels(sc, x0, scr.bottom + 22, w)
-        else:
-            self._bezel_key_labels(x0, y0, bw, bh, var)
         if getattr(sc.gns, "_proc_dialog", None) is not None:
             self._proc_page(sc, scr)
         elif getattr(sc.gns, "_leg_confirm", None) is not None:
@@ -1940,14 +2004,15 @@ class Renderer:
 
     def _dtpp_charts_for(self, ident: str) -> list:
         """Charts for one airport from the cached d-TPP index (see
-        `datasrc.dtpp`), loaded once and held for the Renderer's lifetime."""
+        `datasrc.dtpp`), loaded once and held. A missing index is looked for
+        again each time, so one downloaded while the trainer runs shows up."""
         if self._dtpp_index is None:
             try:
                 from datasrc import dtpp
                 from datasrc.airac import current_cycle
-                self._dtpp_index = dtpp.load_index(dtpp.default_data_root(), current_cycle()) or []
+                self._dtpp_index = dtpp.load_index(dtpp.default_data_root(), current_cycle())
             except Exception:                      # noqa: BLE001 - display is best-effort
-                self._dtpp_index = []
+                self._dtpp_index = None
         if not self._dtpp_index:
             return []
         from datasrc import dtpp
@@ -1959,7 +2024,7 @@ class Renderer:
         fetches (if needed) and hands the PDF to the OS's default viewer -
         `main._open_selected_chart` does that real I/O, off the main thread,
         not this draw call. The chart list itself comes from `datasrc.dtpp`'s
-        cached index (`python -m datasrc.dtpp update-index` fetches it);
+        cached index (ENT, or `python -m datasrc.dtpp update-index`, fetches it);
         nothing here touches the network."""
         gns = sc.gns
         idents = gns.wx_station_idents() if hasattr(gns, "wx_station_idents") else []
@@ -1983,9 +2048,10 @@ class Renderer:
         ident = idents[ai]
         charts = self._dtpp_charts_for(ident)
         if not charts:
-            self._t(f"no charts cached for {ident}", b.x, y, font=self.f_sm, color=DIM)
+            self._t(f"no charts for {ident}", b.x, y, font=self.f_sm, color=DIM)
             y += 14
-            self._t("datasrc.dtpp update-index", b.x, y, font=self.f_sm, color=DIM)
+            if self._dtpp_index is None:
+                self._t("ENT to download list", b.x, y, font=self.f_sm, color=DIM)
             return
 
         ci = max(0, min(len(charts) - 1, getattr(gns, "chart_sel", 0)))
@@ -2310,6 +2376,24 @@ class Renderer:
 # ========================================================================= #
 # steam-gauge widgets (module-level; take the Renderer `r` for fonts/text)
 # ========================================================================= #
+def _ap_status(sc: Scene) -> str:
+    """One line of autopilot state for the N7153W panel, which has no
+    autopilot of its own to show it on."""
+    ap = sc.ap
+    if ap is None:
+        return ""
+    val = lambda k: getattr(getattr(ap, k, None), "value", None)
+    modes = [m for m in (val("lateral"), val("vertical")) if m and m != "OFF"]
+    armed = [f"{m} ARM" for m in (val("armed_lat"), val("armed_vert")) if m and m != "OFF"]
+    out = ["AP " + (" ".join(modes + armed) or "OFF"), f"HDG {getattr(ap, 'heading_bug', 0):03.0f}",
+           f"ALT {getattr(ap, 'alt_preselect', 0):.0f}"]
+    if val("vertical") == "VS":
+        out.append(f"VS {getattr(ap, 'vs_target', 0):+.0f}")
+    if sc.ias_managed:
+        out.append(f"IAS {sc.ias_target:.0f}")
+    return "   ".join(out)
+
+
 def _panel_box(surf, rect, title, r):
     pygame.draw.rect(surf, PANEL, rect, border_radius=6)
     pygame.draw.rect(surf, EDGE, rect, width=1, border_radius=6)
@@ -2642,14 +2726,14 @@ def _card_geometry(rect, radius):
     return rad, cx, cy
 
 
-def _ident_dot(surf, x, y, ident, t, color):
+def _ident_dot(surf, x, y, ident, t, color, has_dme=False):
     """A small dot beside a station ident, blinking in time with its Morse
     ident (FINDINGS D8 remainder) - lets the pilot positively ID the station
     the way the audible ident does on a real receiver."""
     if not ident or ident == "---":
         return
-    from radios import morse_is_keyed
-    keyed = morse_is_keyed(ident, t)
+    from radios import morse_is_keyed, station_clock
+    keyed = morse_is_keyed(ident, station_clock(ident, t), has_dme)
     pygame.draw.circle(surf, color if keyed else DIM, (x, y), 3)
 
 
@@ -2684,7 +2768,8 @@ def draw_nav_head(surf, rect, nh, label, r, radius=None, t=0.0, source_kind=None
     kind = source_kind if source_kind is not None else ("LOC" if is_loc else "VOR")
     r._t(f"{kind} {ident}", ix, cy - rad, font=r.f_sm, color=color)
     if not is_gps:
-        _ident_dot(surf, ix + r.f_sm.size(f"{kind} {ident}")[0] + 8, cy - rad + 4, ident, t, color)
+        _ident_dot(surf, ix + r.f_sm.size(f"{kind} {ident}")[0] + 8, cy - rad + 4, ident, t, color,
+                   getattr(nh, "dme_nm", None) is not None)
     num = f"{(getattr(nh,'obs_deg',0) if not is_loc else course):03.0f}"
     # a GPS head's number is the selected course (the pointer); the 530 shows the DTK itself
     r._t("CRS" if is_gps else ("OBS" if not is_loc else "CRS"), ix, cy - rad + 18,
@@ -2718,7 +2803,8 @@ def draw_hsi_head(surf, rect, nh, panel, label, r, radius=None, t=0.0):
         ident = getattr(nh, "ident", "") or "---"
         label_txt = f"{'LOC' if getattr(nh, 'is_localizer', False) else 'VOR'} {ident}"
         r._t(label_txt, ix, cy - rad, font=r.f_sm, color=CYAN)
-        _ident_dot(surf, ix + r.f_sm.size(label_txt)[0] + 8, cy - rad + 4, ident, t, CYAN)
+        _ident_dot(surf, ix + r.f_sm.size(label_txt)[0] + 8, cy - rad + 4, ident, t, CYAN,
+                   getattr(nh, "dme_nm", None) is not None)
         r._t(f"CRS {course:03.0f}", ix, cy - rad + 18, font=r.f_sm, color=DIM)
 
 
@@ -2851,7 +2937,7 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
     y = rect.y + 22
     lh = 20
 
-    def row(label, active, standby, extra="", extra_col=CYAN, ident=""):
+    def row(label, active, standby, extra="", extra_col=CYAN, nav=None):
         nonlocal y
         active_sel = label == selector_mode        # this mode is on the selector
         shifted = label == shift_mode              # ... and its shift is latched
@@ -2862,21 +2948,27 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
         r.lcd(f"{standby:07.3f}", rect.x + 168, y - 1, color=AMBER if active_sel else DIM)
         if extra:
             r._t(extra, rect.x + 272, y, font=r.f_sm, color=extra_col)
-            if ident:
-                _ident_dot(surf, rect.x + 272 + r.f_sm.size(extra)[0] + 8, y + 4, ident, t,
-                          extra_col)
+            if nav is not None:
+                x = rect.x + 272 + r.f_sm.size(extra)[0] + 8
+                _ident_dot(surf, x, y + 4, nav.station_ident, t, extra_col, nav.has_dme)
+                if radios.audio.ident_level(label.lower()) > 0.0:
+                    r._t(f"ID {radios.audio.label(label.lower())}", x + 10, y, font=r.f_sm, color=GPS_GREEN)
         y += lh
 
     def nav_extra(nv, mode):
         crs = shift_mode == mode
         lbl = "CRS" if crs else "OBS"
         return (f"{nv.station_ident or '---':4}  {lbl} {nv.obs_deg:03.0f}",
-                (AMBER if crs else CYAN), nv.station_ident)
+                (AMBER if crs else CYAN), nv)
+
+    def com_extra(which):
+        a = radios.audio
+        return "AUDIO " + a.label(which), CYAN if a.hears(which) else RED
 
     row("COM1", radios.com1.active_mhz, radios.com1.standby_mhz,
-        "HDG BUG" if shift_mode == "COM1" else "", AMBER)
+        *(("HDG BUG", AMBER) if shift_mode == "COM1" else com_extra("com1")))
     row("COM2", radios.com2.active_mhz, radios.com2.standby_mhz,
-        "BARO" if shift_mode == "COM2" else "", AMBER)
+        *(("BARO", AMBER) if shift_mode == "COM2" else com_extra("com2")))
     row("NAV1", radios.nav1.active_mhz, radios.nav1.standby_mhz, *nav_extra(radios.nav1, "NAV1"))
     row("NAV2", radios.nav2.active_mhz, radios.nav2.standby_mhz, *nav_extra(radios.nav2, "NAV2"))
     xpdr_sel = selector_mode == "XPDR"

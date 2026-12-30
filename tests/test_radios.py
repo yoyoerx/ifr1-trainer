@@ -15,7 +15,10 @@ from radios import (  # noqa: E402
     RadioStack,
     Transponder,
     morse_is_keyed,
-    VOR_IDENT_WPM,
+    AudioPanel,
+    IDENT_DOT_S,
+    ident_segments,
+    ident_slot,
     morse_pattern,
 )
 
@@ -445,38 +448,54 @@ def test_morse_pattern_ignores_unknown_characters():
 
 
 def test_morse_is_keyed_follows_the_dot_dash_timeline():
-    # "A" -> ".-": dot(1u) gap(1u) dash(3u); dit = 1.2/7 ~= 0.17 s (FAA ~7 wpm)
-    dit = 1.2 / VOR_IDENT_WPM
+    # "A" -> ".-": dot(1u) gap(1u) dash(3u)
+    dit = IDENT_DOT_S
     assert morse_is_keyed("A", 0.0)                       # inside the dot
     assert morse_is_keyed("A", dit * 0.5)
     assert not morse_is_keyed("A", dit * 1.5)              # inside the inter-symbol gap
     assert morse_is_keyed("A", dit * 2.5)                  # inside the dash (starts at 2u)
-
-
-def test_morse_is_keyed_silent_during_the_repeat_gap():
-    dit = 1.2 / VOR_IDENT_WPM
-    total = (1 + 1 + 3) * dit                              # "A" pattern length
-    assert not morse_is_keyed("A", total + 0.1)            # into the trailing silence
+    assert not morse_is_keyed("A", dit * 5 + 0.1)          # into the trailing silence
 
 
 def test_morse_is_keyed_false_for_an_empty_or_unresolved_ident():
     assert not morse_is_keyed("", 0.0)
     assert not morse_is_keyed("---", 0.0)
+    assert ident_slot("", 0.0) is None
 
 
-def test_ident_morse_rate_is_the_faa_seven_wpm():
-    """F40: AIM 1-1-3 puts VOR ident at ~7 wpm; it was 20 wpm (3x too fast)."""
-    assert VOR_IDENT_WPM == 7.0
-    assert 1.2 / VOR_IDENT_WPM == pytest.approx(0.171, abs=0.002)
+def test_ident_keying_is_inside_the_faa_standard():
+    """F81, AC 00-31A par. 30: dots 0.100-0.125 s, dashes three dots, 5 s at most."""
+    for ident in ("EMI", "BOS", "JFK", "YYY", "QQQ", "OJC", "IHGR"):
+        segs = ident_segments(ident)
+        dot = min(s for _, s in segs)
+        assert 0.100 <= dot <= 0.125
+        assert max(s for _, s in segs) == pytest.approx(3 * dot)
+        assert sum(s for _, s in segs) <= 5.0 + 1e-9
+    assert min(s for _, s in ident_segments("EMI")) == 0.125          # no faster than it has to be
 
 
-def test_ident_repeats_every_seven_and_a_half_seconds():
-    """F41: the ident loop used a ~1.5 s gap; a real station starts its ident
-    about every 7.5 s (four per 30 s)."""
-    from radios import MORSE_REPEAT_PERIOD_S
-    assert morse_is_keyed("A", 0.0)
-    assert not morse_is_keyed("A", 5.0)                    # long silence, not 1.5 s
-    assert morse_is_keyed("A", MORSE_REPEAT_PERIOD_S)      # next ident starts on the period
+def test_ident_is_sent_four_times_in_thirty_seconds():
+    starts = [ident_slot("BOS", t / 10)[0] for t in range(300)]
+    assert [starts.count(n) for n in range(4)] == [75] * 4
+    assert not morse_is_keyed("A", 5.0) and morse_is_keyed("A", 7.5)
     # an ident longer than the period still gets a gap before it repeats
-    long_ident = "0123456789"
-    assert morse_is_keyed(long_ident, 0.0)
+    assert morse_is_keyed("0123456789", 0.0)
+
+
+def test_the_dme_period_is_silent_on_the_nav_receiver():
+    """AC 00-31A par. 32: a co-located DME sends its ident in one of the VOR's periods."""
+    assert [ident_slot("BOS", 7.5 * n, True) is None for n in range(8)] == [False, False, False, True] * 2
+
+
+def test_nav_audio_selection_volume_and_ident_tone():
+    a = AudioPanel()
+    assert a.ident_level("nav1") == a.ident_level("nav2") == 0.0      # off until selected
+    a.toggle("nav1")
+    a.turn_volume("nav1", 2)
+    assert a.ident_level("nav1") == pytest.approx(.6) and a.ident_level("nav2") == 0.0
+    a.nav1_id = False                                                 # PUSH ID on the GNS
+    assert a.hears("nav1") and a.ident_level("nav1") == 0.0
+    a.toggle("nav2")
+    assert a.ident_level("nav2") == .5
+    a.turn_volume("nav2", -20)
+    assert a.ident_level("nav2") == 0.0

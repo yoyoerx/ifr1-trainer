@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 import navdata
+import xplane_feed
 from datasrc.airac import cycle_from_ident
 
 from . import mora, ofp, route
@@ -30,15 +31,30 @@ from .weather import ManualWinds, Weather, to_cli, wind_points
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEFAULT_CONFIG = {"xplane": "E:/SteamLibrary/steamapps/common/X-Plane 12", "port": 8765}
-_FIELDS = ("id", "type", "name", "reg", "tas", "burn", "climb", "descent", "equip", "wake", "oew", "mtow", "tanks", "seats")
+_FIELDS = ("id", "type", "name", "reg", "tas", "burn", "climb", "descent", "equip", "wake", "oew", "mtow", "tanks", "seats", "vy", "vref")
 AIRCRAFT = [dict(zip(_FIELDS, row)) for row in (
-    ("PA28", "PA28", "Piper Cherokee 180", "N180PA", 119, 69, 600, 500, "SFG/C", "L", 1301, 2400, 300, 4),
-    ("C172", "C172", "Cessna 172", "N172SP", 120, 55, 600, 500, "SG/C", "L", 1680, 2550, 318, 4),
-    ("SR22", "SR22", "Cirrus SR22", "N822SR", 170, 100, 1000, 700, "SBG/C", "L", 2250, 3600, 552, 4),
-    ("BE58", "BE58", "Beechcraft Baron 58", "N58BE", 190, 180, 1200, 800, "SG/C", "L", 3900, 5500, 996, 6),
-    ("B738", "B738", "Boeing 737-800", "N738XP", 450, 5300, 2000, 1800, "SDE2E3FGHIRWXY/LB1", "M", 91300, 174200, 46000, 189),
-    ("A333", "A333", "Airbus A330-300", "N330XP", 470, 12500, 1700, 1800, "SDE2E3FGHIJ1RWXY/LB1D1", "H", 274000, 513600, 171000, 300),
+    ("PA28", "PA28", "Piper Cherokee 180", "N180PA", 119, 69, 600, 500, "SFG/C", "L", 1301, 2400, 300, 4, 74, 65),
+    ("C172", "C172", "Cessna 172", "N172SP", 120, 55, 600, 500, "SG/C", "L", 1680, 2550, 318, 4, 74, 65),
+    ("SR22", "SR22", "Cirrus SR22", "N822SR", 170, 100, 1000, 700, "SBG/C", "L", 2250, 3600, 552, 4, 101, 80),
+    ("BE58", "BE58", "Beechcraft Baron 58", "N58BE", 190, 180, 1200, 800, "SG/C", "L", 3900, 5500, 996, 6, 105, 95),
+    ("B738", "B738", "Boeing 737-800", "N738XP", 450, 5300, 2000, 1800, "SDE2E3FGHIRWXY/LB1", "M", 91300, 174200, 46000, 189, 165, 140),
+    ("A333", "A333", "Airbus A330-300", "N330XP", 470, 12500, 1700, 1800, "SDE2E3FGHIJ1RWXY/LB1D1", "H", 274000, 513600, 171000, 300, 165, 140),
 )]
+
+
+PANELS = ("n7153w",)       # trainer dashboards made for one aircraft; "" is the standard one
+
+
+def with_speeds(rows: list[dict]) -> list[dict]:
+    """Aircraft saved before the planner had Vy, Vref and a dashboard get starting values."""
+    typical = {a["type"]: {k: a[k] for k in ("vy", "vref")} for a in AIRCRAFT}
+    return [typical.get(r.get("type"), {}) | {"panel": default_panel(r.get("reg"))} | r for r in rows]
+
+
+def default_panel(reg) -> str:
+    """The dashboard made for this tail number, if there is one."""
+    tail = str(reg or "").strip().lower()
+    return tail if tail in PANELS else ""
 
 
 class Store:
@@ -133,16 +149,24 @@ class App:
         return {"active": self.store.load("active-info.json", None), "cycle": self.db.cycle,
                 "link": time.time() - link.get("beat", 0) < 15, "fetched": link.get("fetched") or 0}
 
-    def fly_in_trainer(self, p, winds) -> dict:
-        """Start ``main.py`` on this route, with the planner's winds."""
+    def fly_in_trainer(self, p, winds, *, xplane: bool = False) -> dict:
+        """Start ``main.py`` on this route, with the planner's winds. ``xplane``
+        links it to a running X-Plane: it follows the sim until F12."""
         if self.trainer is not None and self.trainer.poll() is None:
             raise PlanError("The IFR trainer is already running. Close it first.")
         form = p.form
         cmd = [sys.executable, str(REPO / "main.py"), "--plan", " ".join(x.ident for x in p.points),
                "--altitude", str(p.cruise_ft), "--tas", str(int(float(form["aircraft"]["tas"])))]
+        panel = form["aircraft"].get("panel", default_panel(form["aircraft"].get("reg")))
+        if panel in PANELS:
+            cmd += ["--layout", panel, "--unit", "430"]
         prof = winds.profile(p.legs[len(p.legs) // 2].point.pos)
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]
+        if xplane:
+            if not xplane_answers():
+                raise PlanError("X-Plane is not answering. Start X-Plane 12, load a flight, then try again.")
+            cmd += ["--xplane-feed", "--xplane-drive"]
         log = self.store.root / "trainer.log"
         with open(log, "wb") as f:
             self.trainer = subprocess.Popen(cmd, cwd=REPO, stdout=f, stderr=subprocess.STDOUT)
@@ -160,7 +184,7 @@ class App:
         if path == "/api/flights":
             return self.store.load("flights.json", [])
         if path == "/api/aircraft":
-            return self.store.load("aircraft.json", AIRCRAFT)
+            return with_speeds(self.store.load("aircraft.json", AIRCRAFT))
         if path == "/api/airport":
             a = route.find_airport(self.db, q.get("id", ""))
             if a is None:
@@ -175,7 +199,7 @@ class App:
         return None
 
     def post(self, path: str, b: dict):
-        if path in ("/api/check", "/api/send", "/api/fms", "/api/trainer"):
+        if path in ("/api/check", "/api/send", "/api/fms", "/api/trainer", "/api/trainer-xplane"):
             p, winds = self.plan(b)
             plan_json = self.ofp(p, winds)            # also validates the callsign and time
             out = self.view(p, winds, plan_json)
@@ -189,8 +213,8 @@ class App:
                     raise PlanError(f"{folder} does not exist. Set \"xplane\" in data/batc/config.json.")
                 out["file"] = f"BATC_{p.dep.ident}{p.arr.ident}.fms"
                 (folder / out["file"]).write_text(ofp.fms_text(p, self.db.cycle), encoding="ascii", newline="\n")
-            elif path == "/api/trainer":
-                self.fly_in_trainer(p, winds)
+            elif path in ("/api/trainer", "/api/trainer-xplane"):
+                self.fly_in_trainer(p, winds, xplane=path.endswith("-xplane"))
             return out
         for kind, file, key, default in (("flights", "flights.json", "name", []), ("aircraft", "aircraft.json", "id", AIRCRAFT)):
             if path not in (f"/api/{kind}/save", f"/api/{kind}/delete"):
@@ -207,8 +231,20 @@ class App:
             if kind == "flights":
                 rows.sort(key=lambda x: x[key].lower())
             self.store.save(file, rows)
-            return rows
+            return with_speeds(rows) if kind == "aircraft" else rows
         return None
+
+
+def xplane_answers(wait_s: float = 2.0, **feed) -> bool:
+    """True if an X-Plane with a flight loaded is sending its position on this PC."""
+    with xplane_feed.XPlaneFeed(**feed) as f:
+        end = time.monotonic() + wait_s
+        while time.monotonic() < end:
+            f.poll()
+            if f.alive:
+                return True
+            time.sleep(0.05)
+    return False
 
 
 def time_date():

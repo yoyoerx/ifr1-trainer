@@ -1,0 +1,82 @@
+# Wind and weather
+
+[Back to the README](../README.md)
+
+Wind can be one direction and speed for all altitudes, or a profile that the trainer interpolates
+at your altitude. With a temperature, the profile also changes true airspeed for a held IAS.
+
+## Setting the wind by hand
+
+```
+python main.py --winds-aloft "3000:280/20/-05 9000:300/35/-15 18000:310/55/-30"
+```
+
+`ALT:DIR/SPD[/TEMPC]` — altitude ft MSL, direction true degrees, speed knots,
+temperature (optional) Celsius. `--wind DIR/SPD` still works as the uniform
+fallback when `--winds-aloft` is not given.
+
+## Live weather
+
+`datasrc.wx` downloads METARs, TAFs and winds aloft and keeps them in `data/wx/`. The trainer itself
+only reads that cache.
+
+```
+python -m datasrc.wx metar KLNS KJFK        # current METARs
+python -m datasrc.wx taf KLNS               # current TAF
+python -m datasrc.wx winds-aloft KBOS       # winds/temps aloft over one station
+python -m datasrc.wx winds-aloft XYZ --lat 41.5 --lon -72.1   # any point
+python -m datasrc.wx status                 # what's cached, and how stale
+
+python main.py --wx-station KBOS            # fly the cached forecast
+```
+
+### Where winds aloft come from
+
+The NWS stopped issuing its coded winds-aloft tables (FB, formerly FD) for CONUS, Alaska and Hawaii on
+3 November 2026 (NWS SCN 26-47), and its suggested replacement has no API. `winds-aloft` therefore asks
+[Open-Meteo](https://open-meteo.com/en/docs/gfs-api) (free, no key, non-commercial use) for NOAA's own model
+output (HRRR, then GFS) and interpolates it to the usual levels: 3000, 6000, 9000 and 12000 ft, and FL180,
+240, 300, 340 and 390. Levels within 1500 ft of the ground are left out.
+
+One fetch holds the next 24 hourly forecasts, and the trainer flies the hour nearest the current time.
+`--model` forces a specific Open-Meteo model.
+
+The station can be any airport, VOR, NDB or fix in the cached FAA nav data
+(it is only used for its position); `--lat/--lon` skip the lookup. `--wx-region` is
+obsolete and ignored.
+
+### Reading it in flight
+
+The GNS **AUX > Weather** page and the `stack` panel's **WX** tab show the METAR and TAF of the airports in
+your flight plan. Fetch them first:
+
+```
+python -m datasrc.wx metar KBOS KJFK
+python -m datasrc.wx taf KBOS KJFK
+python main.py --plan "KBOS ... KJFK"   # then Shift+PgUp to AUX, PgDn to Weather
+```
+
+On the GNS page, press the KNOB and turn the outer knob to change airport.
+
+## Automatic refresh
+
+`--wx-auto-refresh` keeps downloading in the background: METARs and TAFs for the airports in the flight
+plan and, with `--wx-station`, the winds aloft. It is off by default.
+
+```
+python main.py --plan "KBOS ... KJFK" --wx-auto-refresh
+python main.py --plan "KBOS ... KJFK" --wx-station KBOS --wx-auto-refresh
+```
+
+Default intervals (override with `--wx-metar-minutes` / `--wx-taf-minutes` /
+`--wx-winds-aloft-minutes`):
+
+| Product | Default | Why |
+|---|---|---|
+| METAR | 20 min | frequent enough to catch a SPECI reasonably promptly, without hammering a free public API |
+| TAF | 60 min | TAFs are issued ~4x/day plus occasional amendments; hourly is generous |
+| Winds/temps aloft | 60 min | the model updates hourly at best, and each fetch already holds 24 hourly forecasts |
+
+The first download happens at start-up. A failed one is retried on the same schedule; check
+`python -m datasrc.wx status` if the numbers look old. New winds are applied in flight, unless you set
+the wind by hand with `--winds-aloft`.

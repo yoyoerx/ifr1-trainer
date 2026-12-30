@@ -59,12 +59,18 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     o O           NAV1 OBS -/+              k p   NAV2 OBS -/+
                   (also sets the GPS's OBS course when CDI source=GPS and
                    OBS mode is on - see the NAV1 shift note above)
+    E             hear COM2 on/off (Shift+E: COM1)
+    T             transmit on COM1/COM2
+    I J           COM1 / COM2 volume up (with Shift: down)
+    F7 F8         hear the NAV1 / NAV2 Morse ident on/off
+    F9 F10        NAV1 / NAV2 ident volume up (with Shift: down)
     H             NAV1 CDI<->HSI            F11   COM1 emergency 121.5
     A             AP master
     F1 F2 F3 F4 F5 F6   HDG NAV APR REV ALT VS
     g             GPSS toggle                9 0   AP VS knob -/+
   View / session
     L             layout (gps -> steam -> stack -> gps, or -> dual too with --dual)
+    Z             (--layout n7153w) enlarge the GNS 430 screen, or click it
     1 2 3 4       time warp 1x/5x/10x/20x (see TIME_WARP_LEVELS)
     ESC           quit
 """
@@ -75,6 +81,8 @@ import argparse
 import os
 import sys
 import threading
+import time
+from dataclasses import replace
 
 from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway
 
@@ -97,6 +105,7 @@ TIME_WARP_LEVELS = (1, 5, 10, 20)   # keyboard 1/2/3/4; see _on_key and run()'s 
 # so ground contact is only ever checked near a known airport; well away
 # from one there's nothing to check against.
 _GROUND_CHECK_NM = 8.0
+_XP_TAKEOVER_MIN_KT = 50.0       # F12: below this X-Plane is still on the ground
 
 
 # --------------------------------------------------------------------------- #
@@ -108,6 +117,7 @@ class Config:
         self.approach = str(c.get("approach", "")).split()  # [ICAO, IDENT, TRANSITION?]
         self.no_device = bool(c["no_device"])
         self.xplane_feed = bool(c["xplane_feed"])
+        self.xplane_drive = bool(c.get("xplane_drive", False))
         self.xplane_host = str(c["xplane_host"])
         self.gdl90_discover = bool(c.get("gdl90_discover", False))
         self.gdl90 = bool(c["gdl90"]) or self.gdl90_discover  # discovery implies sending
@@ -131,6 +141,7 @@ class Config:
         self.unit = str(c["unit"])
         self.dual = bool(c.get("dual", False))
         self.headless = bool(c["headless"])
+        self.flight_log = bool(c.get("flight_log", True))
         self.time_warp = int(c.get("time_warp", 1)) if int(c.get("time_warp", 1)) in TIME_WARP_LEVELS else 1
 
 
@@ -188,7 +199,9 @@ def parse_args(argv=None) -> Config:
                    default=S, help="winds-aloft refresh interval in minutes (default: 60)")
     p.add_argument("--tas", default=S)
     p.add_argument("--altitude", default=S)
-    p.add_argument("--layout", default=S, choices=("gps", "steam", "stack", "dual"))
+    p.add_argument("--layout", default=S, choices=("gps", "steam", "stack", "dual", "n7153w"),
+                   help="panel to start on; n7153w is the photo panel of that Cherokee, with a "
+                        "GNS 430 unless --unit says otherwise")
     p.add_argument("--unit", default=S, choices=("530", "430", "530w"),
                    help="GPS unit to model: GNS 530, GNS 430, or the WAAS GNS 530W (LPV / L/VNAV glidepath, "
                         "angular approach scaling, 2 nm en-route CDI) - the FMS1 unit in --dual")
@@ -200,12 +213,16 @@ def parse_args(argv=None) -> Config:
     p.add_argument("--manual", action="store_true", default=S,
                    help="start with GPS-follow off")
     p.add_argument("--ap-course", dest="ap_course", choices=("manual", "auto"), default=S,
-                   help="how the autopilot's NAV mode gets its GPS course: 'manual' (default) = the "
-                        "HSI course pointer you set with the NAV1 CRS knob, as on the real S-TEC 55X + "
-                        "GNS 530 (the 530 prompts 'Set course to ###'); 'auto' slaves the pointer to "
-                        "the GPS desired track")
+                   help="what the HSI course pointer shows on a GPS leg or a localizer: 'manual' (default) "
+                        "= the course you set with the NAV1 CRS knob (the 530 prompts 'Set course to "
+                        "###'); 'auto' = it follows the GPS desired track or the beam. Display only: "
+                        "the autopilot uses the knob only on a VOR")
     p.add_argument("--xplane-feed", dest="xplane_feed", action="store_true", default=S,
                    help="take live ownship position from X-Plane over UDP")
+    p.add_argument("--xplane-drive", dest="xplane_drive", action="store_true", default=S,
+                   help="fly X-Plane's aircraft from the trainer, so tools that watch X-Plane "
+                        "(BeyondATC) follow this flight; with --xplane-feed, start by following "
+                        "X-Plane and press F12 to take over")
     p.add_argument("--xplane-host", dest="xplane_host", default=S,
                    help="X-Plane host for the position feed (default 127.0.0.1)")
     p.add_argument("--gdl90", action="store_true", default=S,
@@ -217,6 +234,8 @@ def parse_args(argv=None) -> Config:
                    help="listen for ForeFlight's own UDP broadcast (port 63093) and switch "
                         "from --gdl90-host to a direct unicast once a tablet answers; "
                         "implies --gdl90")
+    p.add_argument("--no-flight-log", dest="flight_log", action="store_false", default=S,
+                   help="do not record this flight in data/logs/flights")
     p.add_argument("--headless", action="store_true", default=S,
                    help="run a few frames then exit")
     p.add_argument("--time-warp", dest="time_warp", type=int, choices=TIME_WARP_LEVELS,
@@ -228,6 +247,8 @@ def parse_args(argv=None) -> Config:
     merged = config_mod.merge(cli, file_cfg)
     if merged.get("dual") and "layout" not in cli and "layout" not in file_cfg:
         merged["layout"] = "dual"          # --dual's own default, unless --layout overrides it
+    if merged.get("layout") == "n7153w" and "unit" not in cli and "unit" not in file_cfg:
+        merged["unit"] = "430"             # what the aircraft has
     return Config(merged)
 
 
@@ -294,6 +315,17 @@ def _local_magvar(db, pos):
         pass
     navs = db.nearest_navaids(pos, 1, ndb=False)
     return getattr(navs[0], "magvar_deg", 0.0) if navs else 0.0
+
+
+def _local_dip(pos) -> float:
+    """Magnetic dip at ownship, for the wet compass. 66 deg, about the middle
+    of the lower 48, if the WMM file is missing."""
+    try:
+        import wmm
+        d = wmm.inclination(pos.lat, pos.lon)
+        return 66.0 if d is None else d
+    except Exception:                         # noqa: BLE001 - WMM is best-effort
+        return 66.0
 
 
 class Frame:
@@ -372,13 +404,16 @@ class World:
         self.ap.alt_preselect = cfg.altitude
         self.ap.heading_bug = round(hdg)
         self.magvar = _local_magvar(self.db, start)
+        self.mag_dip = _local_dip(start)
+        self.compass = instr.WetCompass()
         self.gps_follow = cfg.gps_follow
-        # "manual": NAV on the GPS flies the course selected on the HSI (S-TEC POH sec.3.1.2) and
-        # the 530 says "Set course to ###" (Pilot's Guide p.175); "auto" slaves the pointer to DTK.
+        # Display only (F80): "manual" = the HSI pointer is what the pilot set and the 530 says "Set
+        # course to ###" (Pilot's Guide p.175); "auto" slaves the pointer to the DTK / beam.
         self.ap_course = cfg.ap_course
         for rx in (self.radios.nav1, self.radios.nav2):
             rx.manual_course = self.ap_course == "manual"
         self.manual_heading = self.sim.heading
+        self.hand_turn = 0                    # -1 / +1: a standard-rate turn flown by hand, until levelled
         self.show_msg = False                 # Message page visible (MSG key / M)
         self.baro_inhg = 29.92                # altimeter setting (COM2 shift knob)
         import scoring
@@ -399,6 +434,20 @@ class World:
                 print(f"X-Plane feed: listening for {cfg.xplane_host}:49000")
             except Exception as exc:               # noqa: BLE001 - feed is optional
                 print(f"X-Plane feed not started ({exc}); using the built-in model.")
+
+        self.xp_drive = None
+        if getattr(cfg, "xplane_drive", False):
+            try:
+                import xplane_drive
+                self.xp_drive = xplane_drive.XPlaneDriver(
+                    host=cfg.xplane_host, sim_first=self.feed is not None).open()
+                if self.feed is None:
+                    self.xp_drive.engage()
+                    print(f"X-Plane drive: flying the aircraft in X-Plane at {cfg.xplane_host}:49000")
+                else:
+                    print("X-Plane drive: following X-Plane - press F12 in flight to take over")
+            except Exception as exc:               # noqa: BLE001 - X-Plane is optional
+                print(f"X-Plane drive not started ({exc}).")
 
         self.wx_updater = None
         if cfg.wx_auto_refresh:
@@ -435,6 +484,38 @@ class World:
         if profile is not None:
             self.sim.set_winds_aloft(profile)
 
+    @property
+    def driving_xplane(self) -> bool:
+        """True while the trainer's flight model is moving X-Plane's aircraft."""
+        return self.xp_drive is not None and self.xp_drive.engaged
+
+    def toggle_xplane_drive(self) -> None:
+        """F12: hand the aircraft between X-Plane's physics and the trainer."""
+        if self.xp_drive is None:
+            print("X-Plane drive is off (start with --xplane-drive)")
+            return
+        if self.xp_drive.engaged:
+            if self.feed is None:
+                print("X-Plane drive: add --xplane-feed to hand the aircraft back in flight")
+                return
+            self.xp_drive.release()
+            self.paused, self.ground_status = False, ""
+            print("X-Plane drive: X-Plane has the aircraft")
+            return
+        st = self.feed.state if self.feed is not None else None
+        if st is None:
+            print("X-Plane drive: no position from X-Plane yet")
+            return
+        if st.gs_kt < _XP_TAKEOVER_MIN_KT:
+            print("X-Plane drive: the trainer cannot taxi - take off in X-Plane first")
+            return
+        self._sync_sim_from(st)
+        # hold what X-Plane was flying; an engaged autopilot re-commands next tick
+        self.sim.command(altitude=st.altitude_ft, tas=self.sim.tas, clear_vs=True)
+        self._ias_managed = False
+        self.xp_drive.engage()
+        print("X-Plane drive: the trainer has the aircraft")
+
     def _sync_sim_from(self, st) -> None:
         """Keep the fallback model parked on the live position so a feed dropout
         does not teleport the aircraft."""
@@ -443,6 +524,7 @@ class World:
         self.sim.altitude = st.altitude_ft
         self.sim.tas = max(st.tas_kt, 1.0)
         self.manual_heading = st.heading_deg
+        self.hand_turn = 0
         # track the live speed so the set-point does not jump on a feed dropout
         self.ias_target = round(simmod.ias_from_tas(self.sim.tas, self.sim.altitude))
         if self._ias_managed:                  # keep the sim's IAS hold in step
@@ -455,6 +537,30 @@ class World:
         self._ias_managed = True
         self.sim.command(ias=self.ias_target)
 
+    def turn_by_hand(self, way: int) -> None:
+        """Roll into a standard-rate (2-minute) turn left (-1) or right (+1) that goes on until the
+        wings are levelled (0). It is the pilot flying, so the autopilot lets go and the flight plan is
+        not followed; the climb, descent or altitude being flown stays."""
+        if self.feed_live:                     # X-Plane is flying the aircraft
+            return
+        if self.ap.roll_engaged:
+            self.ap.disconnect()
+        self.gps_follow = False
+        self.hand_turn, self.manual_heading = way, self.sim.heading
+
+    def steer_by(self, deg: float) -> None:
+        """Move the heading flown by hand; ends a turn begun with `turn_by_hand`."""
+        self.hand_turn = 0
+        self.manual_heading = (self.manual_heading + deg) % 360
+
+    def vs_by_hand(self, fpm: float) -> None:
+        """Climb or descend at a set rate with the autopilot off; 0 levels off here."""
+        fpm = _clamp(fpm, -_HAND_VS_MAX, _HAND_VS_MAX)
+        if fpm:
+            self.sim.command(vs=fpm)
+        else:
+            self.sim.command(altitude=self.sim.altitude, clear_vs=True)
+
     def tick(self, dt: float) -> Frame:
         self.t += dt
         if self.ident_timer > 0.0:
@@ -464,7 +570,7 @@ class World:
         ext = None
         if self.feed is not None:
             self.feed.poll()
-            ext = self.feed.state
+            ext = None if self.driving_xplane else self.feed.state
         self.feed_live = ext is not None
 
         if ext is not None:
@@ -486,7 +592,7 @@ class World:
             own_i = instr.Ownship(st.pos, st.track_deg, st.heading_deg, st.gs_kt,
                                   st.altitude_ft, self.magvar)
             panel = self._panel(own_i, nav)
-            sp = instr.six_pack(st, self.magvar)
+            sp = self._six_pack(st, dt)
             self.score.sample(nav, st, panel, nav_head=n1,
                               alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
@@ -508,21 +614,25 @@ class World:
         gp = self.gns.glidepath(st.altitude_ft) if hasattr(self.gns, "glidepath") else None
         gp_live = bool(gp is not None and gp.valid and getattr(nav, "cdi_source", "GPS") == "GPS")
         gp_dev = gp.vdev if gp is not None else 0.0
+        if self.ap.roll_engaged or self.gps_follow:
+            self.hand_turn = 0
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
             cmd = self.ap.update(
                 nav, st, self.magvar, dt=dt,
-                vloc_course_deg=self.radios.nav1.card_deg,
+                vloc_course_deg=self.radios.nav1.course_deg,   # the beam on a localizer, the OBS card on a VOR
                 vloc_deflection=n1.deflection, vloc_valid=n1.valid,
                 gs_deflection=gp_dev if gp_live else n1.gs_deflection,
                 gs_valid=gp_live or n1.gs_valid,
                 gs_angle_deg=gp.gpa_deg if gp_live else 3.0,
-                gps_course_deg=self._gps_pointer(),
                 vloc_is_loc=bool(getattr(self.radios.nav1, "is_localizer", False)),
             )
             self._apply(cmd)
         elif self.gps_follow:
             self.sim.command(turn_rate=_STD_RATE_DPS)
             self.sim.follow_leg(nav)
+        elif self.hand_turn:                     # always 90 deg ahead, so it never rolls out by itself
+            self.manual_heading = self.sim.heading
+            self.sim.command(heading=self.sim.heading + 90 * self.hand_turn, turn_rate=_STD_RATE_DPS)
         else:
             self.sim.command(heading=self.manual_heading, turn_rate=_STD_RATE_DPS)
 
@@ -533,10 +643,14 @@ class World:
         own_i = instr.Ownship(st.pos, st.track_deg, st.heading_deg, st.gs_kt,
                               st.altitude_ft, self.magvar)
         panel = self._panel(own_i, nav)
-        sp = instr.six_pack(st, self.magvar)
+        sp = self._six_pack(st, dt)
         self.score.sample(nav, st, panel, nav_head=n1,
                           alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
+
+    def _six_pack(self, st, dt: float):
+        sp = instr.six_pack(st, self.magvar)
+        return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
 
     def _check_ground_contact(self) -> None:
         """Freeze the sim the instant altitude reaches the ground: LANDED if
@@ -558,6 +672,11 @@ class World:
             point_on_runway(rwy.threshold, rwy.bearing_deg, rwy.length_ft, rwy.width_ft, st.pos)
             for rwy in apt.runways.values() if rwy.length_ft
         )
+        if on_runway and self.driving_xplane and self.feed is not None:
+            # the trainer has no ground handling: X-Plane rolls out and taxis
+            self.xp_drive.release()
+            print(f"Touchdown at {apt.ident}: X-Plane has the aircraft")
+            return
         self.ground_status = "LANDED" if on_runway else "CRASHED"
         self.paused = True
         print(f"{self.ground_status} at {apt.ident} ({st.pos.lat:.4f}, {st.pos.lon:.4f}, "
@@ -644,7 +763,7 @@ class World:
         )
 
     def _gps_pointer(self) -> float | None:
-        """The HSI course pointer (magnetic) a GPS-sourced CDI/autopilot works from, or None when it
+        """The HSI course pointer (magnetic) a GPS-sourced CDI shows, or None when it
         is slaved to the DTK (`--ap-course auto`). It is the same NAV1 CRS card the pilot turns for
         a VOR - one pointer, whichever source is selected."""
         return self.radios.nav1.obs_deg if getattr(self, "ap_course", "auto") == "manual" else None
@@ -739,6 +858,7 @@ _BARO_MIN, _BARO_MAX = 28.00, 31.00
 _SHIFT_FN = {"COM1": "HDG BUG", "COM2": "BARO", "NAV1": "CRS1",
              "NAV2": "CRS2", "XPDR": "XPDR MODE", "AP": "IAS"}
 _IAS_MIN, _IAS_MAX = 40.0, 350.0
+_HAND_VS_MAX = 1600.0      # fpm, as the autopilot's limit
 _IAS_STEP_KT = 5.0
 
 
@@ -746,13 +866,23 @@ def _clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
-def _next_layout(current: str, *, dual: bool) -> str:
+def _window_size(layout: str, desktop: tuple[int, int] | None) -> tuple[int, int]:
+    from render import STACK_W, STACK_H, WIN_W, WIN_H
+    if layout == "n7153w":
+        from photo_panel import panel_size
+        return panel_size(desktop)
+    return (STACK_W, STACK_H) if layout == "stack" else (WIN_W, WIN_H)
+
+
+def _next_layout(current: str, *, dual: bool, photo: bool = False) -> str:
     """`L` key: cycle gps -> steam -> stack -> gps, or gps -> steam -> stack
     -> dual -> gps when a second FMS unit (`--dual`) is present. An
     unrecognised starting value (e.g. `--layout dual` without `--dual`, so
     `dual` isn't offered here) resets to the front of the cycle rather than
-    raising."""
+    raising. ``photo`` adds the N7153W panel, only for a session started on it."""
     cycle = ("gps", "steam", "stack", "dual") if dual else ("gps", "steam", "stack")
+    if photo:
+        cycle += ("n7153w",)
     if current not in cycle:
         return cycle[0]
     return cycle[(cycle.index(current) + 1) % len(cycle)]
@@ -857,7 +987,7 @@ def route_event(ev, w: World) -> None:
         # ENT on the Charts page fetches + opens a plate PDF - real file I/O,
         # so it's intercepted here rather than in gpsnav.py's pure state
         # machine (same split as the Weather page's data living in render.py).
-        if "ENT" in pressed and fms_gns.cursor.page_name == "Charts":
+        if "ENT" in pressed and fms_gns.ent_opens_chart:
             _open_selected_chart(w, fms_gns)
         fms_gns.handle_event(ev)
         return
@@ -977,22 +1107,38 @@ def run(cfg: Config) -> int:
         except Exception as exc:               # noqa: BLE001 - device is optional
             print(f"IFR-1 not opened ({exc}); keyboard control only.")
 
-    from render import STACK_W, STACK_H, WIN_W, WIN_H
-
     pygame.init()
-    screen = pygame.display.set_mode(
-        (STACK_W, STACK_H) if cfg.layout == "stack" else (WIN_W, WIN_H))
+    desktops = pygame.display.get_desktop_sizes()        # before set_mode: the real screen
+    desktop = desktops[0] if desktops and not cfg.headless else None
+    screen = pygame.display.set_mode(_window_size(cfg.layout, desktop))
     pygame.display.set_caption("Octavi IFR-1 trainer")
     renderer = Renderer(screen)
     clock = pygame.time.Clock()
 
     ui = {"layout": cfg.layout, "map_range": 20.0, "nav1_hsi": False, "running": True,
-          "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL"}
+          "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
+          "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
+    photo = _photo_controls(w, ui, keep_hours=ui["photo_panel"] and not cfg.headless)
+    ident_audio = None
+    if not cfg.headless:
+        try:
+            from ident_audio import IdentAudio
+            ident_audio = IdentAudio.open()
+        except Exception as exc:               # noqa: BLE001 - sound is optional
+            print(f"no sound for the NAV idents ({exc})")
+    t0 = time.monotonic()
     frames = 0
     nearby: list = []
     last_pos = None
     last_leds = -1
+    last_driving = None
     last_layout = ui["layout"]
+
+    flight_log = None
+    if cfg.flight_log and not cfg.headless:
+        import flightlog
+        from datasrc.wx import default_data_root
+        flight_log = flightlog.FlightLog(default_data_root() / "logs" / "flights")
 
     while ui["running"]:
         dt = min(clock.tick(30) / 1000.0, 0.1)
@@ -1004,14 +1150,17 @@ def run(cfg: Config) -> int:
                 _on_key(e, w, ui)
             elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "stack":
                 _on_stack_click(e, w, ui, renderer)
+            elif ui["layout"] == "n7153w":
+                photo.handle(e)
 
-        # `stack` is the only layout that needs meaningfully more screen than
-        # the other three comfortably share (1000x640) - resize only on an
+        photo.tick()
+
+        # `stack` and `n7153w` need meaningfully more screen than the other
+        # three comfortably share (1000x640) - resize only on an
         # actual layout change, not every frame, so a manual window resize by
         # the user isn't fought every tick.
         if ui["layout"] != last_layout:
-            screen = pygame.display.set_mode(
-                (STACK_W, STACK_H) if ui["layout"] == "stack" else (WIN_W, WIN_H))
+            screen = pygame.display.set_mode(_window_size(ui["layout"], desktop))
             renderer.surf = screen
             last_layout = ui["layout"]
 
@@ -1027,10 +1176,18 @@ def run(cfg: Config) -> int:
         # real frame, using the last sub-tick's Frame. A live X-Plane feed sets
         # its own pace regardless (it's the real world's clock, not ours), so
         # warp has no effect while one is connected.
-        warp = max(1, int(ui.get("time_warp", 1)))
+        # X-Plane and its ATC run in real time too, so no warp while driving it.
+        warp = 1 if w.driving_xplane else max(1, int(ui.get("time_warp", 1)))
         fr = None
         for _ in range(warp):
             fr = w.tick(dt)
+
+        now = time.monotonic() - t0            # real time: warp must not speed up the Morse
+        if ident_audio is not None:
+            ident_audio.update(now, w.radios)
+
+        if flight_log is not None:
+            flight_log.sample(w, fr)
 
         if ff_listener is not None:
             ff_listener.poll()
@@ -1038,6 +1195,14 @@ def run(cfg: Config) -> int:
 
         if gdl90 is not None:
             gdl90.send(fr.own)
+
+        if w.xp_drive is not None:
+            w.xp_drive.send(fr.own, stopped=w.paused)
+            w.xp_drive.sync_radios(w)
+            if w.driving_xplane != last_driving:
+                last_driving = w.driving_xplane
+                pygame.display.set_caption("Octavi IFR-1 trainer - " + (
+                    "flying X-Plane" if last_driving else "following X-Plane (F12 to take over)"))
 
         if device is not None:
             leds = w.ap.led_bitmask()
@@ -1052,6 +1217,7 @@ def run(cfg: Config) -> int:
             nearby = _nearby(w.db, fr.own.pos, ui["map_range"])
             if not w.feed_live:                # feed supplies its own magvar
                 w.magvar = _local_magvar(w.db, fr.own.pos)
+            w.mag_dip = _local_dip(fr.own.pos)
             last_pos = fr.own.pos
 
         mname = w._last_mode.name if w._last_mode is not None else ""
@@ -1070,12 +1236,12 @@ def run(cfg: Config) -> int:
             baro_inhg=w.baro_inhg, shift_hint=shift_hint, selector_mode=mname,
             layout=ui["layout"], sixpack=fr.sixpack, nav1_head=fr.nav1, nav2_head=fr.nav2,
             nav1_hsi=ui["nav1_hsi"], ap=w.ap, radios=w.radios,
-            ias_target=w.ias_target, ias_managed=w._ias_managed, t=w.t,
+            ias_target=w.ias_target, ias_managed=w._ias_managed, t=w.t, ident_t=now,
             time_warp=warp, gns2=w.gns2,
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft is not None,
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            ground_status=w.ground_status,
+            ground_status=w.ground_status, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 
@@ -1083,10 +1249,17 @@ def run(cfg: Config) -> int:
         if cfg.headless and frames >= 5:
             ui["running"] = False
 
+    if ident_audio is not None:
+        ident_audio.close()
+    photo.save_hours()
     if device is not None:
         device.close()
+    if flight_log is not None:
+        flight_log.close()
     if w.feed is not None:
         w.feed.close()
+    if w.xp_drive is not None:
+        w.xp_drive.close()                 # gives the aircraft back to X-Plane
     if gdl90 is not None:
         gdl90.close()
     if ff_listener is not None:
@@ -1126,6 +1299,19 @@ def _apply_ff_discovery(gdl90, listener, target_ip: str | None,
     return target_ip
 
 
+def _chart_index(root, cycle, g):
+    """The cycle's chart index for a plate worker thread. If this cycle's has
+    not been downloaded, fetch it and return None: the pilot then sees the
+    list and picks a plate."""
+    from datasrc import dtpp
+    records = dtpp.load_index(root, cycle)
+    if records is None:
+        g.messages.append("DOWNLOADING CHART LIST")
+        dtpp.fetch_and_cache_metafile(root, cycle)
+        g.messages.append("CHART LIST READY")
+    return records
+
+
 def _open_selected_chart(w: World, gns=None) -> None:
     """ENT on the AUX Charts page: fetch (if not already cached) the
     currently-selected plate and hand it to the OS's default PDF viewer.
@@ -1148,9 +1334,8 @@ def _open_selected_chart(w: World, gns=None) -> None:
             from datasrc.airac import current_cycle
             root = dtpp.default_data_root()
             cycle = current_cycle()
-            records = dtpp.load_index(root, cycle)
+            records = _chart_index(root, cycle, g)
             if records is None:
-                g.messages.append("NO CHART INDEX - datasrc.dtpp update-index")
                 return
             charts = dtpp.charts_for_airport(records, ident)
             if not charts:
@@ -1190,9 +1375,8 @@ def _open_stack_plate(w: World, renderer, gns=None) -> None:
             from datasrc.airac import current_cycle
             root = dtpp.default_data_root()
             cycle = current_cycle()
-            records = dtpp.load_index(root, cycle)
+            records = _chart_index(root, cycle, g)
             if records is None:
-                g.messages.append("NO CHART INDEX - datasrc.dtpp update-index")
                 return
             charts = dtpp.charts_for_airport(records, ident)
             if not charts:
@@ -1256,6 +1440,20 @@ def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
     return from_deg, kt
 
 
+def _photo_controls(w: World, ui: dict, *, keep_hours: bool = False):
+    """The N7153W panel's mouse, wired to the actions that live in this file."""
+    import photo_panel
+    from photo_controls import PhotoControls
+    return PhotoControls(w, ui, bezel=_fms_bezel, open_chart=_open_selected_chart, turn_obs=_turn_nav1_obs,
+                         ias_step=_IAS_STEP_KT, hours_file=photo_panel.ART_DIRS[0] / "hours.json" if keep_hours else None)
+
+
+def _turn_nav1_obs(w: World, delta: float) -> None:
+    _seed_nav1_from_gps_obs(w)
+    w.radios.nav1.turn_obs(delta)
+    _sync_gps_obs_from_nav1(w)
+
+
 def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
     """MOUSEBUTTONDOWN routing for the `stack` layout - the only layout with
     any mouse surface. `Renderer._stack_layout` rebuilds `renderer._stack_hit`
@@ -1302,6 +1500,9 @@ def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
             w.gns.chart_sel = int(name.rsplit(":", 1)[1])
         elif name.startswith("radio:"):
             _, which, action = name.split(":")
+            if action == "listen":
+                w.radios.audio.toggle(which)
+                return
             rx_ = w.radios.com2 if which == "com2" else w.radios.nav2
             if action == "swap":
                 rx_.swap()
@@ -1473,14 +1674,20 @@ def _on_key(e, w: World, ui: dict) -> None:
 
     if k == pygame.K_ESCAPE:
         ui["running"] = False
+    elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        # ENT on every other page (Nearest, WPT, NAV/COM, Charts, VNAV,
+        # Catalog) and in the confirmation windows (F82)
+        if g.ent_opens_chart:
+            _open_selected_chart(w, g)          # file I/O, so not in gpsnav (as in route_event)
+        g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     elif k == pygame.K_LEFT:
-        w.manual_heading = (w.manual_heading - 5) % 360
+        w.steer_by(-5)
     elif k == pygame.K_RIGHT:
-        w.manual_heading = (w.manual_heading + 5) % 360
+        w.steer_by(5)
     elif k == pygame.K_UP:
-        w.sim.command(altitude=w.sim.altitude + 500)
+        w.sim.command(altitude=w.sim.altitude + 500, clear_vs=True)
     elif k == pygame.K_DOWN:
-        w.sim.command(altitude=w.sim.altitude - 500)
+        w.sim.command(altitude=w.sim.altitude - 500, clear_vs=True)
     elif k == pygame.K_COMMA:
         w.set_ias_target(w.ias_target - _IAS_STEP_KT)
     elif k == pygame.K_PERIOD:
@@ -1492,7 +1699,10 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_n:
         w.gps_follow = not w.gps_follow
     elif k == pygame.K_l:
-        ui["layout"] = _next_layout(ui["layout"], dual=w.gns2 is not None)
+        ui["layout"] = _next_layout(ui["layout"], dual=w.gns2 is not None,
+                                    photo=ui.get("photo_panel", False))
+    elif k == pygame.K_z:
+        ui["gns_zoom"] = not ui.get("gns_zoom", False)
     elif k == pygame.K_h:
         ui["nav1_hsi"] = not ui["nav1_hsi"]
     elif k == pygame.K_s:
@@ -1528,6 +1738,22 @@ def _on_key(e, w: World, ui: dict) -> None:
         g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
     elif k == pygame.K_F11:
         w.radios.com1.set_emergency()
+    elif k == pygame.K_f:                                         # flip-flop: standby <-> active
+        (w.radios.com2 if shift else w.radios.com1).swap()
+    elif k == pygame.K_w:
+        (w.radios.nav2 if shift else w.radios.nav1).swap()
+    elif k == pygame.K_e:
+        w.radios.audio.toggle("com1" if shift else "com2")
+    elif k == pygame.K_t:
+        w.radios.audio.select_mic("com2" if w.radios.audio.mic == "com1" else "com1")
+    elif k in (pygame.K_i, pygame.K_j):
+        w.radios.audio.turn_volume("com1" if k == pygame.K_i else "com2", -1 if shift else 1)
+    elif k in (pygame.K_F7, pygame.K_F8):
+        w.radios.audio.toggle("nav1" if k == pygame.K_F7 else "nav2")
+    elif k in (pygame.K_F9, pygame.K_F10):
+        w.radios.audio.turn_volume("nav1" if k == pygame.K_F9 else "nav2", -1 if shift else 1)
+    elif k == pygame.K_F12:
+        w.toggle_xplane_drive()
     elif k == pygame.K_a:
         w.ap.press_ap()
     elif k == pygame.K_F1:

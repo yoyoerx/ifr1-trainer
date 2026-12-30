@@ -16,8 +16,8 @@ from dataclasses import dataclass, field
 
 from navmath import Point, angle_diff, great_circle_nm, initial_bearing, norm360
 
-__all__ = ["ComRadio", "NavReceiver", "Transponder", "RadioStack",
-           "MORSE_CODE", "morse_pattern", "morse_is_keyed"]
+__all__ = ["AudioPanel", "ComRadio", "NavReceiver", "Transponder", "RadioStack",
+           "MORSE_CODE", "morse_pattern", "morse_is_keyed", "ident_segments", "ident_slot", "station_clock"]
 
 COM_MIN, COM_MAX, COM_STEP_KHZ = 118.0, 136.990, 25
 NAV_MIN, NAV_MAX, NAV_STEP_KHZ = 108.0, 117.950, 50
@@ -149,7 +149,7 @@ class NavReceiver:
 
     @property
     def card_deg(self) -> float:
-        """The course pointer (the HSI/CDI card) - what the autopilot's NAV/APR mode flies.
+        """The course pointer (the HSI/CDI card), for display. The autopilot flies `course_deg`.
         With `manual_course` it is always the pilot's OBS setting: S-TEC POH sec.3.3.3 has the pilot
         "Set Course Pointer to FRONT INBOUND LOC course". Otherwise it follows the beam."""
         return self.obs_deg if self.manual_course else self.course_deg
@@ -345,6 +345,56 @@ class Transponder:
         return f"{self.code:04d}"
 
 
+_VOL_STEP = 0.05
+
+
+@dataclass
+class AudioPanel:
+    """Which COM the pilot talks on, which radios they hear, and how loud. Radios
+    are named "com1" / "com2" / "nav1" / "nav2". `xplane_drive` passes the COM part
+    on to the program that makes their sound; `ident_audio` plays the NAV idents."""
+    mic: str = "com1"
+    com1_on: bool = True
+    com2_on: bool = True            # so that an ATIS/ASOS tuned on COM2 is heard at once
+    com1_vol: float = 1.0           # 0..1
+    com2_vol: float = 1.0
+    nav1_on: bool = False           # as in flight: selected to identify a station, then off again
+    nav2_on: bool = False
+    nav1_vol: float = 0.5
+    nav2_vol: float = 0.5
+    nav1_id: bool = True            # the GNS VLOC volume knob's push: ident tone let through or not
+
+    def select_mic(self, which: str) -> None:
+        """Transmit on ``which``; as on a real panel that also selects its audio."""
+        if which in ("com1", "com2"):
+            self.mic = which
+            setattr(self, which + "_on", True)
+
+    def toggle(self, which: str) -> None:
+        """Listen button. The radio transmitted on cannot be switched off."""
+        if which != self.mic:
+            setattr(self, which + "_on", not getattr(self, which + "_on"))
+
+    def turn_volume(self, which: str, clicks: int) -> None:
+        v = getattr(self, which + "_vol") + clicks * _VOL_STEP
+        setattr(self, which + "_vol", round(min(1.0, max(0.0, v)), 2))
+
+    def hears(self, which: str) -> bool:
+        return getattr(self, which + "_on") and getattr(self, which + "_vol") > 0.0
+
+    def ident_level(self, which: str) -> float:
+        """Loudness 0..1 of a NAV receiver's Morse ident in the pilot's headset."""
+        if not self.hears(which) or not getattr(self, which + "_id", True):
+            return 0.0
+        return getattr(self, which + "_vol")
+
+    def label(self, which: str) -> str:
+        """Short state for a display: "MIC 100%", "80%" or "OFF"."""
+        if not getattr(self, which + "_on"):
+            return "OFF"
+        return ("MIC " if self.mic == which else "") + f"{getattr(self, which + '_vol') * 100:.0f}%"
+
+
 @dataclass
 class RadioStack:
     com1: ComRadio = field(default_factory=lambda: ComRadio(118.000, 119.100))
@@ -352,6 +402,7 @@ class RadioStack:
     nav1: NavReceiver = field(default_factory=lambda: NavReceiver(110.00, 111.60))
     nav2: NavReceiver = field(default_factory=lambda: NavReceiver(108.00, 113.20))
     xpdr: Transponder = field(default_factory=Transponder)
+    audio: AudioPanel = field(default_factory=AudioPanel)
 
     def resolve(self, db, ac_pos: Point, ac_alt_ft: float = 1500.0, *,
                 nav1_prefer_ident: str = "", nav2_prefer_ident: str = "") -> None:
@@ -421,10 +472,8 @@ def _pair_runway(db, loc_pos: Point, *, max_nm: float = 3.0, align_tol_deg: floa
 
 
 # --------------------------------------------------------------------------- #
-# VLOC Morse ident (FINDINGS D8 remainder) - pure timing, no audio backend.
-# A real receiver keys the station's 2-3 letter ident in Morse every ~7-10 s so
-# the pilot can positively identify the station before trusting it; render.py
-# uses `morse_is_keyed` to light a small dot beside the ident text in sync.
+# VLOC Morse ident (FINDINGS D8 remainder, F81) - pure timing. `ident_audio.py`
+# plays it and render.py lights a small dot beside the ident text in sync.
 # --------------------------------------------------------------------------- #
 MORSE_CODE: dict[str, str] = {
     "A": ".-", "B": "-...", "C": "-.-.", "D": "-..", "E": ".", "F": "..-.",
@@ -435,16 +484,18 @@ MORSE_CODE: dict[str, str] = {
     "0": "-----", "1": ".----", "2": "..---", "3": "...--", "4": "....-",
     "5": ".....", "6": "-....", "7": "--...", "8": "---..", "9": "----.",
 }
-# FAA AIM 1-1-3: VOR/localizer ident is Morse at approximately 7 words per
-# minute (PARIS standard: dit = 1.2 / wpm ~= 0.17 s). The original 20 wpm was
-# nearly 3x too fast (F40).
-VOR_IDENT_WPM = 7.0
-# A real VOR/localizer sends its ident about four times in a 30 s cycle (FAA
-# requires at least once per 30 s), i.e. one start every ~7.5 s. The loop
-# period is that interval; the silence is whatever is left after the ident
-# (never less than _MORSE_MIN_GAP_S, for a long ident). F41.
+# U.S. National Aviation Standard for the VOR/DME/TACAN System (FAA AC 00-31A) par. 30-32, 59:
+# a 1020 Hz tone; dots of 0.100-0.125 s and dashes of three dots ("approximately 7 words per
+# minute"); the whole ident in 5 s or less; each 30 s split into four (or five) equal periods with
+# the ident at the start of each, except that a co-located DME sends its own ident in one of them,
+# during which the VOR is silent. F81 (was a 0.171 s dot, F40).
+IDENT_TONE_HZ = 1020.0
+IDENT_DOT_S = 0.125
+_IDENT_DOT_MIN_S = 0.100
+_IDENT_MAX_S = 5.0
 MORSE_REPEAT_PERIOD_S = 7.5
-_MORSE_MIN_GAP_S = 1.5
+IDENT_PERIODS = 4
+_MORSE_MIN_GAP_S = 1.5       # a very long ident still gets a pause before it repeats
 
 
 def morse_pattern(ident: str) -> str:
@@ -469,22 +520,42 @@ def _morse_timeline(pattern: str) -> list[tuple[bool, int]]:
     return segs
 
 
-def morse_is_keyed(ident: str, t: float, *, wpm: float = VOR_IDENT_WPM) -> bool:
-    """True if the ident tone is "on" at time ``t`` seconds, looping the
-    pattern plus a trailing silence gap. Pure function of ``t`` so the
-    animation is deterministic and needs no per-receiver timer state."""
-    pattern = morse_pattern(ident)
-    segs = _morse_timeline(pattern)
+def ident_segments(ident: str) -> list[tuple[bool, float]]:
+    """One sending of ``ident`` as ``(keyed, seconds)``. Dots shorten toward 0.100 s
+    when that is what it takes to finish within the 5 s limit."""
+    segs = _morse_timeline(morse_pattern(ident))
+    units = sum(u for _, u in segs)
+    dot = max(_IDENT_DOT_MIN_S, min(IDENT_DOT_S, _IDENT_MAX_S / units)) if units else IDENT_DOT_S
+    return [(keyed, u * dot) for keyed, u in segs]
+
+
+def station_clock(ident: str, t: float) -> float:
+    """``t`` on the station's own keyer, so that two stations do not send in step."""
+    return t + sum(ord(c) * 37 ** i for i, c in enumerate(ident)) % 300 / 10.0
+
+
+def ident_slot(ident: str, t: float, has_dme: bool = False) -> tuple[int, float] | None:
+    """Which sending of the ident is on at ``t``: ``(number, seconds into its period)``.
+    None for no ident, and in the period that belongs to the station's DME."""
+    segs = ident_segments(ident)
     if not segs:
+        return None
+    period = max(MORSE_REPEAT_PERIOD_S, sum(s for _, s in segs) + _MORSE_MIN_GAP_S)
+    number, into = divmod(t, period)
+    if has_dme and int(number) % IDENT_PERIODS == IDENT_PERIODS - 1:
+        return None
+    return int(number), into
+
+
+def morse_is_keyed(ident: str, t: float, has_dme: bool = False) -> bool:
+    """True if the ident tone is "on" at time ``t`` seconds. Pure function of
+    ``t``, so the animation needs no per-receiver timer state."""
+    slot = ident_slot(ident, t, has_dme)
+    if slot is None:
         return False
-    dit = 1.2 / wpm
-    ident_s = sum(u for _, u in segs) * dit
-    period = max(MORSE_REPEAT_PERIOD_S, ident_s + _MORSE_MIN_GAP_S)
-    tt = t % period
     acc = 0.0
-    for keyed, units in segs:
-        dur = units * dit
-        if tt < acc + dur:
+    for keyed, seconds in ident_segments(ident):
+        acc += seconds
+        if slot[1] < acc:
             return keyed
-        acc += dur
     return False

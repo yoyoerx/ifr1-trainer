@@ -608,7 +608,18 @@ def test_dtpp_index_is_loaded_once_and_cached_on_the_renderer(tmp_path, monkeypa
     assert len(calls) == 1                # parsed once, not once per lookup
 
 
-def test_open_selected_chart_reports_when_nothing_is_cached(db, monkeypatch):
+def test_dtpp_index_downloaded_while_running_shows_up(tmp_path, monkeypatch):
+    from datasrc import dtpp
+    from datasrc.airac import current_cycle
+    monkeypatch.setattr(dtpp, "default_data_root", lambda: tmp_path)
+    r = Renderer(pygame.display.get_surface())
+    assert r._dtpp_charts_for("KLNS") == []
+    dtpp.fetch_and_cache_metafile(tmp_path, current_cycle(), get=lambda url: b"<digital_tpp/>")
+    r._dtpp_charts_for("KLNS")
+    assert r._dtpp_index is not None
+
+
+def test_open_selected_chart_downloads_a_missing_index(db, monkeypatch):
     from gns530 import PAGE_GROUPS
     from datasrc import dtpp
     d = NavDatabase(source="test")
@@ -630,11 +641,14 @@ def test_open_selected_chart_reports_when_nothing_is_cached(db, monkeypatch):
 
     monkeypatch.setattr(main_mod.threading, "Thread", SyncThread)
     monkeypatch.setattr(dtpp, "load_index", lambda root, cycle: None)   # no index cached
+    fetched = []
+    monkeypatch.setattr(dtpp, "fetch_and_cache_metafile", lambda root, cycle: fetched.append(cycle))
 
     main_mod._open_selected_chart(w)
     msgs = w.gns.peek_messages()
     assert any("OPENING CHART" in m for m in msgs)
-    assert any("NO CHART INDEX" in m for m in msgs)
+    assert "CHART LIST READY" in msgs and len(fetched) == 1
+    assert not any("OPENED" in m for m in msgs)      # the pilot has not seen the list yet
 
 
 def test_open_selected_chart_opens_the_selected_pdf(db, monkeypatch):
@@ -814,6 +828,7 @@ def _bare_world(db, *, gns2=None):
     w.gns = gns530_mod.Gns530(db)
     w.gns2 = gns2               # None unless a test opts into --dual
     w.show_msg = False
+    w.xp_drive = w.feed = None
     w.baro_inhg = 29.92
     w.shift_latched = False
     w._last_mode = None
@@ -831,6 +846,7 @@ def _bare_world(db, *, gns2=None):
     w.feed = None
     w.feed_live = False
     w.magvar = 0.0
+    w.mag_dip, w.compass = 66.0, main_mod.instr.WetCompass()
     w.t = 0.0
     import scoring
     w.score = scoring.ScoreTracker()
@@ -978,6 +994,115 @@ def test_menu_on_dto_page_clr_backs_out_without_cancelling(db):
     assert w.gns._dto_menu is None
     assert w.gns._dto_dialog is not None               # still on the DCT page
     assert w.gns.dto is not None                       # not cancelled
+
+
+def _on_page(g, page, *, cursor=True):
+    from gpsnav import PAGE_GROUPS
+    group = next(name for name, pages in PAGE_GROUPS.items() if page in pages)
+    g.cursor.group = list(PAGE_GROUPS).index(group)
+    g.cursor.page = PAGE_GROUPS[group].index(page)
+    if cursor:
+        main_mod._on_key(_key(pygame.K_TAB), _KeyWorld(g), {})
+
+
+class _KeyWorld:
+    """Just enough of `World` for a GNS key."""
+
+    def __init__(self, g):
+        self.gns, self.gns2 = g, None
+
+
+@pytest.mark.parametrize("enter", [pygame.K_RETURN, pygame.K_KP_ENTER])
+def test_on_key_enter_tunes_a_listed_frequency(db, enter):
+    """F82: Enter had no keyboard route to the GNS outside the dialogs and the Flight Plan page."""
+    w = _bare_world(db)
+    ui = {}
+    w.gns.update(Point(40.0, -74.0), 0.0, 120.0)
+    _on_page(w.gns, "Nearest VOR")
+    main_mod._on_key(_key(pygame.K_PAGEUP, shift=True), w, ui)     # large knob -> the frequency
+    main_mod._on_key(_key(enter), w, ui)
+    assert w.gns.pop_tune_requests() == [("VLOC", 113.0, "VOR")]
+
+
+def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
+    w = _bare_world(db)
+    ui = {}
+    g = w.gns
+    g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
+    g.vnav_set("CHAR", 2000.0)
+    armed = g.vnav.armed
+    _on_page(g, "VNAV", cursor=False)
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert g.vnav.armed is not armed
+
+    assert g.catalog_store(0)
+    g.fpl.clear()
+    _on_page(g, "Flight Plan Catalog")
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert [p.ident for p in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
+    assert g.cursor.page_name == "Flight Plan"
+
+
+def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeypatch):
+    w = _bare_world(db)
+    ui = {}
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(w.gns, "Charts")
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert opened == [w.gns]
+
+    w.gns._restart_confirm = {"vtf": False}
+    done = []
+    monkeypatch.setattr(w.gns, "_activate_approach", lambda *, vtf: done.append(vtf))
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert done == [False] and w.gns._restart_confirm is None and opened == [w.gns]
+
+
+@pytest.mark.parametrize("window", ["direct-to", "proc"])
+def test_ifr1_ent_in_a_window_over_the_charts_page_does_not_open_a_chart(db, monkeypatch, window):
+    """F83: ENT belongs to the window; only with none open does it open the plate."""
+    from gpsnav import ProcSelect
+    from ifr1 import Event, Mode
+    w = _bare_world(db)
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(w.gns, "Charts")
+    ent = Event(mode=Mode.FMS1, pressed=("ENT",))
+    if window == "proc":
+        w.gns._proc_dialog = ProcSelect("KXYZ", "MENU", ["A", "B"])
+        monkeypatch.setattr(w.gns, "_proc_event", lambda *a: None)
+    else:
+        w.gns.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))
+    assert w.gns.window_open
+    main_mod.route_event(ent, w)
+    assert opened == []
+    w.gns._proc_dialog = w.gns._dto_dialog = None
+    main_mod.route_event(ent, w)
+    assert opened == [w.gns]
+
+
+@pytest.mark.parametrize("key, shift, radio", [
+    (pygame.K_f, False, "com1"), (pygame.K_f, True, "com2"),
+    (pygame.K_w, False, "nav1"), (pygame.K_w, True, "nav2")])
+def test_on_key_f_and_w_swap_standby_and_active(db, key, shift, radio):
+    w = _bare_world(db)
+    before = {n: (getattr(w.radios, n).active_mhz, getattr(w.radios, n).standby_mhz)
+              for n in ("com1", "com2", "nav1", "nav2")}
+    main_mod._on_key(_key(key, shift=shift), w, {})
+    for name, (active, standby) in before.items():
+        rx = getattr(w.radios, name)
+        assert (rx.active_mhz, rx.standby_mhz) == ((standby, active) if name == radio else (active, standby))
+
+
+def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
+    second = gns430_mod.Gns430(db)
+    w = _bare_world(db, gns2=second)
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(second, "Charts")
+    main_mod._on_key(_key(pygame.K_RETURN), w, {"kbd_fms2": True})
+    assert opened == [second]
 
 
 def test_on_key_x_opens_and_drives_the_fpl_menu(db):
@@ -2123,6 +2248,49 @@ def test_manual_ap_course_shows_the_nav1_pointer_on_a_gps_cdi_and_auto_slaves_it
     w.ap_course = "manual"
     assert w._gps_pointer() == pytest.approx(300.0)
     assert w._panel(own, nav).cdi.course_deg == pytest.approx(300.0)   # the pilot's pointer, not the DTK
+
+
+def _fly_with_the_knob_at(db, monkeypatch, knob, *, loc_course=None, vloc=False, seconds=900):
+    """Tick a World with NAV engaged and the NAV1 CRS knob at ``knob``; returns (world, last frame)."""
+    w = _bare_world(db)
+    w.ap_course = "manual"
+    for rx in (w.radios.nav1, w.radios.nav2):
+        rx.manual_course = True
+    w.gns.load_flight_plan(["ALFA", "CHAR"])
+    a = db.find("ALFA")[0].pos
+    omn = db.find("OMN")[0].pos
+    nav1 = w.radios.nav1
+    monkeypatch.setattr(w.radios, "resolve", lambda *a, **k: None)
+    if vloc:
+        nav1.station_ident, nav1.station_pos, nav1.station_magvar = "OMN", destination(omn, 0.0, 40.0), 0.0
+        nav1.loc_course_deg, nav1.is_localizer = loc_course, loc_course is not None
+        w.gns.cdi_source = "VLOC"
+    w.sim = simmod.SimModel(pos=destination(omn if vloc else a, 90.0, 0.5), heading_deg=30.0,
+                            altitude_ft=6000.0, tas_kt=120.0)
+    nav1.set_obs(knob)
+    w.ap.press_nav()
+    for _ in range(int(seconds / 0.5)):
+        f = w.tick(0.5)
+    return w, f
+
+
+@pytest.mark.parametrize("knob", [0.0, 90.0, 200.0])
+def test_course_knob_does_not_steer_nav_on_a_gps_leg_or_a_localizer(db, monkeypatch, knob):
+    """User decision (F80): the knob steers only on a VOR; elsewhere it is display only."""
+    w, f = _fly_with_the_knob_at(db, monkeypatch, knob)
+    assert f.nav.cdi_source == "GPS" and abs(f.nav.xtk_nm) < 0.05
+    assert f.panel.cdi.course_deg == pytest.approx(knob)             # and the card stays where it was put
+    w, f = _fly_with_the_knob_at(db, monkeypatch, knob, vloc=True, loc_course=0.0, seconds=600)
+    assert f.nav.cdi_source == "VLOC" and f.nav1.valid and abs(f.nav1.deflection) < 0.1
+
+
+def test_course_knob_selects_the_radial_on_a_vor(db, monkeypatch):
+    ends = {}
+    for knob in (350.0, 10.0):
+        w, f = _fly_with_the_knob_at(db, monkeypatch, knob, vloc=True, seconds=600)
+        assert abs(f.nav1.deflection) < 0.15
+        ends[knob] = w.sim.state.pos.lon
+    assert ends[350.0] > ends[10.0]      # inbound on 350 is east of the station's meridian, on 010 west
 
 
 def test_ap_course_defaults_to_manual_and_is_a_cli_flag():

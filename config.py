@@ -55,14 +55,16 @@ DEFAULTS: dict[str, object] = {
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2
     "no_device": False,
     "manual": False,
-    "ap_course": "manual",  # NAV on the GPS flies the HSI course pointer ("manual") or the DTK ("auto")
+    "ap_course": "manual",  # the HSI pointer on GPS/ILS: as you set it ("manual") or slaved ("auto"); display only
     "xplane_feed": False,
+    "xplane_drive": False,      # the trainer flies X-Plane's aircraft (see xplane_drive.py)
     "xplane_host": "127.0.0.1",
     "gdl90": False,
     "gdl90_host": "255.255.255.255",
     "gdl90_port": 4000,
     "gdl90_discover": False,    # listen for ForeFlight's discovery broadcast, switch to unicast
     "headless": False,
+    "flight_log": True,   # record modes, knobs and position in data/logs/flights (see flightlog.py)
     "time_warp": 1,       # simulation speed multiplier: 1/5/10/20 (keys 1-4 while running)
 }
 
