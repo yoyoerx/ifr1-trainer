@@ -1,0 +1,503 @@
+"""Mouse control of the N7153W photo panel (``--layout n7153w``).
+
+``CONTROLS`` says where each button and knob is, in the photo's master frame
+(``photo_panel.MASTER_W`` x ``MASTER_H``). ``PhotoControls`` turns clicks, holds
+and wheel notches there into the same calls the keyboard and the IFR-1 make, and
+draws the hover outline, the tooltip and the lit parts that belong to controls
+(audio-panel lamps, the three timers).
+
+The GNS bezel actions that open files live in ``main.py``; it passes them in as
+``bezel`` and ``open_chart`` so this module never imports it.
+"""
+from __future__ import annotations
+
+import math
+import time
+
+import pygame
+
+from ifr1 import LONG_PRESS_S, Event, Mode
+
+TIP_S = 4.0              # a tooltip goes away this long after the mouse last did something
+CV_TIMEOUT_S = 30.0      # the 430's tuning cursor returns to COM after this long
+ENTRY_TIMEOUT_S = 45.0   # an unfinished squawk code is dropped
+LAMP_TEST_S = 2.0
+_BARO = (28.00, 31.00)
+_AMBER = (255, 138, 40)
+
+
+def _row(names, xs, y, w, h):
+    return {n: ("r", x, y, w, h) for n, x in zip(names, xs)}
+
+
+# name -> ("r", x, y, w, h) or ("c", x, y, radius). The first match wins, so the
+# cap of a double knob comes before its ring.
+CONTROLS = {
+    # GMA 340 audio panel
+    **_row(("aud:com1", "aud:com2"), (1874, 1927), 205, 43, 39),
+    **_row(("mic:com1", "mic:com2"), (1874, 1927), 251, 43, 65),
+    "aud:test": ("r", 2295, 214, 44, 26),
+    # GNS 430
+    "gns:comvol": ("c", 1775, 386, 20),
+    "gns:comswap": ("r", 1831, 386, 26, 42), "gns:navswap": ("r", 1831, 453, 26, 42),
+    "gns:cv:in": ("c", 1765, 567, 25), "gns:cv:out": ("c", 1771, 558, 47),
+    "gns:crsr:in": ("c", 2322, 577, 27), "gns:crsr:out": ("c", 2311, 567, 47),
+    "gns:rng-": ("r", 2245, 373, 45, 27), "gns:rng+": ("r", 2293, 373, 45, 27),
+    "gns:DCT": ("r", 2241, 412, 44, 26), "gns:MNU": ("r", 2297, 412, 44, 26),
+    "gns:CLR": ("r", 2241, 452, 44, 27), "gns:ENT": ("r", 2297, 452, 44, 27),
+    **_row(("gns:CDI", "gns:OBS", "gns:MSG", "gns:FPL", "gns:PROC"), (1881, 1952, 2023, 2096, 2167), 582, 46, 26),
+    # SL 40 (COM2)
+    "sl:vol": ("c", 1768, 722, 20), "sl:swap": ("r", 1817, 706, 60, 30),
+    **_row(("sl:ec", "sl:mon", "sl:rcl", "sl:mem"), (1894, 1936, 1977, 2019), 706, 34, 30),
+    "sl:in": ("c", 2322, 735, 18), "sl:out": ("c", 2315, 718, 34),
+    # GTX 330
+    "x:ident": ("r", 1740, 788, 43, 32), "x:vfr": ("r", 1740, 828, 43, 33),
+    "x:ON": ("r", 1808, 780, 42, 23), "x:ALT": ("c", 1830, 825, 18),
+    "x:SBY": ("c", 1801, 842, 16), "x:OFF": ("c", 1858, 840, 17),
+    "x:func": ("r", 2243, 790, 41, 33), "x:crsr": ("r", 2298, 790, 40, 33),
+    "x:start": ("r", 2243, 832, 41, 33), "x:clr": ("r", 2298, 832, 40, 33),
+    **_row([f"x:{d}" for d in range(10)], (1740, 1796, 1852, 1907, 1963, 2033, 2088, 2146, 2242, 2298), 881, 40, 34),
+    # the three timers on the radio stack
+    **{f"t{i}:{b}": ("c", x, y, 23) for i, (y, xs) in enumerate(
+        ((1133, (1768, 1822, 1878)), (1131, (1985, 2040, 2095)), (1125, (2204, 2260, 2316))))
+       for b, x in zip(("min", "sec", "go"), xs)},
+    # flight instruments: the knob, or the dial itself for the trainer's own set-points
+    "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "hdgbug": ("c", 1313, 569, 30),
+    "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
+}
+LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
+_LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1": (2065, 214), "nav2": (2118, 214),
+            "dme": (2172, 214), "adf": (2225, 214), "mic1": (1885, 259), "mic2": (1938, 259), "mic3": (1990, 259),
+            "com12": (2065, 259)}
+_XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
+# controls that do something else when held (or right-clicked)
+_HOLD = {"gns:CLR", "gns:comswap", *(f"t{i}:{b}" for i in range(3) for b in ("min", "sec"))}
+_GNS_NAME = {"DCT": "Direct-To", "MNU": "MENU", "CLR": "CLR", "ENT": "ENT", "CDI": "CDI (GPS / VLOC)",
+             "OBS": "OBS / SUSP", "MSG": "MSG", "FPL": "FPL", "PROC": "PROC"}
+
+
+def hms(sec: float) -> str:
+    s = max(0, int(sec))
+    return f"{s // 60:02d}:{s % 60:02d}" if s < 6000 else f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+class Timer:
+    """A MIN / SEC / STOP-START timer: counts down from a set time, or up from
+    zero when none is set. Times are session seconds, so time warp applies."""
+
+    def __init__(self):
+        self.set_s = 0
+        self.base = 0.0
+        self.since: float | None = None
+
+    def elapsed(self, t: float) -> float:
+        return self.base + (t - self.since if self.since is not None else 0.0)
+
+    def add(self, sec: int) -> None:
+        if self.since is None:
+            self.base, self.set_s = 0.0, (self.set_s + sec) % 6000
+
+    def go(self, t: float) -> None:
+        if self.since is None:
+            self.since = t
+        else:
+            self.base = 0.0 if self.ringing(t) else self.elapsed(t)
+            self.since = None
+
+    def clear(self) -> None:
+        self.__init__()
+
+    def ringing(self, t: float) -> bool:
+        return bool(self.set_s and self.since is not None and self.elapsed(t) >= self.set_s)
+
+    def shown(self, t: float) -> float:
+        # round a countdown up, so a fresh 5:00 reads 5:00 for its first second
+        return max(0, math.ceil(self.set_s - self.elapsed(t) - 1e-6)) if self.set_s else self.elapsed(t)
+
+
+class PhotoControls:
+    def __init__(self, w, ui: dict, *, bezel, open_chart, turn_obs, ias_step: float = 5.0, clock=time.monotonic):
+        self.w, self.ui = w, ui
+        self._bezel, self._open_chart, self._turn_obs, self._ias_step = bezel, open_chart, turn_obs, ias_step
+        self._clock = clock
+        self.hover = ""
+        self.pos = (0, 0)
+        self._active = self._held_since = -1e9
+        self._down = ""                       # the control under a held left button
+        self._cv, self._cv_at = "COM", -1e9
+        self.entry, self._entry_at, self._vfr_from = "", -1e9, None
+        self._mem: list[float] = []
+        self._mem_i = 0
+        self._ec_from = None
+        self.func = 0
+        self.xtimer = Timer()
+        self.timers = [Timer() for _ in range(3)]
+        self._test_until = -1e9
+        self._k = 1.0
+        self._zoom = None
+
+    # -- finding things ---------------------------------------------------
+    def set_scale(self, k: float, zoom=None) -> None:
+        """Window px per master px, and the enlarged GNS screen's rect if shown."""
+        self._k, self._zoom = k, zoom
+
+    def hit(self, pos) -> str:
+        if self._zoom is not None and self._zoom.collidepoint(pos):
+            return "screen"
+        x, y = pos[0] / self._k, pos[1] / self._k
+        for name, (kind, a, b, *size) in CONTROLS.items():
+            if kind == "c" and math.hypot(x - a, y - b) <= size[0]:
+                return name
+            if kind == "r" and a <= x < a + size[0] and b <= y < b + size[1]:
+                return name
+        from photo_panel import SCREENS
+        a, b, c, d = SCREENS["gns"]
+        return "screen" if a <= x < a + c and b <= y < b + d else ""
+
+    @property
+    def cv(self) -> str:
+        if self._cv == "VLOC" and self._clock() - self._cv_at > CV_TIMEOUT_S:
+            self._cv = "COM"
+        return self._cv
+
+    @property
+    def _audio(self):
+        return getattr(self.w.radios, "audio", None)
+
+    # -- events -----------------------------------------------------------
+    def handle(self, e) -> bool:
+        """One pygame event; True if it was for the panel."""
+        now = self._clock()
+        if e.type == pygame.MOUSEMOTION:
+            self.pos, self.hover, self._active = e.pos, self.hit(e.pos), now
+            return True
+        if e.type == pygame.MOUSEWHEEL:
+            pos = pygame.mouse.get_pos() if not getattr(e, "pos", None) else e.pos
+            self.pos, self.hover, self._active = pos, self.hit(pos), now
+            if e.y and self.hover:
+                fast = bool(pygame.key.get_mods() & pygame.KMOD_SHIFT)
+                self.wheel(self.hover, int(e.y), fast)
+            return True
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button in (1, 3):
+            name = self.hit(e.pos)
+            self.pos, self.hover, self._active = e.pos, name, now
+            if e.button == 3:
+                if name in _HOLD:
+                    self.hold(name)
+            elif name in _HOLD:                # wait to see whether it is held
+                self._down, self._held_since = name, now
+            elif name:
+                self._down, self._held_since = name, None
+                self.click(name, e.pos)
+            return True
+        if e.type == pygame.MOUSEBUTTONUP and e.button == 1:
+            name, self._down = self._down, ""
+            if name and self._held_since is not None:
+                self.click(name, e.pos)
+            return True
+        return False
+
+    def tick(self) -> None:
+        """Once a frame: fire a hold, drop an unfinished squawk code."""
+        now = self._clock()
+        if self._down and self._held_since is not None and now - self._held_since >= LONG_PRESS_S:
+            self.hold(self._down)
+            self._held_since = None
+            self._active = now
+        if self.entry and now - self._entry_at > ENTRY_TIMEOUT_S:
+            self.entry = ""
+
+    # -- actions ----------------------------------------------------------
+    def _gns(self, *, outer=0, inner=0, press="") -> None:
+        g = self.w.gns
+        if press == "ENT" and getattr(g, "_proc_dialog", None) is None and g.cursor.page_name == "Charts":
+            self._open_chart(self.w, g)
+        g.handle_event(Event(mode=Mode.FMS1, outer=outer, inner=inner, pressed=(press,) if press else ()))
+
+    def click(self, name: str, pos=None) -> None:
+        w, r = self.w, self.w.radios
+        unit, _, key = name.partition(":")
+        if name == "screen":
+            self.ui["gns_zoom"] = not self.ui.get("gns_zoom", False)
+        elif name == "gns:comswap":
+            r.com1.swap()
+        elif name == "gns:navswap":
+            r.nav1.swap()
+        elif name == "gns:cv:in":
+            self._cv, self._cv_at = ("VLOC" if self.cv == "COM" else "COM"), self._clock()
+        elif name == "gns:crsr:in":
+            self._gns(press="KNOB")
+        elif name in ("gns:rng-", "gns:rng+"):
+            f = 1.5 if name[-1] == "+" else 1 / 1.5
+            self.ui["map_range"] = max(2.0, min(160.0, self.ui["map_range"] * f))
+        elif unit == "gns" and key in ("DCT", "MNU", "CLR", "ENT"):
+            self._gns(press=key)
+        elif unit == "gns" and key in ("CDI", "OBS", "MSG", "FPL", "PROC"):
+            if getattr(w.gns, "_proc_dialog", None) is None:       # it owns every key while it is up
+                self._bezel(w, key)
+        elif unit == "aud" and key == "test":
+            self._test_until = self._clock() + LAMP_TEST_S
+        elif unit in ("aud", "mic"):
+            if self._audio is not None:
+                (self._audio.toggle if unit == "aud" else self._audio.select_mic)(key)
+        elif unit == "sl" and key in ("swap", "ec", "mon", "rcl", "mem"):
+            self._sl40(key)
+        elif unit == "x":
+            self._xpdr(key)
+        elif unit in ("t0", "t1", "t2"):
+            tm = self.timers[int(unit[1])]
+            tm.go(w.t) if key == "go" else tm.add(60 if key == "min" else 1)
+        elif pos is not None:                  # a knob or dial without a push: left half down, right half up
+            x = CONTROLS[name][1]
+            self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
+
+    def hold(self, name: str) -> None:
+        if name == "gns:CLR":
+            self.w.gns.cursor.go_to_default_nav()
+        elif name == "gns:comswap":
+            self.w.radios.com1.set_emergency()
+        elif name[0] == "t":
+            self.timers[int(name[1])].clear()
+
+    def wheel(self, name: str, n: int, fast: bool) -> None:
+        """``n`` notches; ``fast`` (Shift) is the big knob, or ten steps at once."""
+        w, r = self.w, self.w.radios
+        big = 10 if fast else 1
+        if name in ("gns:cv:in", "gns:cv:out"):
+            radio = r.com1 if self.cv == "COM" else r.nav1
+            self._cv_at = self._clock()
+            radio.tune(**{"mhz" if fast or name.endswith("out") else "khz": n})
+        elif name in ("sl:in", "sl:out"):
+            r.com2.tune(**{"mhz" if fast or name.endswith("out") else "khz": n})
+            self._ec_from = None
+        elif name in ("gns:crsr:in", "gns:crsr:out", "screen"):
+            self._gns(**{"outer" if fast or name.endswith("out") else "inner": n})
+        elif name in ("gns:rng-", "gns:rng+"):
+            for _ in range(abs(n)):
+                self.click("gns:rng+" if n < 0 else "gns:rng-")
+        elif name in ("gns:comvol", "sl:vol"):
+            if self._audio is not None:
+                self._audio.turn_volume("com1" if name == "gns:comvol" else "com2", n * (2 if fast else 1))
+        elif name[0] == "t" and name[-3:] in ("min", "sec"):
+            self.timers[int(name[1])].add(n * (60 if name.endswith("min") else 1) * big)
+        elif name == "baro":
+            w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
+        elif name == "obs":
+            self._turn_obs(w, n * big)
+        elif name == "hdgbug":
+            w.ap.turn_heading_bug(n * big)
+        elif name == "hdg":
+            if w.ap.roll_engaged:
+                w.ap.turn_heading_bug(n * big)
+            elif not w.gps_follow:
+                w.manual_heading = (w.manual_heading + n * big) % 360
+        elif name == "alt":
+            step = n * (500 if fast else 100)
+            if w.ap.roll_engaged:
+                w.ap.set_preselect(max(0.0, w.ap.alt_preselect + step))
+            else:
+                base = w.sim.target_altitude
+                w.sim.command(altitude=max(0.0, round(base / 100) * 100 + step))
+        elif name == "ias":
+            w.set_ias_target(w.ias_target + n * (2 * self._ias_step if fast else self._ias_step))
+
+    def _sl40(self, key: str) -> None:
+        com = self.w.radios.com2
+        if key == "swap":
+            com.swap()
+            self._ec_from = None
+        elif key == "ec":                      # 121.5 to standby; again puts the old one back
+            if self._ec_from is not None and com.standby_mhz == 121.5:
+                com.standby_mhz, self._ec_from = self._ec_from, None
+            elif com.standby_mhz != 121.5:
+                com.standby_mhz, self._ec_from = 121.5, com.standby_mhz
+        elif key == "mon":
+            if self._audio is not None:
+                self._audio.toggle("com2")
+        elif key == "mem":
+            if com.standby_mhz not in self._mem:
+                self._mem = [*self._mem, com.standby_mhz][-8:]
+        elif self._mem:                        # RCL: the next saved frequency
+            self._mem_i = (self._mem_i + 1) % len(self._mem)
+            com.standby_mhz, self._ec_from = self._mem[self._mem_i], None
+
+    def _xpdr(self, key: str) -> None:
+        x = self.w.radios.xpdr
+        if key in ("ON", "ALT", "SBY", "OFF"):
+            x.set_mode(key)
+            self.entry = ""
+        elif x.mode == "OFF":
+            return
+        elif key.isdigit():
+            if key < "8":
+                self.entry += key
+                self._entry_at = self._clock()
+                if len(self.entry) == 4:
+                    x.code, self.entry, self._vfr_from = int(self.entry), "", None
+        elif key == "ident":
+            x.ident()
+            self.w.ident_timer = 18.0
+        elif key == "vfr":                     # again puts the assigned code back
+            self.entry = ""
+            if x.code != 1200:
+                self._vfr_from, x.code = x.code, 1200
+            elif self._vfr_from is not None:
+                x.code, self._vfr_from = self._vfr_from, None
+        elif key == "crsr":
+            self.entry = ""
+        elif key == "clr":
+            if self.entry:
+                self.entry = self.entry[:-1]
+            elif self.func == 2:
+                self.xtimer.clear()
+        elif key == "func":
+            self.func = (self.func + 1) % len(_XPDR_FUNCS)
+        elif key == "start":
+            self.func = 2
+            self.xtimer.go(self.w.t)
+
+    # -- words ------------------------------------------------------------
+    def describe(self, name: str) -> tuple[str, str]:
+        """(what it is and its value, how to use it) for the tooltip."""
+        w, r = self.w, self.w.radios
+        unit, _, key = name.partition(":")
+        a = self._audio
+        if name == "screen":
+            return "GNS 430 screen", ("click: smaller" if self.ui.get("gns_zoom") else "click: enlarge") + \
+                "   wheel: small knob   Shift+wheel: large knob"
+        if name.startswith("gns:cv"):
+            rad = r.com1 if self.cv == "COM" else r.nav1
+            digits = 3 if self.cv == "COM" else 2
+            other = "VLOC" if self.cv == "COM" else "COM"
+            return f"{self.cv} standby {rad.standby_mhz:.{digits}f}", \
+                (f"wheel: kHz   Shift+wheel: MHz   push: tune {other}" if name.endswith("in") else "wheel: MHz")
+        if name == "gns:comswap":
+            return f"Swap COM1 {r.com1.active_mhz:.3f} / {r.com1.standby_mhz:.3f}", "hold: 121.500"
+        if name == "gns:navswap":
+            return f"Swap VLOC {r.nav1.active_mhz:.2f} / {r.nav1.standby_mhz:.2f}", ""
+        if name in ("gns:comvol", "sl:vol"):
+            com = "com1" if name == "gns:comvol" else "com2"
+            vol = f" {getattr(a, com + '_vol') * 100:.0f}%" if a is not None else ""
+            return f"{com.upper()} volume{vol}", "wheel: volume"
+        if name == "gns:crsr:in":
+            return "GPS small knob", "wheel: turn   Shift+wheel: large knob   push: cursor"
+        if name == "gns:crsr:out":
+            return "GPS large knob", "wheel: turn"
+        if name[:7] == "gns:rng":
+            return f"Map range {self.ui['map_range']:.0f} nm", "zoom out" if name[-1] == "+" else "zoom in"
+        if unit == "gns":
+            return _GNS_NAME[key], "hold: Default NAV" if key == "CLR" else ""
+        if name == "aud:test":
+            return "Lamp test", ""
+        if unit == "aud":
+            on = a is not None and a.hears(key)
+            return f"Listen to {key.upper()}: {'on' if on else 'off'}", ""
+        if unit == "mic":
+            on = a is not None and a.mic == key
+            return f"Transmit on {key.upper()}{': selected' if on else ''}", ""
+        if name in ("sl:in", "sl:out"):
+            return f"COM2 standby {r.com2.standby_mhz:.3f}", \
+                "wheel: kHz   Shift+wheel: MHz" if name == "sl:in" else "wheel: MHz"
+        if unit == "sl":
+            return {"swap": (f"Swap COM2 {r.com2.active_mhz:.3f} / {r.com2.standby_mhz:.3f}", ""),
+                    "ec": ("Emergency 121.500 to standby", "again: put the old one back"),
+                    "mon": (f"Listen to COM2: {'on' if a is not None and a.hears('com2') else 'off'}", ""),
+                    "rcl": ("Recall a saved frequency" if self._mem else "No saved frequencies", ""),
+                    "mem": (f"Save standby {r.com2.standby_mhz:.3f}", "")}[key]
+        if unit == "x":
+            return {"ident": ("IDENT", ""), "vfr": ("Squawk 1200", "again: put the assigned code back"),
+                    "SBY": ("Transponder standby", ""), "OFF": ("Transponder off", ""), "ON": ("Transponder on", ""),
+                    "ALT": ("Transponder with altitude", ""), "clr": ("CLR", "erase a digit, or reset the timer"),
+                    "crsr": ("CRSR", "cancel the code being typed"),
+                    "func": (f"FUNC: {_XPDR_FUNCS[self.func].lower()}", ""),
+                    "start": ("Start / stop the count-up timer", "")}.get(key, (f"Squawk {self.entry}{key}", ""))
+        if unit in ("t0", "t1", "t2"):
+            n = f"Timer {int(unit[1]) + 1}: "
+            if key == "go":
+                return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), \
+                    "counts down from a set time, or up from zero"
+            return n + ("minutes" if key == "min" else "seconds"), "click or wheel: set   hold: clear"
+        turn = "wheel or click left/right"
+        if name == "baro":
+            return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
+        if name == "obs":
+            return f"Course {r.nav1.obs_deg:03.0f}", f"{turn}   Shift: x10"
+        if name == "hdgbug" or (name == "hdg" and w.ap.roll_engaged):
+            return f"Autopilot heading {w.ap.heading_bug:03.0f}", f"{turn}   Shift: x10"
+        if name == "hdg":
+            if w.gps_follow:
+                return "Following the flight plan", "press N to steer by hand"
+            return f"Steer heading {(w.manual_heading - w.magvar) % 360:03.0f}", f"{turn}   Shift: x10"
+        if name == "alt":
+            if w.ap.roll_engaged:
+                return f"Autopilot altitude {w.ap.alt_preselect:.0f} ft", f"{turn}   Shift: 500 ft"
+            return f"Fly to {w.sim.target_altitude:.0f} ft", f"{turn}   Shift: 500 ft"
+        if name == "ias":
+            return f"Airspeed target {w.ias_target:.0f} kt", f"{turn}   Shift: x2"
+        return name, ""
+
+    # -- drawing ----------------------------------------------------------
+    def xpdr_text(self) -> str | None:
+        return self.entry.ljust(4, "-") if self.entry else None
+
+    def xpdr_function(self, alt_ft: float) -> tuple[str, str]:
+        t = self.w.t
+        return _XPDR_FUNCS[self.func], (f"FL{max(0, round(alt_ft / 100)):03d}", hms(t),
+                                        hms(self.xtimer.elapsed(t)))[self.func]
+
+    def draw_lit(self, dst, pp) -> None:
+        """Audio-panel lamps and timer displays."""
+        test, a = self._clock() < self._test_until, self._audio
+        for name, (x, y) in _LAMP_AT.items():
+            on = test
+            if a is not None and not on:
+                on = a.hears(name) if name in ("com1", "com2") else name in ("mic1", "mic2") and a.mic == "com" + name[3]
+            if on:
+                q = pp.rect((x, y, 20, 5))
+                q.h = max(2, q.h)
+                pygame.draw.rect(dst, (150, 255, 120), q, border_radius=1)
+        t = self.w.t
+        for tm, box in zip(self.timers, LCDS):
+            if tm.ringing(t) and self._clock() % .6 < .3:
+                continue
+            q = pp.rect(box)
+            s = hms(tm.shown(t))
+            pp.text(dst, s, q.centerx, q.centery, q.h * (.40 if len(s) < 6 else .28), (22, 24, 20),
+                    font="DSEG7Classic-Bold.ttf")
+
+    def draw_hover(self, dst, pp) -> None:
+        name = self.hover
+        if not name or self._clock() - self._active > TIP_S:
+            return
+        if name != "screen":
+            kind, x, y, *size = CONTROLS[name]
+            if self._down == name:
+                self._shade(dst, kind, pp, x, y, size)
+            if kind == "c":
+                pygame.draw.circle(dst, _AMBER, (x * pp.k, y * pp.k), size[0] * pp.k, 2)
+            else:
+                pygame.draw.rect(dst, _AMBER, pp.rect((x, y, *size)).inflate(4, 4), 2, border_radius=5)
+        head, hint = self.describe(name)
+        f1, f2 = pp.font(15), pp.font(12, "B612-Regular.ttf")
+        rows = [f1.render(head, True, (240, 240, 232))] + ([f2.render(hint, True, (176, 182, 188))] if hint else [])
+        box = pygame.Rect(0, 0, max(i.get_width() for i in rows) + 16, sum(i.get_height() for i in rows) + 10)
+        box.topleft = (self.pos[0] + 16, self.pos[1] + 20)
+        if box.bottom > dst.get_height():
+            box.bottom = self.pos[1] - 10
+        box.clamp_ip(dst.get_rect())
+        pygame.draw.rect(dst, (18, 20, 23), box, border_radius=5)
+        pygame.draw.rect(dst, (92, 98, 104), box, 1, border_radius=5)
+        y = box.y + 5
+        for img in rows:
+            dst.blit(img, (box.x + 8, y))
+            y += img.get_height()
+
+    @staticmethod
+    def _shade(dst, kind, pp, x, y, size) -> None:
+        q = pp.rect((x, y, *size)) if kind == "r" else pp.rect((x - size[0], y - size[0], 2 * size[0], 2 * size[0]))
+        s = pygame.Surface(q.size, pygame.SRCALPHA)
+        if kind == "r":
+            pygame.draw.rect(s, (0, 0, 0, 90), s.get_rect(), border_radius=4)
+        else:
+            pygame.draw.ellipse(s, (0, 0, 0, 90), s.get_rect())
+        dst.blit(s, q)

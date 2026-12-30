@@ -1062,6 +1062,7 @@ def run(cfg: Config) -> int:
     ui = {"layout": cfg.layout, "map_range": 20.0, "nav1_hsi": False, "running": True,
           "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
           "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
+    photo = _photo_controls(w, ui)
     frames = 0
     nearby: list = []
     last_pos = None
@@ -1085,8 +1086,10 @@ def run(cfg: Config) -> int:
                 _on_key(e, w, ui)
             elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "stack":
                 _on_stack_click(e, w, ui, renderer)
-            elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "n7153w":
-                _on_photo_click(e, ui, renderer)
+            elif ui["layout"] == "n7153w":
+                photo.handle(e)
+
+        photo.tick()
 
         # `stack` and `n7153w` need meaningfully more screen than the other
         # three comfortably share (1000x640) - resize only on an
@@ -1169,7 +1172,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft is not None,
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            ground_status=w.ground_status, gns_zoom=ui["gns_zoom"],
+            ground_status=w.ground_status, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 
@@ -1365,11 +1368,17 @@ def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
     return from_deg, kt
 
 
-def _on_photo_click(e, ui: dict, renderer) -> None:
-    """N7153W panel: a click on the GNS 430's screen, or on its enlarged
-    copy, turns the enlarged copy on or off."""
-    if e.button == 1 and any(r.collidepoint(e.pos) for r in renderer._stack_hit.values()):
-        ui["gns_zoom"] = not ui["gns_zoom"]
+def _photo_controls(w: World, ui: dict):
+    """The N7153W panel's mouse, wired to the actions that live in this file."""
+    from photo_controls import PhotoControls
+    return PhotoControls(w, ui, bezel=_fms_bezel, open_chart=_open_selected_chart, turn_obs=_turn_nav1_obs,
+                         ias_step=_IAS_STEP_KT)
+
+
+def _turn_nav1_obs(w: World, delta: float) -> None:
+    _seed_nav1_from_gps_obs(w)
+    w.radios.nav1.turn_obs(delta)
+    _sync_gps_obs_from_nav1(w)
 
 
 def _on_stack_click(e, w: World, ui: dict, renderer) -> None:

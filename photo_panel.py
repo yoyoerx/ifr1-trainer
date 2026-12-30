@@ -679,7 +679,8 @@ class PhotoPanel:
         dst.blit(pygame.transform.smoothscale(out, q.size), q)
 
     # -- radios -----------------------------------------------------------
-    def draw_radios(self, dst, radios, markers, t):
+    def draw_radios(self, dst, radios, markers, t, *, code=None, function=None):
+        """``code``: a squawk being typed. ``function``: (label, value) for the GTX 330's right side."""
         q = self.rect(SCREENS["com2"])
         pygame.draw.rect(dst, (16, 7, 5), q)
         g = self.rect(SCREENS["xpdr"])
@@ -692,7 +693,11 @@ class PhotoPanel:
             x = radios.xpdr
             if x.mode != "OFF":
                 self.text(dst, x.mode, g.x + g.w * .16, g.y + g.h * .35, g.h * .28, (240, 190, 90))
-                self.text(dst, x.squawk, g.x + g.w * .60, g.centery, g.h * .62, (250, 196, 90), font=seg)
+                self.text(dst, code or x.squawk, g.x + g.w * (.48 if function else .60), g.centery,
+                          g.h * (.52 if function else .62), (250, 196, 90), font=seg)
+                if function:
+                    self.text(dst, function[0], g.x + g.w * .84, g.y + g.h * .27, g.h * .17, (240, 190, 90))
+                    self.text(dst, function[1], g.x + g.w * .84, g.y + g.h * .64, g.h * .32, (240, 190, 90))
                 if getattr(x, "identing", False):
                     self.text(dst, "IDENT", g.x + g.w * .16, g.y + g.h * .72, g.h * .24, (240, 190, 90))
         blink = {"outer": 1.0, "middle": 0.6, "inner": 0.3}
@@ -704,7 +709,7 @@ class PhotoPanel:
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
 
     # -- the whole panel --------------------------------------------------
-    def draw(self, dst, *, sixpack, nav_head, radios, markers, baro_inhg, t):
+    def draw(self, dst, *, sixpack, nav_head, radios, markers, baro_inhg, t, controls=None):
         dst.blit(self.bg, (0, 0))
         g = lambda k: getattr(sixpack, k, 0.0)
         ias, vs = g("airspeed_kt"), g("vsi_fpm")
@@ -721,4 +726,9 @@ class PhotoPanel:
         self.draw_egt(dst)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)
-        self.draw_radios(dst, radios, markers, t)
+        if controls is None:
+            self.draw_radios(dst, radios, markers, t)
+        else:
+            self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
+                             function=controls.xpdr_function(g("altitude_ft")))
+            controls.draw_lit(dst, self)

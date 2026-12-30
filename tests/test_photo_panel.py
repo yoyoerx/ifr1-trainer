@@ -87,22 +87,15 @@ def test_art_is_used_when_present(tmp_path):
     assert p._statics["airspeed"].get_at((r, r))[:3] == (10, 200, 10)
 
 
-def test_layout_draws_and_the_gns_screen_enlarges_on_click(db, monkeypatch):
+def test_layout_draws_and_the_gns_screen_enlarges(db, monkeypatch):
     monkeypatch.setattr(pp, "ART_DIRS", ())
     surf = pygame.display.set_mode(SIZE)
     r = Renderer(surf)
     sc = dataclasses.replace(steam_scene(db), layout="n7153w", sixpack=SP)
     r.draw(sc)
-    ui = {"gns_zoom": False}
-    ev = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=r._stack_hit["gns_zoom"].center)
-    main_mod._on_photo_click(ev, ui, r)
-    assert ui["gns_zoom"]
     small = pygame.image.tobytes(surf, "RGB")
     r.draw(dataclasses.replace(sc, gns_zoom=True))
     assert pygame.image.tobytes(surf, "RGB") != small
-    ev.pos = r._stack_hit["gns_zoom:off"].center
-    main_mod._on_photo_click(ev, ui, r)
-    assert not ui["gns_zoom"]
     assert r.surf is surf
 
 

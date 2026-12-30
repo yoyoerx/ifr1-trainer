@@ -248,6 +248,7 @@ class Scene:
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
+    photo: object = None              # photo_controls.PhotoControls (n7153w layout's mouse)
     sixpack: object = None            # instruments.SixPack
     nav1_head: object = None          # instruments.NavHead
     nav2_head: object = None
@@ -809,7 +810,7 @@ class Renderer:
             self._photo = photo_panel.PhotoPanel(size, _FONT_DIR)
         pp = self._photo
         pp.draw(self.surf, sixpack=sc.sixpack, nav_head=self._nav1_view(sc)[0], radios=sc.radios,
-                markers=getattr(sc.panel, "markers", None), baro_inhg=sc.baro_inhg, t=sc.t)
+                markers=getattr(sc.panel, "markers", None), baro_inhg=sc.baro_inhg, t=sc.t, controls=sc.photo)
         self._stack_hit.clear()
         slot = pp.rect(photo_panel.SCREENS["gns"])
         self._stack_hit["gns_zoom"] = slot
@@ -823,6 +824,9 @@ class Renderer:
             self._stack_hit["gns_zoom:off"] = zoom
         self._gns_into(sc, slot, 400)
         self._annunciator_bar(sc, width=size[0], status=_ap_status(sc))
+        if sc.photo is not None:
+            sc.photo.set_scale(pp.k, self._stack_hit.get("gns_zoom:off"))
+            sc.photo.draw_hover(self.surf, pp)
 
     def _gns_into(self, sc: Scene, dst: pygame.Rect, width: int) -> None:
         """Draw the GNS screen at ``width`` px, where its text fits, then

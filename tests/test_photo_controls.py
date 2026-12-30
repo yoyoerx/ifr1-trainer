@@ -1,0 +1,265 @@
+"""Mouse control of the N7153W photo panel (photo_controls.py)."""
+import os
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
+import pygame
+import pytest
+
+import main as main_mod
+import navdata
+import photo_controls as pc
+import photo_panel as pp
+from test_render import db  # noqa: F401  (fixture)
+
+K = 0.5
+
+
+class Clock:
+    now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def rig(db, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: db)
+    pygame.init()
+    pygame.display.set_mode((64, 64))
+    w = main_mod.World(main_mod.parse_args(["--layout", "n7153w", "--no-device", "--plan", "ALFA BRAVO CHAR"]))
+    ui = {"gns_zoom": False, "map_range": 20.0}
+    c = main_mod._photo_controls(w, ui)
+    c._clock = Clock()
+    c.set_scale(K)
+    return c, w, ui
+
+
+def where(name, dx=0.0):
+    kind, x, y, *size = pc.CONTROLS[name]
+    if kind == "r":
+        x, y = x + size[0] / 2, y + size[1] / 2
+    elif name.endswith(":out"):                # the ring, clear of the cap
+        y -= size[0] * .85
+    return ((x + dx) * K, y * K)
+
+
+def press(c, name, *, button=1, dx=0.0, up=True):
+    pos = where(name, dx)
+    c.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=button, pos=pos))
+    if up:
+        c.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=button, pos=pos))
+
+
+def roll(c, name, n, monkeypatch, shift=False):
+    monkeypatch.setattr(pygame.key, "get_mods", lambda: pygame.KMOD_SHIFT if shift else 0)
+    c.handle(pygame.event.Event(pygame.MOUSEWHEEL, y=n, pos=where(name)))
+
+
+def test_every_control_is_found_where_it_is_drawn(rig):
+    c, *_ = rig
+    for name in pc.CONTROLS:
+        assert c.hit(where(name)) == name
+        head, _ = c.describe(name)
+        assert head and head != name
+    assert c.hit((5, 5)) == ""
+
+
+def test_com1_knob_tunes_standby_and_push_moves_to_vloc_for_a_while(rig, monkeypatch):
+    c, w, _ = rig
+    com, nav = w.radios.com1, w.radios.nav1
+    m0, n0 = com.standby_mhz, nav.standby_mhz
+    roll(c, "gns:cv:out", 2, monkeypatch)
+    assert com.standby_mhz == pytest.approx(m0 + 2)
+    roll(c, "gns:cv:in", -2, monkeypatch, shift=True)
+    assert com.standby_mhz == pytest.approx(m0)
+    roll(c, "gns:cv:in", 1, monkeypatch)
+    assert 0 < com.standby_mhz - m0 < .1
+    press(c, "gns:cv:in")
+    roll(c, "gns:cv:in", 1, monkeypatch)
+    assert nav.standby_mhz == pytest.approx(n0 + .05)
+    c._clock.now += pc.CV_TIMEOUT_S + 1
+    assert c.cv == "COM"
+
+
+def test_swap_keys_and_holding_the_com_one_for_121_5(rig):
+    c, w, _ = rig
+    com, nav = w.radios.com1, w.radios.nav1
+    a, s = com.active_mhz, com.standby_mhz
+    press(c, "gns:comswap", up=False)
+    assert com.active_mhz == a                 # waits to see if it is a hold
+    c.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=where("gns:comswap")))
+    assert (com.active_mhz, com.standby_mhz) == (s, a)
+    press(c, "gns:comswap", up=False)
+    c._clock.now += 1
+    c.tick()
+    c.handle(pygame.event.Event(pygame.MOUSEBUTTONUP, button=1, pos=where("gns:comswap")))
+    assert (com.active_mhz, com.standby_mhz) == (121.5, s)
+    a, s = nav.active_mhz, nav.standby_mhz
+    press(c, "gns:navswap")
+    assert (nav.active_mhz, nav.standby_mhz) == (s, a)
+
+
+def test_gns_keys_and_knobs_work_the_430(rig, monkeypatch):
+    c, w, ui = rig
+    g = w.gns
+    press(c, "gns:FPL")
+    assert g.cursor.page_name == "Flight Plan"
+    press(c, "gns:MNU")
+    assert g._fpl_menu is not None
+    press(c, "gns:CLR")
+    assert g._fpl_menu is None
+    press(c, "gns:CLR", button=3)              # right-click is the hold
+    assert g.cursor.page_name == "Default NAV"
+    roll(c, "gns:crsr:in", 1, monkeypatch)
+    assert g.cursor.page_name != "Default NAV"
+    grp = g.cursor.group_name
+    roll(c, "gns:crsr:out", 1, monkeypatch)
+    assert g.cursor.group_name != grp
+    press(c, "gns:DCT")
+    assert g._dto_dialog is not None
+    press(c, "gns:CLR")
+    press(c, "gns:PROC")
+    press(c, "gns:CDI")                        # ignored if the PROC window is up, as on the IFR-1
+    press(c, "gns:rng+")
+    assert ui["map_range"] == 30.0
+    press(c, "gns:rng-")
+    assert ui["map_range"] == 20.0
+
+
+def test_screen_click_enlarges_and_the_enlarged_copy_takes_the_mouse(rig):
+    c, _, ui = rig
+    x, y, bw, bh = pp.SCREENS["gns"]
+    pos = ((x + bw / 2) * K, (y + bh / 2) * K)
+    down = lambda p: c.handle(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=p))
+    down(pos)
+    assert ui["gns_zoom"]
+    zoom = pygame.Rect(1200, 300, 300, 200)
+    c.set_scale(K, zoom)
+    down(zoom.center)
+    assert not ui["gns_zoom"]
+
+
+def test_sl40_keys(rig, monkeypatch):
+    c, w, _ = rig
+    com = w.radios.com2
+    s = com.standby_mhz
+    press(c, "sl:mem")
+    press(c, "sl:ec")
+    assert com.standby_mhz == 121.5
+    press(c, "sl:ec")
+    assert com.standby_mhz == s
+    roll(c, "sl:out", 1, monkeypatch)
+    assert com.standby_mhz == pytest.approx(s + 1)
+    press(c, "sl:rcl")
+    assert com.standby_mhz == s
+    press(c, "sl:swap")
+    assert com.active_mhz == s
+
+
+def test_typing_a_squawk(rig):
+    c, w, _ = rig
+    x = w.radios.xpdr
+    for d in "47":
+        press(c, f"x:{d}")
+    press(c, "x:9")                            # no such digit
+    assert (c.xpdr_text(), x.squawk) == ("47--", "1200")
+    press(c, "x:clr")
+    for d in "012":
+        press(c, f"x:{d}")
+    assert (c.xpdr_text(), x.squawk) == (None, "4012")
+    press(c, "x:vfr")
+    assert x.squawk == "1200"
+    press(c, "x:vfr")
+    assert x.squawk == "4012"
+    press(c, "x:1")
+    c._clock.now += pc.ENTRY_TIMEOUT_S + 1
+    c.tick()
+    assert c.xpdr_text() is None
+    press(c, "x:ident")
+    assert x.identing and w.ident_timer > 0
+    press(c, "x:SBY")
+    assert x.mode == "SBY"
+
+
+def test_instrument_knobs(rig, monkeypatch):
+    c, w, _ = rig
+    roll(c, "baro", 3, monkeypatch)
+    assert w.baro_inhg == pytest.approx(29.95)
+    press(c, "baro", dx=-15)                   # left half of a knob turns it down
+    assert w.baro_inhg == pytest.approx(29.94)
+    o = w.radios.nav1.obs_deg
+    roll(c, "obs", 1, monkeypatch, shift=True)
+    assert (w.radios.nav1.obs_deg - o) % 360 == pytest.approx(10)
+    b = w.ap.heading_bug
+    roll(c, "hdgbug", -2, monkeypatch)
+    assert (b - w.ap.heading_bug) % 360 == pytest.approx(2)
+    ias = w.ias_target
+    roll(c, "ias", 1, monkeypatch)
+    assert w.ias_target == ias + 5
+    alt = w.sim.target_altitude
+    roll(c, "alt", 2, monkeypatch)
+    assert w.sim.target_altitude == alt + 200
+    w.gps_follow = True
+    h = w.manual_heading
+    roll(c, "hdg", 1, monkeypatch)
+    assert w.manual_heading == h               # it is following the plan
+    w.gps_follow = False
+    roll(c, "hdg", 1, monkeypatch)
+    assert (w.manual_heading - h) % 360 == pytest.approx(1)
+
+
+def test_timers_count_up_down_and_clear(rig):
+    c, w, _ = rig
+    w.t = 50.0
+    press(c, "t1:go")
+    w.t = 125.0
+    assert pc.hms(c.timers[1].shown(w.t)) == "01:15"
+    press(c, "t1:go")
+    w.t = 500.0
+    assert c.timers[1].shown(w.t) == pytest.approx(75)
+    press(c, "t0:min")
+    press(c, "t0:sec")
+    press(c, "t0:go")
+    assert pc.hms(c.timers[0].shown(w.t)) == "01:01"
+    w.t += 61
+    assert c.timers[0].ringing(w.t) and c.timers[0].shown(w.t) == 0
+    press(c, "t0:go")                          # silences it, set to run again
+    assert c.timers[0].shown(w.t) == 61 and not c.timers[0].ringing(w.t)
+    press(c, "t0:min", button=3)
+    assert c.timers[0].shown(w.t) == 0
+
+
+def test_audio_panel_picks_what_is_heard_and_sent(rig, monkeypatch):
+    c, w, _ = rig
+    a = w.radios.audio
+    press(c, "mic:com2")
+    assert a.mic == "com2" and a.hears("com2")
+    was = a.hears("com1")
+    press(c, "aud:com1")
+    assert a.hears("com1") != was
+    v = a.com2_vol
+    roll(c, "sl:vol", -2, monkeypatch)
+    assert a.com2_vol == pytest.approx(v - .1)
+    v = a.com1_vol
+    roll(c, "gns:comvol", -1, monkeypatch)
+    assert a.com1_vol == pytest.approx(v - .05)
+
+
+def test_drawing_with_the_mouse_over_each_control(rig):
+    c, w, _ = rig
+    size = (1400, round(1400 * pp.MASTER_H / pp.MASTER_W))
+    p = pp.PhotoPanel(size, pp._ROOT / "assets" / "fonts", art_dirs=())
+    s = pygame.Surface(size)
+    c.set_scale(p.k)
+    p.draw(s, sixpack=None, nav_head=None, radios=w.radios, markers=None, baro_inhg=29.92, t=0.0, controls=c)
+    for name, (kind, x, y, *_r) in pc.CONTROLS.items():
+        c.handle(pygame.event.Event(pygame.MOUSEMOTION, pos=((x + 2) * p.k, (y + 2) * p.k), rel=(0, 0), buttons=(0, 0, 0)))
+        assert c.hover
+        before = pygame.image.tobytes(s, "RGB")
+        c.draw_hover(s, p)
+        assert pygame.image.tobytes(s, "RGB") != before
+    c._clock.now += pc.TIP_S + 1               # and it goes away by itself
+    before = pygame.image.tobytes(s, "RGB")
+    c.draw_hover(s, p)
+    assert pygame.image.tobytes(s, "RGB") == before
