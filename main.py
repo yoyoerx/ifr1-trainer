@@ -133,6 +133,7 @@ class Config:
         self.unit = str(c["unit"])
         self.dual = bool(c.get("dual", False))
         self.headless = bool(c["headless"])
+        self.flight_log = bool(c.get("flight_log", True))
         self.time_warp = int(c.get("time_warp", 1)) if int(c.get("time_warp", 1)) in TIME_WARP_LEVELS else 1
 
 
@@ -223,6 +224,8 @@ def parse_args(argv=None) -> Config:
                    help="listen for ForeFlight's own UDP broadcast (port 63093) and switch "
                         "from --gdl90-host to a direct unicast once a tablet answers; "
                         "implies --gdl90")
+    p.add_argument("--no-flight-log", dest="flight_log", action="store_false", default=S,
+                   help="do not record this flight in data/logs/flights")
     p.add_argument("--headless", action="store_true", default=S,
                    help="run a few frames then exit")
     p.add_argument("--time-warp", dest="time_warp", type=int, choices=TIME_WARP_LEVELS,
@@ -1051,6 +1054,12 @@ def run(cfg: Config) -> int:
     last_driving = None
     last_layout = ui["layout"]
 
+    flight_log = None
+    if cfg.flight_log and not cfg.headless:
+        import flightlog
+        from datasrc.wx import default_data_root
+        flight_log = flightlog.FlightLog(default_data_root() / "logs" / "flights")
+
     while ui["running"]:
         dt = min(clock.tick(30) / 1000.0, 0.1)
 
@@ -1089,6 +1098,9 @@ def run(cfg: Config) -> int:
         fr = None
         for _ in range(warp):
             fr = w.tick(dt)
+
+        if flight_log is not None:
+            flight_log.sample(w, fr)
 
         if ff_listener is not None:
             ff_listener.poll()
@@ -1151,6 +1163,8 @@ def run(cfg: Config) -> int:
 
     if device is not None:
         device.close()
+    if flight_log is not None:
+        flight_log.close()
     if w.feed is not None:
         w.feed.close()
     if w.xp_drive is not None:

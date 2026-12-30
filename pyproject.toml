@@ -31,7 +31,7 @@ octavi-trainer = "main:cli"
 py-modules = [
     "main", "config", "ifr1", "navmath", "gpsnav", "gns530", "gns430",
     "instruments", "sim_model", "radios", "autopilot", "render",
-    "xplane_feed", "xplane_drive", "gdl90_out", "foreflight_discovery", "wmm", "scoring",
+    "xplane_feed", "xplane_drive", "flightlog", "gdl90_out", "foreflight_discovery", "wmm", "scoring",
     "windsaloft", "wx_auto",
 ]
 

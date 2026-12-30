@@ -131,6 +131,7 @@ domain) for ownship magnetic variation. Each origin + licence is logged in the
 - [x] `datasrc/wx.py` + `wx_auto.py` - METAR/TAF/winds fetch + optional auto-refresh
 - [x] `datasrc/dtpp.py` - FAA approach plate index + PDFs (AUX > Charts, `stack` PLATE tab)
 - [x] `xplane_drive.py` - flies X-Plane's aircraft from the trainer, so BeyondATC can follow it
+- [x] `flightlog.py` - records modes, knobs and position of each flight in `data/logs/flights/` (`--no-flight-log`)
 - [x] `faa2xp/` - installs the FAA cycle into X-Plane 12
 - [x] `batc/` - flight planner that feeds BeyondATC in place of SimBrief
 - [x] `config.py` - `octavi.toml` / `octavi.json`, merged under the CLI

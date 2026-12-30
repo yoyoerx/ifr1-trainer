@@ -64,6 +64,7 @@ DEFAULTS: dict[str, object] = {
     "gdl90_port": 4000,
     "gdl90_discover": False,    # listen for ForeFlight's discovery broadcast, switch to unicast
     "headless": False,
+    "flight_log": True,   # record modes, knobs and position in data/logs/flights (see flightlog.py)
     "time_warp": 1,       # simulation speed multiplier: 1/5/10/20 (keys 1-4 while running)
 }
 
