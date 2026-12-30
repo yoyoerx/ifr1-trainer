@@ -11,6 +11,7 @@ import main as main_mod
 import navdata
 import photo_controls as pc
 import photo_panel as pp
+from render import _FONT_DIR
 from test_render import db  # noqa: F401  (fixture)
 
 K = 0.5
@@ -193,8 +194,16 @@ def test_instrument_knobs(rig, monkeypatch):
     roll(c, "obs", 1, monkeypatch, shift=True)
     assert (w.radios.nav1.obs_deg - o) % 360 == pytest.approx(10)
     b = w.ap.heading_bug
-    roll(c, "hdgbug", -2, monkeypatch)
-    assert (b - w.ap.heading_bug) % 360 == pytest.approx(2)
+    w.gps_follow = False
+    roll(c, "dg", -2, monkeypatch)
+    press(c, "dg", dx=-12)
+    assert c.dg_error == pytest.approx(-3) and w.ap.heading_bug == b       # turns the card and nothing else
+    roll(c, "dg", 1, monkeypatch, shift=True)
+    assert c.dg_error == pytest.approx(7)
+    w.ap.press_hdg()
+    roll(c, "hdg", 2, monkeypatch)
+    assert (w.ap.heading_bug - b) % 360 == pytest.approx(2)
+    w.ap.press_hdg()
     ias = w.ias_target
     roll(c, "ias", 1, monkeypatch)
     assert w.ias_target == ias + 5
@@ -456,3 +465,22 @@ def test_turning_by_hand_disconnects_the_autopilot_but_keeps_the_climb(rig, monk
     w.ap.press_hdg()                                       # and the autopilot takes it back
     fly(w, 1)
     assert not w.hand_turn
+
+
+def test_heading_indicator_drifts_until_it_is_reset(rig, monkeypatch):
+    c, w, ui = rig
+    assert c.dg_error == 0 and pc.DG_DRIFT[0] <= abs(c.dg_drift) <= pc.DG_DRIFT[1]
+    c.dg_drift = 12.0
+    w.t += 900.0
+    c.tick()
+    assert c.dg_error == pytest.approx(3)                   # 3 degrees in 15 minutes
+    roll(c, "dg", -3, monkeypatch)
+    assert c.dg_error == pytest.approx(0)
+    seen = {}
+    p = pp.PhotoPanel((1584, 672), _FONT_DIR, [])
+    monkeypatch.setattr(p, "draw_heading", lambda dst, h: seen.update(dg=h))
+    fr = w.tick(0.1)
+    c.dg_error = 5.0
+    p.draw(pygame.Surface((1584, 672)), sixpack=fr.sixpack, nav_head=fr.nav1, radios=w.radios, markers=None,
+           baro_inhg=29.92, t=0.0, controls=c)
+    assert (seen["dg"] - fr.sixpack.heading_deg) % 360 == pytest.approx(5)

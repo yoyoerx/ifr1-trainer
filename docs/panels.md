@@ -64,7 +64,11 @@ The magnetic compass has the errors of a real one, sized by the magnetic dip whe
   Around 40° north at standard rate, roll out about 30° early for north and about 30° late for south.
 - **Speed changes** on east or west: speeding up shows a turn to the north, slowing down a turn to the south.
 
-It settles a few seconds after the wings are level and the speed is steady. The heading indicator does not drift.
+It settles a few seconds after the wings are level and the speed is steady.
+
+The heading indicator drifts like a real gyro, 1.5 to 3° every 15 minutes, left or right by chance for each flight. Turn
+its knob to spin the card until it agrees with the compass, with the wings level and the speed steady. It starts
+each flight set correctly. The autopilot and the heading you steer use the true magnetic heading, not the card.
 
 The Hobbs meter's white last digit is tenths of an hour. The tachometer's hours and the Hobbs meter run with the
 flight, faster under time warp. The Hobbs runs at clock speed and the tach hours by engine speed (even at 2400 rpm).
@@ -92,7 +96,7 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   airspeed in mph under the needle, in the white window. The knob's tooltip gives the outside air temperature.
 - **Miniature airplane**: the attitude indicator's knob moves the yellow bar up and down.
 - **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
-  indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
+  indicator's spins its card. The wheel over the airspeed, altimeter or heading dial itself
   changes the speed, altitude or heading to fly, because the airplane has no control for those.
 - **Vertical speed indicator**: the wheel sets the autopilot's vertical speed, 100 fpm a notch (500 with Shift). If the
   autopilot is steering but not in VS, the first notch engages VS from the rate being flown. With the autopilot off it

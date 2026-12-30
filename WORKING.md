@@ -62,6 +62,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-30** — `n7153w`: the heading indicator drifts, and its knob spins the card to reset it.
 - **2026-12-30** — `n7153w`: the wheel on the VSI sets the vertical speed, and the turn coordinator's L, R and airplane fly
   2-minute turns by hand. F84: VS can be engaged at the selected altitude.
 - **2026-12-30** — `n7153w`: photo Hobbs meter and digits; the hour meters are saved during the flight.

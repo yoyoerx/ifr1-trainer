@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ _TAS_F = (0.90, 1.45)    # how far the true-airspeed ring turns, as TAS / IAS
 _BAR_DEG = 5.0           # and the miniature airplane, degrees of pitch either way
 TACH_HOUR_RPM = 2400.0   # the tachometer's hours run at clock speed at this rpm, slower below it
 HOURS_SAVE_S = 30.0      # and both meters are written to disk this often, in case the trainer is killed
+DG_DRIFT = (6.0, 12.0)   # deg/h the heading indicator wanders, drawn once per flight; 12 is 3 deg in 15 minutes
 _AMBER = (255, 138, 40)
 
 
@@ -71,7 +73,7 @@ CONTROLS = {
         ((1133, (1768, 1822, 1878)), (1131, (1985, 2040, 2095)), (1125, (2204, 2260, 2316))))
        for b, x in zip(("min", "sec", "go"), xs)},
     # flight instruments: the knob, or the dial itself for the trainer's own set-points
-    "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "hdgbug": ("c", 1313, 569, 30),
+    "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "dg": ("c", 1313, 569, 30),
     "tas": ("c", 568, 547, 36), "bar": ("c", 931, 560, 38),
     "vs": ("c", 177, 979, 133),
     # the turn coordinator: its letters and its airplane
@@ -154,6 +156,8 @@ class PhotoControls:
         self.tas_factor = photo_panel.true_airspeed_factor(6000, 0)      # as the ring was left in the photo
         self.bar_deg = 0.0
         self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
+        self.dg_error = 0.0                   # heading indicator minus magnetic heading; it starts out set
+        self.dg_drift = random.choice((-1, 1)) * random.uniform(*DG_DRIFT)
         self._hours_t = w.t
         self._hours_file = Path(hours_file) if hours_file else None
         self._hours_saved_at, self._hours_warned = self._clock(), False
@@ -235,9 +239,9 @@ class PhotoControls:
         if self.entry and now - self._entry_at > ENTRY_TIMEOUT_S:
             self.entry = ""
 
-    # -- hour meters ------------------------------------------------------
+    # -- hour meters and gyro drift ---------------------------------------
     def _run_hours(self) -> None:
-        """Both run on session time (so faster under time warp) while the
+        """These run on session time (so faster under time warp) while the
         engine would be: not once the flight has ended on the ground."""
         t, was = self.w.t, self._hours_t
         self._hours_t = t
@@ -246,9 +250,13 @@ class PhotoControls:
         st = self.w.sim.state
         h = (t - was) / 3600.0
         self.hobbs_hours += h
+        self._turn_dg(self.dg_drift * h)
         self.tach_hours += h * photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
         if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
             self.save_hours()
+
+    def _turn_dg(self, deg: float) -> None:
+        self.dg_error = (self.dg_error + deg + 180.0) % 360.0 - 180.0
 
     def _load_hours(self) -> None:
         try:
@@ -360,12 +368,12 @@ class PhotoControls:
             self.bar_deg = max(-_BAR_DEG, min(_BAR_DEG, self.bar_deg + .25 * n * big))
         elif name == "obs":
             self._turn_obs(w, n * big)
-        elif name == "hdgbug":
-            w.ap.turn_heading_bug(n * big)
+        elif name == "dg":
+            self._turn_dg(n * big)
         elif name == "hdg":
-            if w.ap.roll_engaged:
+            if w.ap.roll_engaged or w.gps_follow:          # following the plan: set the bug for later
                 w.ap.turn_heading_bug(n * big)
-            elif not w.gps_follow:
+            else:
                 w.steer_by(n * big)
         elif name == "alt":
             step = n * (500 if fast else 100)
@@ -522,11 +530,13 @@ class PhotoControls:
             return f"Miniature airplane {self.bar_deg:+.1f} deg", f"{turn}   Shift: x10"
         if name == "obs":
             return f"Course {r.nav1.obs_deg:03.0f}", f"{turn}   Shift: x10"
-        if name == "hdgbug" or (name == "hdg" and w.ap.roll_engaged):
+        if name == "dg":
+            shown = round(w.sim.state.heading_deg - w.magvar + self.dg_error) % 360 or 360
+            return f"Heading indicator {shown:03d}", \
+                f"{turn}: set it to the compass, wings level   Shift: x10"
+        if name == "hdg" and (w.ap.roll_engaged or w.gps_follow):
             return f"Autopilot heading {w.ap.heading_bug:03.0f}", f"{turn}   Shift: x10"
         if name == "hdg":
-            if w.gps_follow:
-                return "Following the flight plan", "press N to steer by hand"
             return f"Steer heading {(w.manual_heading - w.magvar) % 360:03.0f}", f"{turn}   Shift: x10"
         if name == "alt":
             if w.ap.roll_engaged:
