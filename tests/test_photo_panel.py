@@ -211,3 +211,19 @@ def test_hobbs_close_up_goes_on_the_panel_and_tenths_show(tmp_path):
     p.draw_hobbs(a, 876.1)
     p.draw_hobbs(b, 876.2)
     assert pygame.image.tobytes(a, "RGB") != pygame.image.tobytes(b, "RGB")
+
+
+def test_drums_use_the_digit_sheet(tmp_path):
+    sheet = pygame.Surface((960, 540))                      # each box one colour: red by digit, green by row
+    for row in range(4):
+        for d in range(10):
+            sheet.fill((20 + 20 * d, 50 * row + 50, 0), (d * 96, row * 135, 96, 135))
+    pygame.image.save(sheet, str(tmp_path / "digits.png"))
+    p = pp.PhotoPanel((pp.MASTER_W, pp.MASTER_H), _FONT_DIR, [tmp_path])
+    s = pygame.Surface((200, 40))
+    cells = [(20 + 40 * i, 20, 30, 30) for i in range(3)]
+    p._drums(s, cells, [7, 3, 4.5], (0,), pp.HOBBS_ROWS, K=1)
+    seen = [s.get_at((x, y)) for x, y in ((20, 20), (60, 20), (100, 9), (100, 31))]
+    want = [(7, 0), (3, 1), (4, 1), (5, 1)]                 # the last one halfway between two digits
+    for got, (d, row) in zip(seen, want):
+        assert got[0] / got[1] == pytest.approx((20 + 20 * d) / (50 * row + 50), rel=.06)
