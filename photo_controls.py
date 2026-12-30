@@ -66,7 +66,7 @@ CONTROLS = {
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
-_LED = ((70, 255, 90), (255, 58, 44), (255, 160, 40))      # each display glows in its own window's colour
+_LCD, _LCD_OFF, _LCD_ON = (163, 165, 163), (152, 154, 152), (26, 29, 27)      # glass, unlit and lit segments
 _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1": (2065, 214), "nav2": (2118, 214),
             "dme": (2172, 214), "adf": (2225, 214), "mic1": (1885, 259), "mic2": (1938, 259), "mic3": (1990, 259),
             "com12": (2065, 259)}
@@ -442,13 +442,16 @@ class PhotoControls:
                 q.h = max(2, q.h)
                 pygame.draw.rect(dst, (150, 255, 120), q, border_radius=1)
         t = self.w.t
-        for tm, box, col in zip(self.timers, LCDS, _LED):
+        for tm, box in zip(self.timers, LCDS):
             q = pp.rect(box)
-            pygame.draw.rect(dst, (12, 11, 11), q, border_radius=max(1, round(4 * pp.k)))
+            pygame.draw.rect(dst, _LCD, q, border_radius=max(1, round(4 * pp.k)))
+            edge = max(1, round(5 * pp.k))                 # the bezel's shadow on the glass
+            for n in range(edge):
+                c = tuple(round(v * (.62 + .38 * n / edge)) for v in _LCD)
+                pygame.draw.line(dst, c, (q.x + 1, q.y + n), (q.right - 2, q.y + n))
             s = hms(tm.elapsed(t))
             px = q.h * (.34 if len(s) < 6 else .25)
-            off = tuple(12 + round(v * .10) for v in col)                 # the unlit segments show faintly
-            for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), off), (s, col)):
+            for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), _LCD_OFF), (s, _LCD_ON)):
                 pp.text(dst, txt, q.centerx, q.centery, px, c, font="DSEG7Classic-Bold.ttf")
 
     def draw_hover(self, dst, pp) -> None:
