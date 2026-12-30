@@ -333,6 +333,10 @@ def test_saved_flights_and_aircraft(db, tmp_path):
     assert app.post("/api/flights/delete", {"name": "Home"}) == []
     app.post("/api/aircraft/save", AC)
     assert app.get("/api/aircraft", {})[-1]["id"] == "T"
+    # saved before the planner had the fields: the type's figures; the user's own win
+    assert (app.get("/api/aircraft", {})[-1]["vy"], app.get("/api/aircraft", {})[-1]["vref"]) == (74, 65)
+    assert app.post("/api/aircraft/save", AC | {"vy": 79, "vref": 70})[-1]["vy"] == 79
+    assert app.get("/api/aircraft", {})[-1]["vref"] == 70
 
 
 def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypatch):
