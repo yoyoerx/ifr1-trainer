@@ -362,7 +362,7 @@ def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypa
     monkeypatch.setattr(server, "xplane_answers", lambda: True)
     app.post("/api/trainer-xplane", _form())
     cfg = main.parse_args(started[1][2:])
-    assert cfg.xplane_feed and cfg.xplane_drive and cfg.ap_course == "auto"
+    assert cfg.xplane_feed and cfg.xplane_drive and cfg.ap_course == "manual"
     assert (cfg.plan[0], cfg.plan[-1]) == ("KAAA", "KBBB")
 
 

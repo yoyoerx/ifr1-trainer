@@ -202,10 +202,10 @@ def parse_args(argv=None) -> Config:
     p.add_argument("--manual", action="store_true", default=S,
                    help="start with GPS-follow off")
     p.add_argument("--ap-course", dest="ap_course", choices=("manual", "auto"), default=S,
-                   help="how the autopilot's NAV mode gets its GPS course: 'manual' (default) = the "
-                        "HSI course pointer you set with the NAV1 CRS knob, as on the real S-TEC 55X + "
-                        "GNS 530 (the 530 prompts 'Set course to ###'); 'auto' slaves the pointer to "
-                        "the GPS desired track")
+                   help="what the HSI course pointer shows on a GPS leg or a localizer: 'manual' (default) "
+                        "= the course you set with the NAV1 CRS knob (the 530 prompts 'Set course to "
+                        "###'); 'auto' = it follows the GPS desired track or the beam. Display only: "
+                        "the autopilot uses the knob only on a VOR")
     p.add_argument("--xplane-feed", dest="xplane_feed", action="store_true", default=S,
                    help="take live ownship position from X-Plane over UDP")
     p.add_argument("--xplane-drive", dest="xplane_drive", action="store_true", default=S,
@@ -379,8 +379,8 @@ class World:
         self.ap.heading_bug = round(hdg)
         self.magvar = _local_magvar(self.db, start)
         self.gps_follow = cfg.gps_follow
-        # "manual": NAV on the GPS flies the course selected on the HSI (S-TEC POH sec.3.1.2) and
-        # the 530 says "Set course to ###" (Pilot's Guide p.175); "auto" slaves the pointer to DTK.
+        # Display only (F80): "manual" = the HSI pointer is what the pilot set and the 530 says "Set
+        # course to ###" (Pilot's Guide p.175); "auto" slaves the pointer to the DTK / beam.
         self.ap_course = cfg.ap_course
         for rx in (self.radios.nav1, self.radios.nav2):
             rx.manual_course = self.ap_course == "manual"
@@ -563,12 +563,11 @@ class World:
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
             cmd = self.ap.update(
                 nav, st, self.magvar, dt=dt,
-                vloc_course_deg=self.radios.nav1.card_deg,
+                vloc_course_deg=self.radios.nav1.course_deg,   # the beam on a localizer, the OBS card on a VOR
                 vloc_deflection=n1.deflection, vloc_valid=n1.valid,
                 gs_deflection=gp_dev if gp_live else n1.gs_deflection,
                 gs_valid=gp_live or n1.gs_valid,
                 gs_angle_deg=gp.gpa_deg if gp_live else 3.0,
-                gps_course_deg=self._gps_pointer(),
                 vloc_is_loc=bool(getattr(self.radios.nav1, "is_localizer", False)),
             )
             self._apply(cmd)
@@ -701,7 +700,7 @@ class World:
         )
 
     def _gps_pointer(self) -> float | None:
-        """The HSI course pointer (magnetic) a GPS-sourced CDI/autopilot works from, or None when it
+        """The HSI course pointer (magnetic) a GPS-sourced CDI shows, or None when it
         is slaved to the DTK (`--ap-course auto`). It is the same NAV1 CRS card the pilot turns for
         a VOR - one pointer, whichever source is selected."""
         return self.radios.nav1.obs_deg if getattr(self, "ap_course", "auto") == "manual" else None

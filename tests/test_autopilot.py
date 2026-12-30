@@ -70,15 +70,12 @@ def test_apr_and_hdg_replace_gpss():
     assert ap.lateral is Lat.HDG and not ap.gpss
 
 
-def test_apr_on_a_gps_source_flies_the_pointer_against_the_gps_needle():
+def test_apr_on_a_gps_source_flies_the_gps_course():
     """POH sec.3.5.1: on a GPS approach 'the NAV APR mode must be engaged' once on the front
-    inbound course - lateral tracking is the coupler on the GPS needle and the HSI pointer."""
+    inbound course - lateral tracking is the coupler on the GPS needle and the GPS course (F80)."""
     ap = Autopilot(); ap.press_apr()
-    c = ap.update(Nav(dtk=90.0, xtk=0.0, cdi_source="GPS"), Own(heading=200.0), 0.0,
-                  gps_course_deg=70.0)
-    assert c.heading == pytest.approx(70.0)                                  # the pointer, zero deflection
     assert ap.update(Nav(dtk=90.0, xtk=0.0, cdi_source="GPS"), Own(heading=200.0), 0.0
-                     ).heading == pytest.approx(90.0)                        # no pointer given: the DTK
+                     ).heading == pytest.approx(90.0)
 
 
 def test_disengaged_issues_no_commands():
@@ -176,7 +173,7 @@ def test_apr_gps_to_vloc_cdi_switch_keeps_the_established_wind_trim():
     ap = Autopilot()
     ap.press_ap()
     ap.press_apr()
-    kw = dict(dt=1.0, gps_course_deg=None, vloc_is_loc=True)
+    kw = dict(dt=1.0, vloc_is_loc=True)
     own = Own(heading=224.0)
     for _ in range(60):                      # fly it established, long enough to build trim
         ap.update(Nav(dtk=224.0, xtk=0.0, cdi_source="GPS", cdi_scale_nm=0.3), own, 0.0, **kw)
@@ -203,7 +200,7 @@ def test_apr_source_switch_still_resets_on_a_genuinely_large_deviation():
     ap.press_apr()
     own = Own(heading=90.0)
     ap.update(Nav(dtk=90.0, xtk=0.0, cdi_source="GPS", cdi_scale_nm=0.3), own, 0.0,
-              dt=1.0, gps_course_deg=None, vloc_is_loc=True)
+              dt=1.0, vloc_is_loc=True)
     cmd = ap.update(Nav(dtk=90.0, cdi_source="VLOC"), own, 0.0, dt=1.0,
                      vloc_course_deg=90.0, vloc_deflection=1.0, vloc_valid=True, vloc_is_loc=True)
     assert ap.stage == "INTERCEPT"
@@ -639,50 +636,6 @@ def test_gpss_turn_rate_limit_is_110_percent_of_standard_rate():
 
 
 # --------------------------------------------------------------------------- #
-# NAV flies the HSI course pointer, GPSS flies the GPS (POH sec.3.1.2 / 3.1.3)
-# --------------------------------------------------------------------------- #
-def _gps_nav_run(pointer_offset, gpss=False, n=1500):
-    """Closed loop on a 360-degree leg (magvar 0): the needle is the GPS's own deviation."""
-    import math
-    ap = Autopilot(); ap.press_nav()
-    if gpss:
-        ap.press_nav()
-    x, hdg, gs, dt = 0.0, 360.0, 110.0, 0.5             # x = nm right of the leg
-    for _ in range(n):
-        nav = Nav(dtk=360.0, xtk=x)
-        ptr = None if pointer_offset is None else (360.0 + pointer_offset) % 360.0
-        cmd = ap.update(nav, Own(heading=hdg, gs=gs), 0.0, dt=dt, gps_course_deg=ptr).heading
-        err = (cmd - hdg + 180.0) % 360.0 - 180.0
-        rate = ap._rate_frac and ap._rate_frac * 3.0 or 3.0
-        hdg = (hdg + max(-rate * dt, min(rate * dt, err))) % 360.0
-        x += gs / 3600.0 * dt * math.sin(math.radians(hdg))
-    return x
-
-
-def test_nav_on_gps_flies_the_selected_course_pointer():
-    assert abs(_gps_nav_run(0.0)) < 0.05                         # pointer on the DTK: tracks the leg
-    assert abs(_gps_nav_run(None)) < 0.05                        # slaved to the DTK: same thing
-    # a pointer left 20 deg off parks the aircraft off the leg (5 nm CDI scale here)
-    assert abs(_gps_nav_run(20.0)) > 1.0
-    assert abs(_gps_nav_run(-20.0)) > 1.0
-
-
-def test_gpss_ignores_the_course_pointer():
-    """POH sec.3.1.3: 'the autopilot will not accept any course error input from the Course
-    Pointer (HSI)'."""
-    assert abs(_gps_nav_run(20.0, gpss=True)) < 0.05
-
-
-def test_pointer_only_matters_to_nav_on_a_gps_leg():
-    ap = Autopilot(); ap.press_nav()
-    c = ap.update(Nav(dtk=90.0, xtk=0.0), Own(heading=200.0), 0.0, gps_course_deg=45.0)
-    assert c.heading == pytest.approx(45.0)                      # pointer + 0 deflection
-    ap2 = Autopilot(); ap2.press_nav()
-    c2 = ap2.update(Nav(dtk=90.0, xtk=0.0), Own(heading=200.0), 0.0)
-    assert c2.heading == pytest.approx(90.0)                     # no pointer given: the DTK
-
-
-# --------------------------------------------------------------------------- #
 # modifier knob ranges, VS capture, VS/TRIM flashing, disconnect (POH sec.3.1.4-3.1.7, 3.7, 4.2)
 # --------------------------------------------------------------------------- #
 def test_alt_knob_is_20_ft_per_detent_limited_to_360_ft_either_side_of_the_captured_altitude():
@@ -748,15 +701,14 @@ def test_nav_apr_couples_a_gps_glidepath_on_a_gps_source():
 
     def step(gs, dt=1.0, n=1):
         for _ in range(n):
-            ap.update(nav, Own(altitude=2000.0), 0.0, dt=dt, gs_deflection=gs, gs_valid=True,
-                      gps_course_deg=180.0)
+            ap.update(nav, Own(altitude=2000.0), 0.0, dt=dt, gs_deflection=gs, gs_valid=True)
     step(0.5, n=2)                                      # below the path, on the needle: arms after 1 s
     assert ap.armed_vert is Vert.GS
     step(0.05)
     assert ap.vertical is Vert.GS                       # captured at 5% GDI
     ap2 = Autopilot(); ap2.press_apr(); ap2.press_alt()
     ap2.update(Nav(dtk=180.0, xtk=0.2, cdi_source="GPS", cdi_scale_nm=0.3), Own(), 0.0, dt=2.0,
-               gs_deflection=0.5, gs_valid=True, gps_course_deg=180.0)
+               gs_deflection=0.5, gs_valid=True)
     assert ap2.armed_vert is None                       # 0.2 of 0.3 nm = 67% off the course: not within 50%
 
 

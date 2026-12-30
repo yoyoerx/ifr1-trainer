@@ -2140,6 +2140,49 @@ def test_manual_ap_course_shows_the_nav1_pointer_on_a_gps_cdi_and_auto_slaves_it
     assert w._panel(own, nav).cdi.course_deg == pytest.approx(300.0)   # the pilot's pointer, not the DTK
 
 
+def _fly_with_the_knob_at(db, monkeypatch, knob, *, loc_course=None, vloc=False, seconds=900):
+    """Tick a World with NAV engaged and the NAV1 CRS knob at ``knob``; returns (world, last frame)."""
+    w = _bare_world(db)
+    w.ap_course = "manual"
+    for rx in (w.radios.nav1, w.radios.nav2):
+        rx.manual_course = True
+    w.gns.load_flight_plan(["ALFA", "CHAR"])
+    a = db.find("ALFA")[0].pos
+    omn = db.find("OMN")[0].pos
+    nav1 = w.radios.nav1
+    monkeypatch.setattr(w.radios, "resolve", lambda *a, **k: None)
+    if vloc:
+        nav1.station_ident, nav1.station_pos, nav1.station_magvar = "OMN", destination(omn, 0.0, 40.0), 0.0
+        nav1.loc_course_deg, nav1.is_localizer = loc_course, loc_course is not None
+        w.gns.cdi_source = "VLOC"
+    w.sim = simmod.SimModel(pos=destination(omn if vloc else a, 90.0, 0.5), heading_deg=30.0,
+                            altitude_ft=6000.0, tas_kt=120.0)
+    nav1.set_obs(knob)
+    w.ap.press_nav()
+    for _ in range(int(seconds / 0.5)):
+        f = w.tick(0.5)
+    return w, f
+
+
+@pytest.mark.parametrize("knob", [0.0, 90.0, 200.0])
+def test_course_knob_does_not_steer_nav_on_a_gps_leg_or_a_localizer(db, monkeypatch, knob):
+    """User decision (F80): the knob steers only on a VOR; elsewhere it is display only."""
+    w, f = _fly_with_the_knob_at(db, monkeypatch, knob)
+    assert f.nav.cdi_source == "GPS" and abs(f.nav.xtk_nm) < 0.05
+    assert f.panel.cdi.course_deg == pytest.approx(knob)             # and the card stays where it was put
+    w, f = _fly_with_the_knob_at(db, monkeypatch, knob, vloc=True, loc_course=0.0, seconds=600)
+    assert f.nav.cdi_source == "VLOC" and f.nav1.valid and abs(f.nav1.deflection) < 0.1
+
+
+def test_course_knob_selects_the_radial_on_a_vor(db, monkeypatch):
+    ends = {}
+    for knob in (350.0, 10.0):
+        w, f = _fly_with_the_knob_at(db, monkeypatch, knob, vloc=True, seconds=600)
+        assert abs(f.nav1.deflection) < 0.15
+        ends[knob] = w.sim.state.pos.lon
+    assert ends[350.0] > ends[10.0]      # inbound on 350 is east of the station's meridian, on 010 west
+
+
 def test_ap_course_defaults_to_manual_and_is_a_cli_flag():
     assert main_mod.parse_args(["--headless", "--no-device"]).ap_course == "manual"
     assert main_mod.parse_args(["--headless", "--no-device", "--ap-course", "auto"]).ap_course == "auto"

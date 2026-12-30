@@ -149,7 +149,7 @@ class NavReceiver:
 
     @property
     def card_deg(self) -> float:
-        """The course pointer (the HSI/CDI card) - what the autopilot's NAV/APR mode flies.
+        """The course pointer (the HSI/CDI card), for display. The autopilot flies `course_deg`.
         With `manual_course` it is always the pilot's OBS setting: S-TEC POH sec.3.3.3 has the pilot
         "Set Course Pointer to FRONT INBOUND LOC course". Otherwise it follows the beam."""
         return self.obs_deg if self.manual_course else self.course_deg

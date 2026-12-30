@@ -890,6 +890,8 @@ unit) are the trainer's; the POH gives the bounds and the timeline, not the curv
 
 ### F51 — NAV flies the HSI course pointer; GPSS flies the GPS; "Set course to ###"
 
+> Superseded by F80 for what the autopilot flies. The message and the manual pointer display stand.
+
 Third step of the POH review (R11). NAV on a GPS leg used the leg's DTK directly - it behaved as
 GPSS with a different label, and the HSI course card was slaved to the DTK. Per the S-TEC 55X POH
 (4th Ed.) sec.3.1.2 NAV intercepts and tracks the course *set on the HSI* ("Set Course Pointer to
@@ -1816,3 +1818,16 @@ TAWS / TERRAIN pages, TIS / GTS traffic, weather data link, FDE/RAIM pages,
 Satellite Status page, checklists, fuel planning sensors, the instrument-panel
 self-test page, crossfill to a second unit. These are out of scope per
 `ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).
+
+### F80 - The course knob steers the autopilot only on a VOR
+
+User decision, 2026-12-29, after a flight where NAV was engaged in the air with the CRS card apparently never
+set: the aircraft settled miles off its GPS leg. This replaces F51 / F52 item 1, which had NAV and APR use the
+HSI pointer as the course datum on GPS legs and localizers (S-TEC POH sec.3.1.2, 3.3.3).
+
+* GPS source, NAV or APR: course = the leg's DTK, needle = the GPS deviation. `Autopilot.update` no longer takes
+  the pointer at all.
+* Localizer: course = `NavReceiver.course_deg`, the beam. VOR: the same property is the OBS card, so the knob
+  still selects the radial.
+* The pointer stays manual and display only; "Set course to ###" is unchanged. `--ap-course auto` only slaves
+  the displayed pointer.

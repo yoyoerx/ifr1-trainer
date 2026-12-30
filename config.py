@@ -55,7 +55,7 @@ DEFAULTS: dict[str, object] = {
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2
     "no_device": False,
     "manual": False,
-    "ap_course": "manual",  # NAV on the GPS flies the HSI course pointer ("manual") or the DTK ("auto")
+    "ap_course": "manual",  # the HSI pointer on GPS/ILS: as you set it ("manual") or slaved ("auto"); display only
     "xplane_feed": False,
     "xplane_drive": False,      # the trainer flies X-Plane's aircraft (see xplane_drive.py)
     "xplane_host": "127.0.0.1",

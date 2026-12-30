@@ -470,7 +470,6 @@ class Autopilot:
         vloc_valid: bool = False,
         gs_deflection: float = 0.0,
         gs_valid: bool = False,
-        gps_course_deg: float | None = None,
         vloc_is_loc: bool = True,
         gs_angle_deg: float = 3.0,
     ) -> Commands:
@@ -492,8 +491,7 @@ class Autopilot:
 
         self._rate_frac = None
         cmd_heading = self._lateral_command(nav_state, own, magvar, dt,
-                                            vloc_course_deg, vloc_deflection, vloc_valid,
-                                            gps_course_deg)
+                                            vloc_course_deg, vloc_deflection, vloc_valid)
         cmd_alt, cmd_vs, clear_vs = self._vertical_command(alt, gs_kt, gs_deflection)
 
         if self.vertical is Vert.VS:
@@ -675,8 +673,7 @@ class Autopilot:
         return norm360(nav_state.dtk + angle - self._drift(own))
 
     def _lateral_command(self, nav_state, own, magvar, dt,
-                         vloc_course_deg, vloc_deflection, vloc_valid,
-                         gps_course_deg=None) -> float:
+                         vloc_course_deg, vloc_deflection, vloc_valid) -> float:
         lat = self.lateral
         hdg = getattr(own, "heading_deg", 0.0)
 
@@ -700,12 +697,9 @@ class Autopilot:
                     return self._gps_track_command(nav_state, own, dt)
                 scale = getattr(nav_state, "cdi_scale_nm", None) or _DEFAULT_CDI_SCALE_NM
                 xtk = getattr(nav_state, "xtk_nm", 0.0) or 0.0
-                # POH sec.3.1.2: NAV flies the course *selected on the HSI* against the CDI needle.
-                # The needle is the GPS's deviation from its own leg; the course is the pointer, so a
-                # pointer left off the DTK leaves the aircraft parked off the leg. `None` = the pointer
-                # is slaved to the DTK (the trainer's `--ap-course auto`).
-                course = nav_state.dtk if gps_course_deg is None else norm360(gps_course_deg + magvar)
-                return self._couple(-xtk / scale, course, own, dt, soft_ok=True, src="NAV/GPS")
+                # The GPS leg's own DTK, whatever the HSI course pointer is set to (F80): the pointer
+                # is display only except on a VOR.
+                return self._couple(-xtk / scale, nav_state.dtk, own, dt, soft_ok=True, src="NAV/GPS")
 
         if lat in (Lat.APR, Lat.REV):
             cdi_source = getattr(nav_state, "cdi_source", "GPS") if nav_state is not None else "GPS"
@@ -716,11 +710,10 @@ class Autopilot:
                     return self._couple(dev, crs + magvar, own, dt, soft_ok=False, src=lat.value + "/VLOC")
             elif lat is Lat.APR and nav_state is not None and getattr(nav_state, "dtk", None) is not None:
                 # NAV APR on a GPS source (a GPS approach, POH sec.3.5.1): the same coupler, the GPS
-                # needle against the HSI pointer - APR is the higher-authority tracking, never SOFT
+                # needle against its own DTK - APR is the higher-authority tracking, never SOFT
                 scale = getattr(nav_state, "cdi_scale_nm", None) or _DEFAULT_CDI_SCALE_NM
                 xtk = getattr(nav_state, "xtk_nm", 0.0) or 0.0
-                course = nav_state.dtk if gps_course_deg is None else norm360(gps_course_deg + magvar)
-                return self._couple(-xtk / scale, course, own, dt, soft_ok=False, src="APR/GPS")
+                return self._couple(-xtk / scale, nav_state.dtk, own, dt, soft_ok=False, src="APR/GPS")
 
         return norm360(hdg)          # RDY / OFF / no valid needle: no steering (holds heading)
 

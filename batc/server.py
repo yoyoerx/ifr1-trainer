@@ -148,8 +148,6 @@ class App:
         form = p.form
         cmd = [sys.executable, str(REPO / "main.py"), "--plan", " ".join(x.ident for x in p.points),
                "--altitude", str(p.cruise_ft), "--tas", str(int(float(form["aircraft"]["tas"])))]
-        # a flight started here may be handed over in the air with the HSI course never set
-        cmd += ["--ap-course", "auto"]
         prof = winds.profile(p.legs[len(p.legs) // 2].point.pos)
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]
