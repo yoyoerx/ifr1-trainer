@@ -323,8 +323,9 @@ class PhotoPanel:
             self._pivots[name] = ((px - x + mr) * K, (py - y + mr) * K)
             if name == "tachometer":                       # its coloured arcs were lost with the glare
                 at, a = self._pivots[name], lambda v: _interp(_TACH_ART, v)
-                for v0, v1, c in ((2150, 2350, RED), (2350, 2700, GREEN)):
+                for v0, v1, c in ((2150, 2350, YELLOW), (2350, 2700, GREEN)):
                     self._arc(s, r, 139 * K, 145 * K, a(v0), a(v1), c, at=at)
+                self._tick(s, r, 122 * K, 147 * K, a(2700), 5 * K, RED, at=at)          # red line
             return s
         s.fill((*FACE, 255))
         getattr(self, f"_face_{name}", lambda *_: None)(s, r)
@@ -403,13 +404,14 @@ class PhotoPanel:
         return s
 
     def _face_tachometer(self, s, r):
-        self._arc(s, r, r * .86, r * .93, tach_angle(2150), tach_angle(2350), RED)
+        self._arc(s, r, r * .86, r * .93, tach_angle(2150), tach_angle(2350), YELLOW)
         self._arc(s, r, r * .86, r * .93, tach_angle(2350), tach_angle(2700), GREEN)
         for v in range(0, 3501, 100):
             big = v % 500 == 0
             self._tick(s, r, r * (.80 if big else .87), r * .95, tach_angle(v), r * (.035 if big else .018))
             if big:
                 self.text(s, v // 100, *self._pt(r, r * .64, tach_angle(v)), r * .18)
+        self._tick(s, r, r * .78, r * .95, tach_angle(2700), r * .03, RED)      # red line
         self.text(s, "TACHOMETER", r, r * .72, r * .10)
         self.text(s, "R.P.M.", r, r * 1.62, r * .07)
         self.text(s, "HUNDREDS", r, r * 1.73, r * .07)

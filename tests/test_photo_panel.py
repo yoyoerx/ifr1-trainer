@@ -153,3 +153,11 @@ def test_close_up_needles_turn_about_the_photographed_hub(tmp_path):
             x, y = pp.PIVOTS[name]
             assert s.get_at((x + 90, y - 2)).r > 120
             assert s.get_at((x - 90, y)).r < 60
+
+
+def test_tachometer_has_a_yellow_arc_a_green_arc_and_a_red_line():
+    """N7153W's markings: caution 2150-2350 rpm, normal to 2700, red line at 2700."""
+    p = pp.PhotoPanel((pp.MASTER_W, pp.MASTER_H), _FONT_DIR, art_dirs=())
+    s, r = p._base("tachometer")
+    at = lambda rpm: s.get_at(tuple(round(v) for v in p._pt(r, r * .90, pp.tach_angle(rpm))))[:3]
+    assert (at(2225), at(2525), at(2700)) == (pp.YELLOW, pp.GREEN, pp.RED)
