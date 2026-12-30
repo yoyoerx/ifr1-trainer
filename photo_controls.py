@@ -462,7 +462,7 @@ class PhotoControls:
                 continue
             q = pp.rect(box)
             s = hms(tm.shown(t))
-            pp.text(dst, s, q.centerx, q.centery, q.h * (.40 if len(s) < 6 else .28), (22, 24, 20),
+            pp.text(dst, s, q.centerx, q.centery, q.h * (.34 if len(s) < 6 else .25), (22, 24, 20),
                     font="DSEG7Classic-Bold.ttf")
 
     def draw_hover(self, dst, pp) -> None:
@@ -481,9 +481,14 @@ class PhotoControls:
         f1, f2 = pp.font(15), pp.font(12, "B612-Regular.ttf")
         rows = [f1.render(head, True, (240, 240, 232))] + ([f2.render(hint, True, (176, 182, 188))] if hint else [])
         box = pygame.Rect(0, 0, max(i.get_width() for i in rows) + 16, sum(i.get_height() for i in rows) + 10)
-        box.topleft = (self.pos[0] + 16, self.pos[1] + 20)
-        if box.bottom > dst.get_height():
-            box.bottom = self.pos[1] - 10
+        if self.pos[0] > 1690 * pp.k and name != "screen":     # beside the radios, not over their displays
+            box.midleft = (2392 * pp.k, self.pos[1])
+            if self._zoom is not None:
+                box.right = 1690 * pp.k
+        else:
+            box.topleft = (self.pos[0] + 16, self.pos[1] + 20)
+            if box.bottom > dst.get_height():
+                box.bottom = self.pos[1] - 10
         box.clamp_ip(dst.get_rect())
         pygame.draw.rect(dst, (18, 20, 23), box, border_radius=5)
         pygame.draw.rect(dst, (92, 98, 104), box, 1, border_radius=5)

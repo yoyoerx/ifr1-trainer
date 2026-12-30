@@ -70,6 +70,23 @@ screen. The GNS 430 is as small as the real one, so press `Z` or click its scree
 enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
 The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine and
 fuel gauges are for looks: the trainer has no engine model. There is no NAV2 or DME indicator.
+
+The mouse works its buttons and knobs. Point at one to see what it does and its value. Click a
+button, and turn a knob with the wheel. On a double knob the cap is the small knob and the ring is
+the large one (or hold Shift for the large one); click the cap to push it. A single knob also
+turns when you click its left or right half, and Shift turns it ten times as fast.
+
+- **GMA 340**: COM1/COM2 listen buttons, COM1/COM2 MIC, TEST. The other keys have nothing to act on.
+- **GNS 430**: every key, both double knobs and the COM volume. The left knob tunes COM; push it for
+  VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
+- **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL.
+- **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
+  count-up timer.
+- **Timers**: MIN and SEC set a countdown (hold to clear), STOP/START runs it; with nothing set it counts up.
+- **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
+  indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
+  changes the speed, altitude or heading to fly, because the airplane has no control for those.
+
 The photo is not in the repository: put it at `data/panels/n7153w/panel.png` (`photo_panel.py`
 lists the files), and without it the panel is drawn plain. `L` returns to this panel only in a
 session that started on it.
