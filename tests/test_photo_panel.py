@@ -155,3 +155,16 @@ def test_tachometer_arcs_and_red_line():
     at = lambda rpm: s.get_at(tuple(round(v) for v in p._pt(r, r * .90, pp.tach_angle(rpm))))[:3]
     assert (at(750), at(850), at(1950)) == (pp.FACE, pp.GREEN, pp.GREEN)
     assert (at(2075), at(2325), at(2525), at(2700)) == (pp.YELLOW, pp.YELLOW, pp.GREEN, pp.RED)
+
+
+def test_compass_shows_the_wet_compass_reading_and_the_heading_indicator_does_not(monkeypatch):
+    p = pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=())
+    seen = {}
+    monkeypatch.setattr(p, "draw_compass", lambda dst, h: seen.update(compass=h))
+    monkeypatch.setattr(p, "draw_heading", lambda dst, h: seen.update(dg=h))
+    sp = dataclasses.replace(SP, heading_deg=90.0, compass_deg=64.0)
+    kw = dict(nav_head=None, radios=None, markers=None, baro_inhg=29.92, t=0.0)
+    p.draw(pygame.Surface(SIZE), sixpack=sp, **kw)
+    assert seen == {"compass": 64.0, "dg": 90.0}
+    p.draw(pygame.Surface(SIZE), sixpack=dataclasses.replace(sp, compass_deg=None), **kw)
+    assert seen["compass"] == 90.0

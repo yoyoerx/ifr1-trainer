@@ -188,6 +188,12 @@ class WmmModel:
         bx, by, _bz = self.field(lat, lon, alt_km, decimal_year() if year is None else year)
         return math.degrees(math.atan2(by, bx))
 
+    def inclination(self, lat: float, lon: float, *, alt_km: float = 0.0,
+                    year: float | None = None) -> float:
+        """Magnetic dip (deg, + = the field points down) at a geodetic position."""
+        bx, by, bz = self.field(lat, lon, alt_km, decimal_year() if year is None else year)
+        return math.degrees(math.atan2(bz, math.hypot(bx, by)))
+
 
 @lru_cache(maxsize=1)
 def load_default() -> "WmmModel | None":
@@ -204,3 +210,12 @@ def declination(lat: float, lon: float, *, alt_ft: float = 0.0,
     if model is None:
         return None
     return model.declination(lat, lon, alt_km=alt_ft * 0.0003048, year=year)
+
+
+def inclination(lat: float, lon: float, *, alt_ft: float = 0.0,
+                year: float | None = None) -> float | None:
+    """Magnetic dip on the bundled model. ``None`` if the file is absent."""
+    model = load_default()
+    if model is None:
+        return None
+    return model.inclination(lat, lon, alt_km=alt_ft * 0.0003048, year=year)

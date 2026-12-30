@@ -846,6 +846,7 @@ def _bare_world(db, *, gns2=None):
     w.feed = None
     w.feed_live = False
     w.magvar = 0.0
+    w.mag_dip, w.compass = 66.0, main_mod.instr.WetCompass()
     w.t = 0.0
     import scoring
     w.score = scoring.ScoreTracker()

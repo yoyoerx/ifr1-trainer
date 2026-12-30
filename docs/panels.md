@@ -58,6 +58,14 @@ enlarged over the engine gauges. The top bar shows the autopilot, which the airp
 The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine and
 fuel gauges are for looks: the trainer has no engine model. There is no NAV2 or DME indicator.
 
+The magnetic compass has the errors of a real one, sized by the magnetic dip where you are:
+
+- **Turning**: a turn away from north first shows a turn the other way, then lags. A turn away from south leads.
+  Around 40° north at standard rate, roll out about 30° early for north and about 30° late for south.
+- **Speed changes** on east or west: speeding up shows a turn to the north, slowing down a turn to the south.
+
+It settles a few seconds after the wings are level and the speed is steady. The heading indicator does not drift.
+
 ### Mouse
 
 The mouse works its buttons and knobs. Point at one to see what it does and its value. Click a

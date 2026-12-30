@@ -82,6 +82,7 @@ import os
 import sys
 import threading
 import time
+from dataclasses import replace
 
 from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway
 
@@ -316,6 +317,17 @@ def _local_magvar(db, pos):
     return getattr(navs[0], "magvar_deg", 0.0) if navs else 0.0
 
 
+def _local_dip(pos) -> float:
+    """Magnetic dip at ownship, for the wet compass. 66 deg, about the middle
+    of the lower 48, if the WMM file is missing."""
+    try:
+        import wmm
+        d = wmm.inclination(pos.lat, pos.lon)
+        return 66.0 if d is None else d
+    except Exception:                         # noqa: BLE001 - WMM is best-effort
+        return 66.0
+
+
 class Frame:
     """One tick's output - everything render needs."""
 
@@ -392,6 +404,8 @@ class World:
         self.ap.alt_preselect = cfg.altitude
         self.ap.heading_bug = round(hdg)
         self.magvar = _local_magvar(self.db, start)
+        self.mag_dip = _local_dip(start)
+        self.compass = instr.WetCompass()
         self.gps_follow = cfg.gps_follow
         # Display only (F80): "manual" = the HSI pointer is what the pilot set and the 530 says "Set
         # course to ###" (Pilot's Guide p.175); "auto" slaves the pointer to the DTK / beam.
@@ -552,7 +566,7 @@ class World:
             own_i = instr.Ownship(st.pos, st.track_deg, st.heading_deg, st.gs_kt,
                                   st.altitude_ft, self.magvar)
             panel = self._panel(own_i, nav)
-            sp = instr.six_pack(st, self.magvar)
+            sp = self._six_pack(st, dt)
             self.score.sample(nav, st, panel, nav_head=n1,
                               alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
@@ -598,10 +612,14 @@ class World:
         own_i = instr.Ownship(st.pos, st.track_deg, st.heading_deg, st.gs_kt,
                               st.altitude_ft, self.magvar)
         panel = self._panel(own_i, nav)
-        sp = instr.six_pack(st, self.magvar)
+        sp = self._six_pack(st, dt)
         self.score.sample(nav, st, panel, nav_head=n1,
                           alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
+
+    def _six_pack(self, st, dt: float):
+        sp = instr.six_pack(st, self.magvar)
+        return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
 
     def _check_ground_contact(self) -> None:
         """Freeze the sim the instant altitude reaches the ground: LANDED if
@@ -1167,6 +1185,7 @@ def run(cfg: Config) -> int:
             nearby = _nearby(w.db, fr.own.pos, ui["map_range"])
             if not w.feed_live:                # feed supplies its own magvar
                 w.magvar = _local_magvar(w.db, fr.own.pos)
+            w.mag_dip = _local_dip(fr.own.pos)
             last_pos = fr.own.pos
 
         mname = w._last_mode.name if w._last_mode is not None else ""

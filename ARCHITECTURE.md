@@ -81,11 +81,11 @@ driving X-Plane.
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
 | `ident_audio.py` | Plays the NAV idents `radios.py` keys, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
-| `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`. Pure. |
+| `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, and the wet compass (`WetCompass`). Pure. |
 | `sim_model.py` | Point-mass aircraft: turns, climb, wind, IAS hold. |
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
-| `wmm.py` | World Magnetic Model 2025, for variation at the aircraft. |
+| `wmm.py` | World Magnetic Model 2025, for variation and dip at the aircraft. |
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
@@ -152,6 +152,8 @@ driving X-Plane.
   a VOR (F80).
 - **`instruments.py`** feeds the NAV1 head from the GPS or the receiver, following the CDI key (F33). With `--dual`,
   NAV2 follows the second unit the same way.
+- **`instruments.WetCompass`** keeps state from tick to tick (`World.compass`). `World._six_pack` fills
+  `SixPack.compass_deg`; every other heading readout stays exact.
 - **`navdata.load()`** pickles the parsed database next to the CIFP file. Raise `_CACHE_SCHEMA` when a model class
   changes.
 - **`ident_audio.py`** runs on real time, never the warped session clock.

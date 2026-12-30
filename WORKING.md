@@ -62,6 +62,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-30** — The `n7153w` magnetic compass has turning and acceleration errors (`instruments.WetCompass`).
 - **2026-12-30** — F83: ENT in a window over the Charts page no longer opens a chart. New keys: `F` swaps COM1
   (`Shift`: COM2) and `W` swaps NAV1 (`Shift`: NAV2).
 - **2026-12-30** — F82: `Enter` works on every GNS page from the keyboard.

@@ -721,7 +721,8 @@ class PhotoPanel:
         self.draw_turn(dst, g("turn_rate_dps"), g("slip_skid"))
         self.draw_nav(dst, nav_head)
         self.draw_clock(dst)
-        self.draw_compass(dst, g("heading_deg"))
+        wet = getattr(sixpack, "compass_deg", None)
+        self.draw_compass(dst, g("heading_deg") if wet is None else wet)
         self.draw_tachometer(dst, rpm_estimate(ias, vs))
         self.draw_egt(dst)
         for cut, pos in self._knobs:
