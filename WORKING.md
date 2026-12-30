@@ -62,6 +62,9 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-30** — `n7153w`: the wheel on the VSI sets the vertical speed, and the turn coordinator's L, R and airplane fly
+  2-minute turns by hand. F84: VS can be engaged at the selected altitude.
+- **2026-12-30** — `n7153w`: photo Hobbs meter and digits; the hour meters are saved during the flight.
 - **2026-12-30** — `n7153w`: working true-airspeed ring, adjustable miniature airplane, hour meters that run, and fuel/oil
   pointers that pivot.
 - **2026-12-30** — The `n7153w` magnetic compass has turning and acceleration errors (`instruments.WetCompass`).

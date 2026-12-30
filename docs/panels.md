@@ -94,6 +94,13 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
   indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
   changes the speed, altitude or heading to fly, because the airplane has no control for those.
+- **Vertical speed indicator**: the wheel sets the autopilot's vertical speed, 100 fpm a notch (500 with Shift). If the
+  autopilot is steering but not in VS, the first notch engages VS from the rate being flown. With the autopilot off it
+  sets the rate you fly by hand; back to zero, or a new altitude on the altimeter, ends it.
+- **Turn coordinator**: click **L** or **R** for a standard-rate (2-minute, 3° a second) turn, and the airplane in the
+  middle to level the wings. The turn goes on until you stop it, for practicing timed turns. You are flying it by hand,
+  so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
+  follows the plan again.
 
 ### Artwork
 

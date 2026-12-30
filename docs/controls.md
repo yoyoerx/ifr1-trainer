@@ -75,7 +75,7 @@ frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `sta
 |---|---|
 | `Esc` | Quit |
 | `←` / `→` | Manual heading −5° / +5° |
-| `↑` / `↓` | Target altitude +500 / −500 ft |
+| `↑` / `↓` | Target altitude +500 / −500 ft (ends a vertical speed flown by hand) |
 | `,` / `.` | IAS set-point −5 / +5 kt |
 | `1` `2` `3` `4` | [Time warp](#time-warp): 1x / 5x / 10x / 20x |
 | `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |

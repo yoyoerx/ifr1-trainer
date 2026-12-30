@@ -6,6 +6,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 import pygame
 import pytest
 
+import autopilot
 import main as main_mod
 import navdata
 import photo_controls as pc
@@ -371,3 +372,87 @@ def test_hours_are_saved_during_the_flight(rig, tmp_path):
     again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, open_chart=None, turn_obs=None)
     assert again.hobbs_hours == pytest.approx(pp.HOBBS_HOURS + .2, abs=1e-3)
     assert [f.name for f in tmp_path.iterdir()] == ["hours.json"]
+
+
+def fly(w, seconds, dt=0.1):
+    for _ in range(round(seconds / dt)):
+        w.tick(dt)
+
+
+def test_vsi_sets_the_autopilots_vertical_speed(rig, monkeypatch):
+    c, w, ui = rig
+    fly(w, 1)
+    w.ap.press_hdg()
+    w.ap.press_alt()
+    w.ap.set_preselect(round(w.sim.altitude))              # sitting on the selected altitude
+    fly(w, 1)
+    assert "not engaged" in c.describe("vs")[0]
+    alt = w.sim.altitude
+    roll(c, "vs", 5, monkeypatch)
+    fly(w, 60)
+    assert w.ap.vertical is autopilot.Vert.VS and w.ap.vs_target == 500
+    assert w.sim.altitude == pytest.approx(alt + 500, abs=20) and "+500" in c.describe("vs")[0]
+    roll(c, "vs", -8, monkeypatch)
+    assert w.ap.vs_target == -300
+    w.ap.set_preselect(alt + 200)
+    fly(w, 90)
+    assert w.ap.vertical is autopilot.Vert.ALT and w.sim.altitude == pytest.approx(alt + 200, abs=5)
+
+
+def test_vsi_by_hand_and_the_altitude_dial_ends_it(rig, monkeypatch):
+    c, w, ui = rig
+    fly(w, 1)
+    alt = w.sim.altitude
+    roll(c, "vs", -5, monkeypatch)
+    fly(w, 60)
+    assert not w.ap.engaged and w.sim.altitude == pytest.approx(alt - 500, abs=20)
+    roll(c, "vs", 5, monkeypatch)                          # back to zero: level here
+    here = w.sim.altitude
+    fly(w, 30)
+    assert w.sim.altitude == pytest.approx(here, abs=1)
+    roll(c, "vs", 5, monkeypatch)
+    roll(c, "alt", 1, monkeypatch)
+    fly(w, 60)
+    assert w.sim.altitude == pytest.approx(w.sim.target_altitude)
+
+
+def test_turn_coordinator_flies_two_minute_turns(rig):
+    c, w, ui = rig
+    fly(w, 1)
+    assert w.gps_follow
+    h = w.sim.heading
+    press(c, "turn:r")
+    fly(w, 30)
+    assert not w.gps_follow and (w.sim.heading - h) % 360 == pytest.approx(90, abs=1)
+    assert w.sim.state.turn_rate_dps == pytest.approx(3)
+    fly(w, 150)                                            # goes on past a full circle
+    assert w.sim.state.turn_rate_dps == pytest.approx(3)
+    press(c, "turn:level")
+    h = w.sim.heading
+    fly(w, 10)
+    assert w.sim.heading == pytest.approx(h) and w.sim.state.turn_rate_dps == 0
+    press(c, "turn:l")
+    fly(w, 60)
+    assert (h - w.sim.heading) % 360 == pytest.approx(180, abs=1)
+    w.steer_by(5)                                          # steering ends it, 5 deg right of here
+    h = w.sim.heading
+    fly(w, 10)
+    assert (w.sim.heading - h) % 360 == pytest.approx(5, abs=.5)
+
+
+def test_turning_by_hand_disconnects_the_autopilot_but_keeps_the_climb(rig, monkeypatch):
+    c, w, ui = rig
+    fly(w, 1)
+    w.ap.press_hdg()
+    fly(w, 1)
+    roll(c, "vs", 5, monkeypatch)
+    fly(w, 1)
+    assert "autopilot" in c.describe("turn:l")[1]
+    press(c, "turn:l")
+    alt = w.sim.altitude
+    fly(w, 60)
+    assert not w.ap.roll_engaged and w.sim.state.turn_rate_dps == pytest.approx(-3)
+    assert w.sim.altitude == pytest.approx(alt + 500, abs=20)
+    w.ap.press_hdg()                                       # and the autopilot takes it back
+    fly(w, 1)
+    assert not w.hand_turn

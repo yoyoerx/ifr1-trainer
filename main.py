@@ -413,6 +413,7 @@ class World:
         for rx in (self.radios.nav1, self.radios.nav2):
             rx.manual_course = self.ap_course == "manual"
         self.manual_heading = self.sim.heading
+        self.hand_turn = 0                    # -1 / +1: a standard-rate turn flown by hand, until levelled
         self.show_msg = False                 # Message page visible (MSG key / M)
         self.baro_inhg = 29.92                # altimeter setting (COM2 shift knob)
         import scoring
@@ -523,6 +524,7 @@ class World:
         self.sim.altitude = st.altitude_ft
         self.sim.tas = max(st.tas_kt, 1.0)
         self.manual_heading = st.heading_deg
+        self.hand_turn = 0
         # track the live speed so the set-point does not jump on a feed dropout
         self.ias_target = round(simmod.ias_from_tas(self.sim.tas, self.sim.altitude))
         if self._ias_managed:                  # keep the sim's IAS hold in step
@@ -534,6 +536,30 @@ class World:
         self.ias_target = _clamp(round(ias_kt), _IAS_MIN, _IAS_MAX)
         self._ias_managed = True
         self.sim.command(ias=self.ias_target)
+
+    def turn_by_hand(self, way: int) -> None:
+        """Roll into a standard-rate (2-minute) turn left (-1) or right (+1) that goes on until the
+        wings are levelled (0). It is the pilot flying, so the autopilot lets go and the flight plan is
+        not followed; the climb, descent or altitude being flown stays."""
+        if self.feed_live:                     # X-Plane is flying the aircraft
+            return
+        if self.ap.roll_engaged:
+            self.ap.disconnect()
+        self.gps_follow = False
+        self.hand_turn, self.manual_heading = way, self.sim.heading
+
+    def steer_by(self, deg: float) -> None:
+        """Move the heading flown by hand; ends a turn begun with `turn_by_hand`."""
+        self.hand_turn = 0
+        self.manual_heading = (self.manual_heading + deg) % 360
+
+    def vs_by_hand(self, fpm: float) -> None:
+        """Climb or descend at a set rate with the autopilot off; 0 levels off here."""
+        fpm = _clamp(fpm, -_HAND_VS_MAX, _HAND_VS_MAX)
+        if fpm:
+            self.sim.command(vs=fpm)
+        else:
+            self.sim.command(altitude=self.sim.altitude, clear_vs=True)
 
     def tick(self, dt: float) -> Frame:
         self.t += dt
@@ -588,6 +614,8 @@ class World:
         gp = self.gns.glidepath(st.altitude_ft) if hasattr(self.gns, "glidepath") else None
         gp_live = bool(gp is not None and gp.valid and getattr(nav, "cdi_source", "GPS") == "GPS")
         gp_dev = gp.vdev if gp is not None else 0.0
+        if self.ap.roll_engaged or self.gps_follow:
+            self.hand_turn = 0
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
             cmd = self.ap.update(
                 nav, st, self.magvar, dt=dt,
@@ -602,6 +630,9 @@ class World:
         elif self.gps_follow:
             self.sim.command(turn_rate=_STD_RATE_DPS)
             self.sim.follow_leg(nav)
+        elif self.hand_turn:                     # always 90 deg ahead, so it never rolls out by itself
+            self.manual_heading = self.sim.heading
+            self.sim.command(heading=self.sim.heading + 90 * self.hand_turn, turn_rate=_STD_RATE_DPS)
         else:
             self.sim.command(heading=self.manual_heading, turn_rate=_STD_RATE_DPS)
 
@@ -827,6 +858,7 @@ _BARO_MIN, _BARO_MAX = 28.00, 31.00
 _SHIFT_FN = {"COM1": "HDG BUG", "COM2": "BARO", "NAV1": "CRS1",
              "NAV2": "CRS2", "XPDR": "XPDR MODE", "AP": "IAS"}
 _IAS_MIN, _IAS_MAX = 40.0, 350.0
+_HAND_VS_MAX = 1600.0      # fpm, as the autopilot's limit
 _IAS_STEP_KT = 5.0
 
 
@@ -1649,13 +1681,13 @@ def _on_key(e, w: World, ui: dict) -> None:
             _open_selected_chart(w, g)          # file I/O, so not in gpsnav (as in route_event)
         g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     elif k == pygame.K_LEFT:
-        w.manual_heading = (w.manual_heading - 5) % 360
+        w.steer_by(-5)
     elif k == pygame.K_RIGHT:
-        w.manual_heading = (w.manual_heading + 5) % 360
+        w.steer_by(5)
     elif k == pygame.K_UP:
-        w.sim.command(altitude=w.sim.altitude + 500)
+        w.sim.command(altitude=w.sim.altitude + 500, clear_vs=True)
     elif k == pygame.K_DOWN:
-        w.sim.command(altitude=w.sim.altitude - 500)
+        w.sim.command(altitude=w.sim.altitude - 500, clear_vs=True)
     elif k == pygame.K_COMMA:
         w.set_ias_target(w.ias_target - _IAS_STEP_KT)
     elif k == pygame.K_PERIOD:

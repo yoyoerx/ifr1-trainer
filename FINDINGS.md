@@ -1863,6 +1863,12 @@ Added with it: keyboard flip-flops, `F` for COM1 (`Shift` for COM2) and `W` for 
 
 ---
 
+### F84 - VS could not be engaged while sitting on the selected altitude
+
+Found 2026-12-30 while putting VS on the `n7153w` vertical speed indicator. The altitude selector captured whenever the
+aircraft was within the capture band, so VS pressed at the selected altitude fell back to ALT on the next frame. It now
+captures only while the vertical speed is closing on the selected altitude (`Autopilot.update`).
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.

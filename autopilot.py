@@ -496,7 +496,8 @@ class Autopilot:
 
         if self.vertical is Vert.VS:
             band = max(60.0, abs(getattr(own, "vs_fpm", 0.0)) / 9.0)
-            if abs(alt - self.alt_preselect) <= band:
+            to_go = self.alt_preselect - alt
+            if abs(to_go) <= band and to_go * self.vs_target > 0:      # closing on it, not just leaving it
                 self.vertical = Vert.ALT
                 self.alt_hold_ft = self.alt_preselect
                 self._alt_captured = self.alt_preselect

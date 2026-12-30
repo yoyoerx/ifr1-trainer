@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pygame
 
+import autopilot
 import photo_panel
 from ifr1 import LONG_PRESS_S, Event, Mode
 
@@ -72,6 +73,9 @@ CONTROLS = {
     # flight instruments: the knob, or the dial itself for the trainer's own set-points
     "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "hdgbug": ("c", 1313, 569, 30),
     "tas": ("c", 568, 547, 36), "bar": ("c", 931, 560, 38),
+    "vs": ("c", 177, 979, 133),
+    # the turn coordinator: its letters and its airplane
+    "turn:l": ("c", 409, 1237, 36), "turn:r": ("c", 607, 1237, 36), "turn:level": ("c", 507, 1165, 52),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -313,6 +317,8 @@ class PhotoControls:
         elif unit in ("t0", "t1", "t2"):
             tm = self.timers[int(unit[1])]
             tm.go(w.t) if key == "go" else tm.add(60 if key == "min" else 1)
+        elif unit == "turn":
+            w.turn_by_hand({"l": -1, "r": 1, "level": 0}[key])
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
             x = CONTROLS[name][1]
             self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
@@ -360,14 +366,22 @@ class PhotoControls:
             if w.ap.roll_engaged:
                 w.ap.turn_heading_bug(n * big)
             elif not w.gps_follow:
-                w.manual_heading = (w.manual_heading + n * big) % 360
+                w.steer_by(n * big)
         elif name == "alt":
             step = n * (500 if fast else 100)
             if w.ap.roll_engaged:
                 w.ap.set_preselect(max(0.0, w.ap.alt_preselect + step))
             else:
                 base = w.sim.target_altitude
-                w.sim.command(altitude=max(0.0, round(base / 100) * 100 + step))
+                w.sim.command(altitude=max(0.0, round(base / 100) * 100 + step), clear_vs=True)
+        elif name == "vs":
+            if not w.ap.roll_engaged:          # by hand, like the heading and altitude dials
+                now = w.sim.target_vs
+                w.vs_by_hand(round((w.sim.state.vs_fpm if now is None else now) / 100) * 100 + 100 * n * (5 if fast else 1))
+            else:
+                if w.ap.vertical is not autopilot.Vert.VS:
+                    w.ap.press_vs()            # from the rate being flown, as its VS button does
+                w.ap.turn_vs_knob(n * (5 if fast else 1))
         elif name == "ias":
             w.set_ias_target(w.ias_target + n * (2 * self._ias_step if fast else self._ias_step))
 
@@ -518,6 +532,19 @@ class PhotoControls:
             if w.ap.roll_engaged:
                 return f"Autopilot altitude {w.ap.alt_preselect:.0f} ft", f"{turn}   Shift: 500 ft"
             return f"Fly to {w.sim.target_altitude:.0f} ft", f"{turn}   Shift: 500 ft"
+        if name == "vs":
+            hint = f"{turn}   Shift: 500 fpm"
+            if not w.ap.roll_engaged:
+                v = w.sim.target_vs
+                return "Vertical speed by hand" + (f" {v:+.0f} fpm" if v else ""), hint
+            if w.ap.vertical is not autopilot.Vert.VS:
+                return "Autopilot vertical speed: not engaged", f"{turn}: engage VS"
+            return f"Autopilot vertical speed {w.ap.vs_target:+.0f} fpm", hint
+        if unit == "turn":
+            off = "disconnects the autopilot" if w.ap.roll_engaged else "stops following the plan" if w.gps_follow else ""
+            if key == "level":
+                return "Wings level", off
+            return f"2-minute turn {'left' if key == 'l' else 'right'}", off or "click the airplane to level the wings"
         if name == "ias":
             return f"Airspeed target {w.ias_target:.0f} kt", f"{turn}   Shift: x2"
         return name, ""
