@@ -66,12 +66,13 @@ CONTROLS = {
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
+_LED = ((70, 255, 90), (255, 58, 44), (255, 160, 40))      # each display glows in its own window's colour
 _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1": (2065, 214), "nav2": (2118, 214),
             "dme": (2172, 214), "adf": (2225, 214), "mic1": (1885, 259), "mic2": (1938, 259), "mic3": (1990, 259),
             "com12": (2065, 259)}
 _XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
 # controls that do something else when held (or right-clicked)
-_HOLD = {"gns:CLR", "gns:comswap", *(f"t{i}:{b}" for i in range(3) for b in ("min", "sec"))}
+_HOLD = {"gns:CLR", "gns:comswap", "t0:go", "t1:go", "t2:go"}
 _GNS_NAME = {"DCT": "Direct-To", "MNU": "MENU", "CLR": "CLR", "ENT": "ENT", "CDI": "CDI (GPS / VLOC)",
              "OBS": "OBS / SUSP", "MSG": "MSG", "FPL": "FPL", "PROC": "PROC"}
 
@@ -82,37 +83,24 @@ def hms(sec: float) -> str:
 
 
 class Timer:
-    """A MIN / SEC / STOP-START timer: counts down from a set time, or up from
-    zero when none is set. Times are session seconds, so time warp applies."""
+    """Counts up from zero, for timing fuel tank changes. Times are session
+    seconds, so time warp applies."""
 
     def __init__(self):
-        self.set_s = 0
         self.base = 0.0
         self.since: float | None = None
 
     def elapsed(self, t: float) -> float:
         return self.base + (t - self.since if self.since is not None else 0.0)
 
-    def add(self, sec: int) -> None:
-        if self.since is None:
-            self.base, self.set_s = 0.0, (self.set_s + sec) % 6000
-
     def go(self, t: float) -> None:
         if self.since is None:
             self.since = t
         else:
-            self.base = 0.0 if self.ringing(t) else self.elapsed(t)
-            self.since = None
+            self.base, self.since = self.elapsed(t), None
 
     def clear(self) -> None:
         self.__init__()
-
-    def ringing(self, t: float) -> bool:
-        return bool(self.set_s and self.since is not None and self.elapsed(t) >= self.set_s)
-
-    def shown(self, t: float) -> float:
-        # round a countdown up, so a fresh 5:00 reads 5:00 for its first second
-        return max(0, math.ceil(self.set_s - self.elapsed(t) - 1e-6)) if self.set_s else self.elapsed(t)
 
 
 class PhotoControls:
@@ -246,7 +234,7 @@ class PhotoControls:
             self._xpdr(key)
         elif unit in ("t0", "t1", "t2"):
             tm = self.timers[int(unit[1])]
-            tm.go(w.t) if key == "go" else tm.add(60 if key == "min" else 1)
+            tm.go(w.t) if key == "go" else tm.clear()      # MIN and SEC together reset the real one
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
             x = CONTROLS[name][1]
             self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
@@ -278,8 +266,6 @@ class PhotoControls:
         elif name in ("gns:comvol", "sl:vol"):
             if self._audio is not None:
                 self._audio.turn_volume("com1" if name == "gns:comvol" else "com2", n * (2 if fast else 1))
-        elif name[0] == "t" and name[-3:] in ("min", "sec"):
-            self.timers[int(name[1])].add(n * (60 if name.endswith("min") else 1) * big)
         elif name == "baro":
             w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
         elif name == "obs":
@@ -414,9 +400,8 @@ class PhotoControls:
         if unit in ("t0", "t1", "t2"):
             n = f"Timer {int(unit[1]) + 1}: "
             if key == "go":
-                return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), \
-                    "counts down from a set time, or up from zero"
-            return n + ("minutes" if key == "min" else "seconds"), "click or wheel: set   hold: clear"
+                return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), "hold: reset"
+            return n + "reset to zero", ""
         turn = "wheel or click left/right"
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
@@ -457,13 +442,14 @@ class PhotoControls:
                 q.h = max(2, q.h)
                 pygame.draw.rect(dst, (150, 255, 120), q, border_radius=1)
         t = self.w.t
-        for tm, box in zip(self.timers, LCDS):
-            if tm.ringing(t) and self._clock() % .6 < .3:
-                continue
+        for tm, box, col in zip(self.timers, LCDS, _LED):
             q = pp.rect(box)
-            s = hms(tm.shown(t))
-            pp.text(dst, s, q.centerx, q.centery, q.h * (.34 if len(s) < 6 else .25), (22, 24, 20),
-                    font="DSEG7Classic-Bold.ttf")
+            pygame.draw.rect(dst, (12, 11, 11), q, border_radius=max(1, round(4 * pp.k)))
+            s = hms(tm.elapsed(t))
+            px = q.h * (.34 if len(s) < 6 else .25)
+            off = tuple(12 + round(v * .10) for v in col)                 # the unlit segments show faintly
+            for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), off), (s, col)):
+                pp.text(dst, txt, q.centerx, q.centery, px, c, font="DSEG7Classic-Bold.ttf")
 
     def draw_hover(self, dst, pp) -> None:
         name = self.hover

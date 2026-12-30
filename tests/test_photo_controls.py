@@ -209,25 +209,29 @@ def test_instrument_knobs(rig, monkeypatch):
     assert (w.manual_heading - h) % 360 == pytest.approx(1)
 
 
-def test_timers_count_up_down_and_clear(rig):
+def test_timers_count_up_stop_and_reset(rig):
     c, w, _ = rig
     w.t = 50.0
     press(c, "t1:go")
-    w.t = 125.0
-    assert pc.hms(c.timers[1].shown(w.t)) == "01:15"
+    w.t = 50.0 + 30 * 60 + 5
+    shown = lambda i: pc.hms(c.timers[i].elapsed(w.t))
+    assert (shown(0), shown(1)) == ("00:00", "30:05")
     press(c, "t1:go")
-    w.t = 500.0
-    assert c.timers[1].shown(w.t) == pytest.approx(75)
-    press(c, "t0:min")
-    press(c, "t0:sec")
-    press(c, "t0:go")
-    assert pc.hms(c.timers[0].shown(w.t)) == "01:01"
-    w.t += 61
-    assert c.timers[0].ringing(w.t) and c.timers[0].shown(w.t) == 0
-    press(c, "t0:go")                          # silences it, set to run again
-    assert c.timers[0].shown(w.t) == 61 and not c.timers[0].ringing(w.t)
-    press(c, "t0:min", button=3)
-    assert c.timers[0].shown(w.t) == 0
+    w.t += 500
+    assert shown(1) == "30:05"                 # stopped
+    press(c, "t1:go")
+    w.t += 10
+    assert shown(1) == "30:15"                 # and carries on
+    press(c, "t1:go", up=False)                # holding STOP/START resets
+    c._clock.now += 1
+    c.tick()
+    w.t += 10
+    assert shown(1) == "00:00"
+    press(c, "t2:go")
+    w.t += 7
+    press(c, "t2:sec")                         # as MIN and SEC together do
+    w.t += 7
+    assert shown(2) == "00:00"
 
 
 def test_audio_panel_picks_what_is_heard_and_sent(rig, monkeypatch):
