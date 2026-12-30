@@ -721,11 +721,11 @@ class PhotoPanel:
         pygame.draw.rect(s, ORANGE, q)
         self.text(s, label, x, y, r * .11, (30, 12, 6))
 
-    def _drums(self, dst, cells, positions, dark, shift=(0, 0), K=None, ink=(226, 226, 214)):
-        """Number drums; the last ``dark`` of them are black with light digits."""
+    def _drums(self, dst, cells, positions, black_ones, shift=(0, 0), K=None, ink=(226, 226, 214)):
+        """Number drums; those in ``black_ones`` are black with light digits, the others the reverse."""
         K = K or self.k
         for i, ((x, y, w, h), pos) in enumerate(zip(cells, positions)):
-            black = i >= len(cells) - dark
+            black = i in black_ones
             c = pygame.Surface((max(3, round(w * K)), max(4, round(h * K))))
             W, H = c.get_size()
             for j in range(H):                             # round, so lit across the middle
@@ -744,7 +744,7 @@ class PhotoPanel:
             return
         s = pygame.Surface((q.w * _SS, q.h * _SS))
         s.fill((25, 26, 27))
-        self._drums(s, HOBBS_DRUMS, pos, 5, (2523, 1194), self.k * _SS)
+        self._drums(s, HOBBS_DRUMS, pos, range(4), (2523, 1194), self.k * _SS)
         self._hobbs = (pos, pygame.transform.smoothscale(s, q.size))
         dst.blit(self._hobbs[1], q)
 
@@ -753,7 +753,7 @@ class PhotoPanel:
         if self._tach_face is None or self._tach_face[0] != pos:
             s, r = self._base("tachometer")
             x, y, mr = DIALS["tachometer"]
-            self._drums(s, TACH_DRUMS, pos, 2, (x - mr, y - mr), self.k * _SS)
+            self._drums(s, TACH_DRUMS, pos, (4, 5), (x - mr, y - mr), self.k * _SS)
             self._tach_face = (pos, s)
         s, r = self._tach_face[1].copy(), self._r("tachometer")
         at = self._pivots.get("tachometer")
