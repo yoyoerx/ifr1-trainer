@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import main  # noqa: E402
 import xplane_drive as xd  # noqa: E402
 import xplane_feed as xf  # noqa: E402
+from navdata.model import Airport, Runway  # noqa: E402
 from navmath import Point  # noqa: E402
 from radios import RadioStack  # noqa: E402
 from sim_model import Ownship, SimModel  # noqa: E402
@@ -205,4 +206,18 @@ def test_f12_refuses_without_a_position_or_on_the_ground(xp, state):
     w = _handover_world(xp, state)
     w.toggle_xplane_drive()
     assert not w.driving_xplane
+    w.xp_drive.close()
+
+
+@pytest.mark.parametrize("on_runway", [True, False])
+def test_touchdown_on_a_runway_hands_the_aircraft_back_for_the_rollout(xp, on_runway):
+    w = _handover_world(xp, _feed(110.0))
+    w.toggle_xplane_drive()
+    end = Point(OWN.pos.lat, OWN.pos.lon) if on_runway else Point(OWN.pos.lat + 0.05, OWN.pos.lon)
+    apt = Airport("KAAA", OWN.pos, elev_ft=300)
+    apt.runways["RW09"] = Runway("RW09", end, 90.0, length_ft=5000, width_ft=100)
+    w.db = SimpleNamespace(nearest_airports=lambda pos, n, max_nm: [apt])
+    w.sim.altitude = 299.0
+    w._check_ground_contact()
+    assert w.driving_xplane is not on_runway and w.paused is not on_runway
     w.xp_drive.close()

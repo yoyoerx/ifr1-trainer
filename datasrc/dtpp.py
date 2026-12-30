@@ -184,7 +184,9 @@ def fetch_and_cache_metafile(root: Path, cycle: Cycle, *, get=None, force: bool 
     path = _metafile_path(root, cycle)
     if force or not path.exists():
         blob = (get or _http_get)(metafile_url(cycle))
-        path.write_bytes(blob)
+        tmp = path.with_name(path.name + ".tmp")     # a running trainer must never see half a file
+        tmp.write_bytes(blob)
+        tmp.replace(path)
         idx = _index_cache_path(root, cycle)
         if idx.exists():
             idx.unlink()

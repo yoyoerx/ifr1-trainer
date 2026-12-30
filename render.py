@@ -565,9 +565,10 @@ class Renderer:
         ident = idents[ai]
         charts = self._dtpp_charts_for(ident)
         if not charts:
-            self._t(f"no charts cached for {ident}", rect.x, y, font=self.f_sm, color=DIM)
-            self._t("datasrc.dtpp update-index", rect.x, y + 16,
-                   font=self.f_sm, color=DIM)
+            self._t(f"no charts for {ident}", rect.x, y, font=self.f_sm, color=DIM)
+            if self._dtpp_index is None:
+                self._stack_hit["plate:load"] = self._t(
+                    "[ download chart list ]", rect.x, y + 16, font=self.f_sm, color=AMBER)
             return
         ci = max(0, min(len(charts) - 1, getattr(gns, "chart_sel", 0)))
         if len(charts) > 1:                         # multiple plates for this airport
@@ -1940,14 +1941,15 @@ class Renderer:
 
     def _dtpp_charts_for(self, ident: str) -> list:
         """Charts for one airport from the cached d-TPP index (see
-        `datasrc.dtpp`), loaded once and held for the Renderer's lifetime."""
+        `datasrc.dtpp`), loaded once and held. A missing index is looked for
+        again each time, so one downloaded while the trainer runs shows up."""
         if self._dtpp_index is None:
             try:
                 from datasrc import dtpp
                 from datasrc.airac import current_cycle
-                self._dtpp_index = dtpp.load_index(dtpp.default_data_root(), current_cycle()) or []
+                self._dtpp_index = dtpp.load_index(dtpp.default_data_root(), current_cycle())
             except Exception:                      # noqa: BLE001 - display is best-effort
-                self._dtpp_index = []
+                self._dtpp_index = None
         if not self._dtpp_index:
             return []
         from datasrc import dtpp
@@ -1959,7 +1961,7 @@ class Renderer:
         fetches (if needed) and hands the PDF to the OS's default viewer -
         `main._open_selected_chart` does that real I/O, off the main thread,
         not this draw call. The chart list itself comes from `datasrc.dtpp`'s
-        cached index (`python -m datasrc.dtpp update-index` fetches it);
+        cached index (ENT, or `python -m datasrc.dtpp update-index`, fetches it);
         nothing here touches the network."""
         gns = sc.gns
         idents = gns.wx_station_idents() if hasattr(gns, "wx_station_idents") else []
@@ -1983,9 +1985,10 @@ class Renderer:
         ident = idents[ai]
         charts = self._dtpp_charts_for(ident)
         if not charts:
-            self._t(f"no charts cached for {ident}", b.x, y, font=self.f_sm, color=DIM)
+            self._t(f"no charts for {ident}", b.x, y, font=self.f_sm, color=DIM)
             y += 14
-            self._t("datasrc.dtpp update-index", b.x, y, font=self.f_sm, color=DIM)
+            if self._dtpp_index is None:
+                self._t("ENT to download list", b.x, y, font=self.f_sm, color=DIM)
             return
 
         ci = max(0, min(len(charts) - 1, getattr(gns, "chart_sel", 0)))

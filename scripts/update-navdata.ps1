@@ -2,6 +2,7 @@
 Recurring nav data refresh (run by Windows Task Scheduler, safe to run by hand).
 
   1. python -m datasrc.faa update      fetch the current FAA CIFP+NASR cycle (no-op if cached)
+     python -m datasrc.dtpp update-index  fetch that cycle's chart list
   2. if X-Plane's installed faa2xp cycle is older than the newest cached cycle:
        faa2xp build                    stage the new files (does not touch X-Plane)
        faa2xp restore --yes            remove the old cycle, put originals back
@@ -44,6 +45,10 @@ try {
     $rc = Invoke-Py @("-m", "datasrc.faa", "update")
     if ($rc -eq 2) { Write-Log "FAA data not available yet; will retry next run"; exit 2 }
     if ($rc -ne 0) { Write-Log "datasrc.faa update failed (exit $rc)"; exit 1 }
+
+    # chart list for the 530's Charts page; optional, so a failure does not stop the rest
+    $rc = Invoke-Py @("-m", "datasrc.dtpp", "update-index")
+    if ($rc -ne 0) { Write-Log "chart list not updated (exit $rc); the trainer can download it" }
 
     $newest = Get-ChildItem (Join-Path $Repo "data\faa") -Directory |
         Where-Object { Test-Path (Join-Path $_.FullName "manifest.json") } |

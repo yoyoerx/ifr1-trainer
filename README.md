@@ -352,7 +352,7 @@ the pointer on the leg's course - turn it with the NAV1 CRS knob (`O` / `Shift+O
 aircraft settles parallel to, not on, the leg. **GPSS** (press NAV a second time / `G`) flies the GPS and
 ignores the pointer (POH sec.3.1.3). The default is `--ap-course manual`; `--ap-course auto` slaves the
 pointer to the desired track (use it for unattended scripted runs, which would otherwise wander at every
-turn). Config key `ap_course`. The same applies to a localizer: NAV APR flies **your** course card, so set
+turn; the flight planner's buttons use it too). Config key `ap_course`. The same applies to a localizer: NAV APR flies **your** course card, so set
 it to the front course (POH sec.3.3.3) - the needle itself is always the beam.
 
 **Autopilot states.** Master (`A`) brings up **RDY** and nothing steers; `F1`/`F2`/`F3`/`F4` (HDG/NAV/APR/REV)
@@ -597,9 +597,9 @@ python -m datasrc.dtpp open KLNS 4          # fetch + open chart #4 from that li
 The index maps airport + chart name to a PDF filename; individual plates are
 fetched on demand (not the whole cycle, which is many gigabytes) and cached
 forever once downloaded — a cycle's charts don't change after publication.
-The Charts page needs `update-index` run at least once; it says so on
-screen (`no charts cached for KLNS - datasrc.dtpp update-index`) rather than
-silently showing nothing.
+Each 28-day cycle has its own index. If the current one is missing, the
+Charts page says so and `ENT` downloads it (the PLATE tab has a button);
+`scripts/update-navdata.ps1` fetches it together with the nav data.
 
 ## X-Plane feed (optional)
 
@@ -626,7 +626,9 @@ python main.py --xplane-drive --plan "KFDK EMI KLNS"                 # airborne 
 With both flags the trainer starts by following X-Plane, so you can get your clearance, taxi and
 take off there (the trainer has no ground handling). Once airborne above 50 kt, press `F12`: X-Plane's
 physics switch off and the trainer's flight model and autopilot fly. Press `F12` again to
-give it back for the landing. The window title says who is flying. Quitting also gives it back.
+give it back for the landing. If you land on a runway with the trainer flying, it gives the aircraft
+back at touchdown, for X-Plane to roll out and taxi. The window title says who is flying. Quitting
+also gives it back.
 
 COM1/COM2 active and standby, the transponder code and mode, and the altimeter setting stay the
 same on both sides; the last change on either side wins, so a frequency BeyondATC tunes shows up

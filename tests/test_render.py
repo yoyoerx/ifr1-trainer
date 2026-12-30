@@ -608,7 +608,18 @@ def test_dtpp_index_is_loaded_once_and_cached_on_the_renderer(tmp_path, monkeypa
     assert len(calls) == 1                # parsed once, not once per lookup
 
 
-def test_open_selected_chart_reports_when_nothing_is_cached(db, monkeypatch):
+def test_dtpp_index_downloaded_while_running_shows_up(tmp_path, monkeypatch):
+    from datasrc import dtpp
+    from datasrc.airac import current_cycle
+    monkeypatch.setattr(dtpp, "default_data_root", lambda: tmp_path)
+    r = Renderer(pygame.display.get_surface())
+    assert r._dtpp_charts_for("KLNS") == []
+    dtpp.fetch_and_cache_metafile(tmp_path, current_cycle(), get=lambda url: b"<digital_tpp/>")
+    r._dtpp_charts_for("KLNS")
+    assert r._dtpp_index is not None
+
+
+def test_open_selected_chart_downloads_a_missing_index(db, monkeypatch):
     from gns530 import PAGE_GROUPS
     from datasrc import dtpp
     d = NavDatabase(source="test")
@@ -630,11 +641,14 @@ def test_open_selected_chart_reports_when_nothing_is_cached(db, monkeypatch):
 
     monkeypatch.setattr(main_mod.threading, "Thread", SyncThread)
     monkeypatch.setattr(dtpp, "load_index", lambda root, cycle: None)   # no index cached
+    fetched = []
+    monkeypatch.setattr(dtpp, "fetch_and_cache_metafile", lambda root, cycle: fetched.append(cycle))
 
     main_mod._open_selected_chart(w)
     msgs = w.gns.peek_messages()
     assert any("OPENING CHART" in m for m in msgs)
-    assert any("NO CHART INDEX" in m for m in msgs)
+    assert "CHART LIST READY" in msgs and len(fetched) == 1
+    assert not any("OPENED" in m for m in msgs)      # the pilot has not seen the list yet
 
 
 def test_open_selected_chart_opens_the_selected_pdf(db, monkeypatch):
@@ -814,6 +828,7 @@ def _bare_world(db, *, gns2=None):
     w.gns = gns530_mod.Gns530(db)
     w.gns2 = gns2               # None unless a test opts into --dual
     w.show_msg = False
+    w.xp_drive = w.feed = None
     w.baro_inhg = 29.92
     w.shift_latched = False
     w._last_mode = None

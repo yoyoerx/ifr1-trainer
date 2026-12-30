@@ -1181,7 +1181,10 @@ class GpsNav:
             return False
         if isinstance(target, PlanWaypoint):
             wp = target
-            fpl_index = self.fpl.index_of(wp.ident)
+            # the very entry passed in, not the first with its ident: an approach often repeats an
+            # en-route fix, and sequencing must resume from the approach's copy
+            fpl_index = next((i for i, x in enumerate(self.fpl.waypoints) if x is wp),
+                             self.fpl.index_of(wp.ident))
         else:
             fpl_index = self.fpl.index_of(target)
             if fpl_index >= 0:

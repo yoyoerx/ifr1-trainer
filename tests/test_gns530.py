@@ -608,6 +608,18 @@ def test_activate_approach_flies_direct_from_present_position_not_the_stale_leg(
     assert gp.dto.course == pytest.approx(expected_course)  # ...not the prior leg's course
 
 
+def test_activate_approach_resumes_from_the_approachs_copy_of_a_repeated_fix(gp):
+    """KHGR ILS 27: HAIGS is both the last en-route fix and the IAF. Activating
+    the approach flew to the en-route copy, then on to the airport and beyond."""
+    gp.load_flight_plan(["ALFA", "KEND"])
+    gp.load_procedure("KEND", "I05", "ALFA")
+    iaf = max(i for i, x in enumerate(gp.fpl.waypoints) if x.ident == "ALFA")
+    assert iaf > gp.fpl.index_of("ALFA")
+    gp.update(Point(40.6, -74.6), 0.0, 120.0)
+    gp._activate_approach(vtf=False)
+    assert gp.dto.fpl_index == iaf
+
+
 def test_proc_menu_lists_activate_approach_before_activate_vtf(gp):
     """Pilot's Guide p.62: "Activate Approach?" is the option described and
     keyed to first ("To activate an approach ... highlight 'Activate

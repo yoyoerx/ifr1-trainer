@@ -610,6 +610,11 @@ class World:
             point_on_runway(rwy.threshold, rwy.bearing_deg, rwy.length_ft, rwy.width_ft, st.pos)
             for rwy in apt.runways.values() if rwy.length_ft
         )
+        if on_runway and self.driving_xplane and self.feed is not None:
+            # the trainer has no ground handling: X-Plane rolls out and taxis
+            self.xp_drive.release()
+            print(f"Touchdown at {apt.ident}: X-Plane has the aircraft")
+            return
         self.ground_status = "LANDED" if on_runway else "CRASHED"
         self.paused = True
         print(f"{self.ground_status} at {apt.ident} ({st.pos.lat:.4f}, {st.pos.lon:.4f}, "
@@ -1190,6 +1195,19 @@ def _apply_ff_discovery(gdl90, listener, target_ip: str | None,
     return target_ip
 
 
+def _chart_index(root, cycle, g):
+    """The cycle's chart index for a plate worker thread. If this cycle's has
+    not been downloaded, fetch it and return None: the pilot then sees the
+    list and picks a plate."""
+    from datasrc import dtpp
+    records = dtpp.load_index(root, cycle)
+    if records is None:
+        g.messages.append("DOWNLOADING CHART LIST")
+        dtpp.fetch_and_cache_metafile(root, cycle)
+        g.messages.append("CHART LIST READY")
+    return records
+
+
 def _open_selected_chart(w: World, gns=None) -> None:
     """ENT on the AUX Charts page: fetch (if not already cached) the
     currently-selected plate and hand it to the OS's default PDF viewer.
@@ -1212,9 +1230,8 @@ def _open_selected_chart(w: World, gns=None) -> None:
             from datasrc.airac import current_cycle
             root = dtpp.default_data_root()
             cycle = current_cycle()
-            records = dtpp.load_index(root, cycle)
+            records = _chart_index(root, cycle, g)
             if records is None:
-                g.messages.append("NO CHART INDEX - datasrc.dtpp update-index")
                 return
             charts = dtpp.charts_for_airport(records, ident)
             if not charts:
@@ -1254,9 +1271,8 @@ def _open_stack_plate(w: World, renderer, gns=None) -> None:
             from datasrc.airac import current_cycle
             root = dtpp.default_data_root()
             cycle = current_cycle()
-            records = dtpp.load_index(root, cycle)
+            records = _chart_index(root, cycle, g)
             if records is None:
-                g.messages.append("NO CHART INDEX - datasrc.dtpp update-index")
                 return
             charts = dtpp.charts_for_airport(records, ident)
             if not charts:
