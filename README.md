@@ -175,7 +175,7 @@ scripts\batc-undo.cmd      # clean up if the link window was closed without pres
 
 | Field | Notes |
 |---|---|
-| Airports | ICAO ident, or the three-letter one. The alternate is optional. |
+| Airports | ICAO ident, or the three-letter one. The alternate is optional; the plan map draws it as a dashed line from the destination. |
 | Runways | *Automatic* picks the best headwind among the longer runways, from the METAR. |
 | SID / STAR | Pick from the lists, or type them at the start and end of the route. |
 | Route | Fixes and airways, e.g. `EMI V457 LRP`. Blank is direct. |
