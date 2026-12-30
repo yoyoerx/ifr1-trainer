@@ -35,10 +35,10 @@ ART_DIRS = (_ROOT / "data" / "panels" / "n7153w", _ROOT / "assets" / "panels" / 
 
 # name: (centre x, centre y, visible face radius), measured off the straightened photo
 DIALS = {
-    "airspeed": (508, 424, 126), "attitude": (960, 422, 129), "heading": (1433, 431, 136),
-    "altimeter": (507, 789, 129), "clock": (997, 872, 85), "nav": (1451, 897, 137),
-    "vsi": (155, 971, 125), "turn": (506, 1166, 134),
-    "egt": (2595, 416, 100), "tachometer": (2935, 415, 138),
+    "airspeed": (507, 427, 130), "attitude": (962, 427, 133), "heading": (1436, 440, 141),
+    "altimeter": (503, 792, 133), "clock": (1001, 877, 89), "nav": (1455, 899, 141),
+    "vsi": (177, 979, 133), "turn": (507, 1169, 137),
+    "egt": (2595, 418, 102), "tachometer": (2948, 418, 141),
 }
 # where each optional dial close-up was cut from the master frame: (left, top), 350 px square
 FACE_ORIGIN = {"airspeed": (315, 255), "altimeter": (322, 622), "tachometer": (2779, 240),
@@ -46,7 +46,7 @@ FACE_ORIGIN = {"airspeed": (315, 255), "altimeter": (322, 622), "tachometer": (2
 FACE_SIZE = {"clock": 260}
 SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
 MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
-COMPASS = (92, 516, 130, 100)
+COMPASS = (88, 517, 134, 100)
 STRIPS = {  # (rect, three gauges of (legend, scale, pointer 0..1, coloured arcs))
     "fuel": ((2529, 668, 482, 72), (("FUEL - GAL", "E  1/2  25", 0.72, ()),
                                     ("FUEL PRESS", "0  5  10 15", 0.27, ((0.0, 0.32, "g"), (0.32, 0.38, "r"))),
@@ -56,7 +56,7 @@ STRIPS = {  # (rect, three gauges of (legend, scale, pointer 0..1, coloured arcs
                                    ("OIL TEMP", "60 200 260", 0.5, ((0.05, 0.9, "g"), (0.9, 1.0, "r"))))),
 }
 # knobs that stick out over a dial: repainted from the photo after the dial
-KNOBS = ((563, 545, 33), (932, 557, 38))
+KNOBS = ((568, 547, 34), (931, 560, 38))
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
 PAINT = (226, 226, 212)
@@ -625,7 +625,14 @@ class PhotoPanel:
                 lab = {0: "N", 90: "E", 180: "S", 270: "W"}.get(d, str(d // 10))
                 self.text(s, lab, x, H * .33, H * .26)
         pygame.draw.line(s, PAINT, (W / 2, 0), (W / 2, H), max(2, round(W * .012)))
-        dst.blit(pygame.transform.smoothscale(s, q.size), q)
+        key = ("compass", W)
+        if key not in self._masks:                         # the window has rounded corners
+            m = pygame.Surface((W, H), pygame.SRCALPHA)
+            pygame.draw.rect(m, (255, 255, 255, 255), (0, 0, W, H), border_radius=round(H * .16))
+            self._masks[key] = m
+        out = self._masks[key].copy()
+        out.blit(s, (0, 0), special_flags=pygame.BLEND_RGB_MULT)
+        dst.blit(pygame.transform.smoothscale(out, q.size), q)
 
     # -- radios -----------------------------------------------------------
     def draw_radios(self, dst, radios, markers, t):
