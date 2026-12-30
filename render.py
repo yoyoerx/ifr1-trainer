@@ -488,6 +488,11 @@ class Renderer:
         for i, (key, label, rx_, fmt, col) in enumerate(rows):
             y = rect.y + 22 + i * row_h
             self._t(label, rect.x + 8, y + 4, font=self.f_sm, color=DIM)
+            if key == "com2":                       # click the name: hear this radio or not
+                heard = radios.audio.hears(key)
+                self._t(radios.audio.label(key), rect.x + 8, y + 18, font=self.f_sm,
+                        color=GPS_GREEN if heard else RED)
+                self._stack_hit["radio:com2:listen"] = pygame.Rect(rect.x + 4, y, 44, 32)
             self.lcd(fmt.format(rx_.active_mhz), rect.x + 50, y, color=col)
             sw = pygame.Rect(rect.x + 138, y, 26, 20)
             self.lcd(fmt.format(rx_.standby_mhz), rect.x + 170, y, color=AMBER)
@@ -2952,10 +2957,14 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
         return (f"{nv.station_ident or '---':4}  {lbl} {nv.obs_deg:03.0f}",
                 (AMBER if crs else CYAN), nv.station_ident)
 
+    def com_extra(which):
+        a = radios.audio
+        return "AUDIO " + a.label(which), CYAN if a.hears(which) else RED
+
     row("COM1", radios.com1.active_mhz, radios.com1.standby_mhz,
-        "HDG BUG" if shift_mode == "COM1" else "", AMBER)
+        *(("HDG BUG", AMBER) if shift_mode == "COM1" else com_extra("com1")))
     row("COM2", radios.com2.active_mhz, radios.com2.standby_mhz,
-        "BARO" if shift_mode == "COM2" else "", AMBER)
+        *(("BARO", AMBER) if shift_mode == "COM2" else com_extra("com2")))
     row("NAV1", radios.nav1.active_mhz, radios.nav1.standby_mhz, *nav_extra(radios.nav1, "NAV1"))
     row("NAV2", radios.nav2.active_mhz, radios.nav2.standby_mhz, *nav_extra(radios.nav2, "NAV2"))
     xpdr_sel = selector_mode == "XPDR"

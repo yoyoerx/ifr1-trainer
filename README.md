@@ -357,6 +357,8 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `O` / `Shift+O` | NAV1 OBS −1 / +1 |
 | `K` / `P` | NAV2 OBS −1 / +1 |
 | `F11` | COM1 emergency (121.5) |
+| `E` / `T` | Hear COM2 on/off (`Shift+E`: COM1) / transmit on COM1 or COM2 |
+| `I` `J` | COM1 / COM2 volume up; with `Shift` down |
 | `F12` | With `--xplane-drive --xplane-feed`: take the aircraft from X-Plane / give it back |
 | `A` | AP master |
 | `F1` `F2` `F3` `F4` `F5` `F6` | AP: HDG / NAV / APR / REV / ALT / VS |

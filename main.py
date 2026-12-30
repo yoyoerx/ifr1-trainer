@@ -59,6 +59,9 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     o O           NAV1 OBS -/+              k p   NAV2 OBS -/+
                   (also sets the GPS's OBS course when CDI source=GPS and
                    OBS mode is on - see the NAV1 shift note above)
+    E             hear COM2 on/off (Shift+E: COM1)
+    T             transmit on COM1/COM2
+    I J           COM1 / COM2 volume up (with Shift: down)
     H             NAV1 CDI<->HSI            F11   COM1 emergency 121.5
     A             AP master
     F1 F2 F3 F4 F5 F6   HDG NAV APR REV ALT VS
@@ -1427,6 +1430,9 @@ def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
             w.gns.chart_sel = int(name.rsplit(":", 1)[1])
         elif name.startswith("radio:"):
             _, which, action = name.split(":")
+            if action == "listen":
+                w.radios.audio.toggle(which)
+                return
             rx_ = w.radios.com2 if which == "com2" else w.radios.nav2
             if action == "swap":
                 rx_.swap()
@@ -1656,6 +1662,12 @@ def _on_key(e, w: World, ui: dict) -> None:
         g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
     elif k == pygame.K_F11:
         w.radios.com1.set_emergency()
+    elif k == pygame.K_e:
+        w.radios.audio.toggle("com1" if shift else "com2")
+    elif k == pygame.K_t:
+        w.radios.audio.select_mic("com2" if w.radios.audio.mic == "com1" else "com1")
+    elif k in (pygame.K_i, pygame.K_j):
+        w.radios.audio.turn_volume("com1" if k == pygame.K_i else "com2", -1 if shift else 1)
     elif k == pygame.K_F12:
         w.toggle_xplane_drive()
     elif k == pygame.K_a:

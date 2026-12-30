@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 
 from navmath import Point, angle_diff, great_circle_nm, initial_bearing, norm360
 
-__all__ = ["ComRadio", "NavReceiver", "Transponder", "RadioStack",
+__all__ = ["AudioPanel", "ComRadio", "NavReceiver", "Transponder", "RadioStack",
            "MORSE_CODE", "morse_pattern", "morse_is_keyed"]
 
 COM_MIN, COM_MAX, COM_STEP_KHZ = 118.0, 136.990, 25
@@ -345,6 +345,45 @@ class Transponder:
         return f"{self.code:04d}"
 
 
+_VOL_STEP = 0.05
+
+
+@dataclass
+class AudioPanel:
+    """Which COM the pilot talks on, which ones they hear, and how loud. The
+    trainer makes no radio sound itself; `xplane_drive` passes this on to the
+    program that does. Radios are named "com1" / "com2"."""
+    mic: str = "com1"
+    com1_on: bool = True
+    com2_on: bool = True            # so that an ATIS/ASOS tuned on COM2 is heard at once
+    com1_vol: float = 1.0           # 0..1
+    com2_vol: float = 1.0
+
+    def select_mic(self, which: str) -> None:
+        """Transmit on ``which``; as on a real panel that also selects its audio."""
+        if which in ("com1", "com2"):
+            self.mic = which
+            setattr(self, which + "_on", True)
+
+    def toggle(self, which: str) -> None:
+        """Listen button. The radio transmitted on cannot be switched off."""
+        if which != self.mic:
+            setattr(self, which + "_on", not getattr(self, which + "_on"))
+
+    def turn_volume(self, which: str, clicks: int) -> None:
+        v = getattr(self, which + "_vol") + clicks * _VOL_STEP
+        setattr(self, which + "_vol", round(min(1.0, max(0.0, v)), 2))
+
+    def hears(self, which: str) -> bool:
+        return getattr(self, which + "_on") and getattr(self, which + "_vol") > 0.0
+
+    def label(self, which: str) -> str:
+        """Short state for a display: "MIC 100%", "80%" or "OFF"."""
+        if not getattr(self, which + "_on"):
+            return "OFF"
+        return ("MIC " if self.mic == which else "") + f"{getattr(self, which + '_vol') * 100:.0f}%"
+
+
 @dataclass
 class RadioStack:
     com1: ComRadio = field(default_factory=lambda: ComRadio(118.000, 119.100))
@@ -352,6 +391,7 @@ class RadioStack:
     nav1: NavReceiver = field(default_factory=lambda: NavReceiver(110.00, 111.60))
     nav2: NavReceiver = field(default_factory=lambda: NavReceiver(108.00, 113.20))
     xpdr: Transponder = field(default_factory=Transponder)
+    audio: AudioPanel = field(default_factory=AudioPanel)
 
     def resolve(self, db, ac_pos: Point, ac_alt_ft: float = 1500.0, *,
                 nav1_prefer_ident: str = "", nav2_prefer_ident: str = "") -> None:

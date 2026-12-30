@@ -221,3 +221,44 @@ def test_touchdown_on_a_runway_hands_the_aircraft_back_for_the_rollout(xp, on_ru
     w._check_ground_contact()
     assert w.driving_xplane is not on_runway and w.paused is not on_runway
     w.xp_drive.close()
+
+
+ACT = "sim/cockpit2/radios/actuators/"
+
+
+def test_audio_panel_goes_to_the_simulator_and_back(xp):
+    xp.refs.update({ACT + "audio_com_selection": 6.0, ACT + "audio_selection_com1": 1.0,
+                    ACT + "audio_selection_com2": 0.0,            # X-Plane's own default: COM2 silent
+                    ACT + "audio_volume_com1": 1.0, ACT + "audio_volume_com2": 1.0})
+    d, w = _driver(xp), _world()
+    _exchange(d, xp, w)
+    assert xp.refs[ACT + "audio_selection_com2"] == 1.0
+    w.radios.audio.select_mic("com2")
+    w.radios.audio.toggle("com1")
+    w.radios.audio.turn_volume("com2", -7)
+    _exchange(d, xp, w, dt=1.0)
+    assert xp.refs[ACT + "audio_com_selection"] == 7.0
+    assert xp.refs[ACT + "audio_selection_com1"] == 0.0
+    assert xp.refs[ACT + "audio_volume_com2"] == pytest.approx(0.65)
+    _exchange(d, xp, w, dt=1.0)
+    assert w.radios.audio.com2_vol == 0.65                        # its own echo changes nothing
+    xp.refs[ACT + "audio_volume_com1"] = 0.4
+    _exchange(d, xp, w)
+    _exchange(d, xp, w)
+    assert w.radios.audio.com1_vol == 0.4
+    d.close()
+
+
+def test_audio_panel_rules():
+    a = RadioStack().audio
+    assert a.hears("com1") and a.hears("com2")
+    a.toggle("com1")
+    assert a.com1_on                                              # transmitting on it
+    a.toggle("com2")
+    assert not a.hears("com2") and a.label("com2") == "OFF"
+    a.select_mic("com2")
+    assert a.hears("com2") and a.label("com2") == "MIC 100%"
+    a.turn_volume("com2", 5)
+    assert a.com2_vol == 1.0
+    a.turn_volume("com2", -50)
+    assert a.com2_vol == 0.0 and not a.hears("com2")

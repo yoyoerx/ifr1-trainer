@@ -151,6 +151,28 @@ def _com(radio: str, attr: str):
     return get, put
 
 
+def _norm_mic(v: float) -> str | None:
+    return {6: "com1", 7: "com2"}.get(int(round(v)))
+
+
+def _norm_volume(v: float) -> int | None:
+    return round(v * 100) if 0.0 <= v <= 1.0 else None
+
+
+def _audio(attr: str, scale: int):
+    """An audio panel field: listen flag (scale 1) or volume in percent (scale 100)."""
+    def get(w):
+        return int(round(getattr(w.radios.audio, attr) * scale))
+
+    def put(w, v):
+        setattr(w.radios.audio, attr, bool(v) if scale == 1 else v / scale)
+    return get, put
+
+
+def _set_mic(w, v):
+    w.radios.audio.mic = v
+
+
 def _set_code(w, v):
     w.radios.xpdr.code = v
 
@@ -171,6 +193,13 @@ _CHANNELS = (
      (lambda w: w.radios.xpdr.mode, lambda w, v: w.radios.xpdr.set_mode(v)), _XPDR_TO_SIM.get),
     ("sim/cockpit2/gauges/actuators/barometer_setting_in_hg_pilot", _norm_baro,
      (lambda w: round(w.baro_inhg, 2), _set_baro), float),
+    # audio panel: transmit radio (6 = COM1, 7 = COM2), listen buttons, volumes
+    (_ACT + "audio_com_selection", _norm_mic,
+     (lambda w: w.radios.audio.mic, _set_mic), {"com1": 6, "com2": 7}.get),
+    (_ACT + "audio_selection_com1", lambda v: int(v != 0), _audio("com1_on", 1), float),
+    (_ACT + "audio_selection_com2", lambda v: int(v != 0), _audio("com2_on", 1), float),
+    (_ACT + "audio_volume_com1", _norm_volume, _audio("com1_vol", 100), lambda v: v / 100),
+    (_ACT + "audio_volume_com2", _norm_volume, _audio("com2_vol", 100), lambda v: v / 100),
 )
 
 
