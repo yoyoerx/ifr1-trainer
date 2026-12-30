@@ -66,8 +66,9 @@ The magnetic compass has the errors of a real one, sized by the magnetic dip whe
 
 It settles a few seconds after the wings are level and the speed is steady. The heading indicator does not drift.
 
-The Hobbs meter's white last digit is tenths of an hour. The tachometer's hours and the Hobbs meter run with the flight, faster under time warp. The Hobbs runs at clock speed and
-the tach hours by engine speed (even at 2400 rpm). They start at the photo's readings and are kept in
+The Hobbs meter's white last digit is tenths of an hour. The tachometer's hours and the Hobbs meter run with the
+flight, faster under time warp. The Hobbs runs at clock speed and the tach hours by engine speed (even at 2400 rpm).
+They start at the photo's readings and add up from one flight to the next, saved every 30 seconds and on exit in
 `data/panels/n7153w/hours.json`; delete it to start over, or edit it to match the airplane.
 
 ### Mouse

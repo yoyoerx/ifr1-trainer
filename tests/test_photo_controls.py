@@ -355,3 +355,19 @@ def test_hour_meters_run_and_are_kept(rig, tmp_path):
     assert (again.tach_hours, again.hobbs_hours) == pytest.approx((c.tach_hours, c.hobbs_hours), abs=1e-3)
     c._hours_file.write_text("not json")
     assert pc.PhotoControls(w, ui, hours_file=c._hours_file, **kw).hobbs_hours == pp.HOBBS_HOURS
+
+
+def test_hours_are_saved_during_the_flight(rig, tmp_path):
+    c, w, ui = rig
+    now = [100.0]
+    c._clock = lambda: now[0]
+    c._hours_file, c._hours_saved_at = tmp_path / "hours.json", now[0]
+    w.t += 360.0
+    c.tick()
+    assert not c._hours_file.exists()
+    now[0] += pc.HOURS_SAVE_S
+    w.t += 360.0
+    c.tick()                                                # and then the trainer is killed: no save_hours()
+    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, open_chart=None, turn_obs=None)
+    assert again.hobbs_hours == pytest.approx(pp.HOBBS_HOURS + .2, abs=1e-3)
+    assert [f.name for f in tmp_path.iterdir()] == ["hours.json"]

@@ -29,6 +29,7 @@ _BARO = (28.00, 31.00)
 _TAS_F = (0.90, 1.45)    # how far the true-airspeed ring turns, as TAS / IAS
 _BAR_DEG = 5.0           # and the miniature airplane, degrees of pitch either way
 TACH_HOUR_RPM = 2400.0   # the tachometer's hours run at clock speed at this rpm, slower below it
+HOURS_SAVE_S = 30.0      # and both meters are written to disk this often, in case the trainer is killed
 _AMBER = (255, 138, 40)
 
 
@@ -151,6 +152,7 @@ class PhotoControls:
         self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
         self._hours_t = w.t
         self._hours_file = Path(hours_file) if hours_file else None
+        self._hours_saved_at, self._hours_warned = self._clock(), False
         self._load_hours()
         self._k = 1.0
         self._zoom = None
@@ -241,6 +243,8 @@ class PhotoControls:
         h = (t - was) / 3600.0
         self.hobbs_hours += h
         self.tach_hours += h * photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
+        if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
+            self.save_hours()
 
     def _load_hours(self) -> None:
         try:
@@ -252,14 +256,19 @@ class PhotoControls:
             pass                               # no file yet, or not ours: start from the photo's
 
     def save_hours(self) -> None:
+        self._hours_saved_at = self._clock()
         if self._hours_file is None:
             return
+        tmp = self._hours_file.with_suffix(".tmp")         # swapped in whole, so a crash cannot leave half a file
         try:
             self._hours_file.parent.mkdir(parents=True, exist_ok=True)
-            self._hours_file.write_text(json.dumps({"tach": round(self.tach_hours, 4),
-                                                    "hobbs": round(self.hobbs_hours, 4)}), encoding="utf-8")
+            tmp.write_text(json.dumps({"tach": round(self.tach_hours, 4),
+                                       "hobbs": round(self.hobbs_hours, 4)}), encoding="utf-8")
+            tmp.replace(self._hours_file)
         except OSError as exc:
-            print(f"note: could not save the hour meters ({exc})")
+            if not self._hours_warned:
+                print(f"note: could not save the hour meters ({exc})")
+            self._hours_warned = True
 
     # -- actions ----------------------------------------------------------
     def _gns(self, *, outer=0, inner=0, press="") -> None:
