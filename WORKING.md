@@ -1,381 +1,79 @@
 # WORKING.md
 
-Task tracker for **octavi-ifr-trainer**. Newest status at the top of each list.
-`[ ]` todo · `[~]` in progress · `[x]` done · `[-]` dropped.
+What is open in **octavi-ifr-trainer**, the known gaps, and recent changes. `FINDINGS.md` is the permanent log of
+each fix (F1 onward). Finished task lists are in `archive/`.
 
-Last updated: 2026-12-29 (BeyondATC flight planner added; docs checked
-against the code)
+`[ ]` open · `[x]` done · `[-]` decided against
 
-Prior task history (M0–M16, the initial build through the playtest-fix rounds)
-is archived in `archive/WORKING-2026-09-11.md`, refreshed here to start a clean
-slate for the next project. `FINDINGS.md` remains the permanent log of every
-bug fixed against the Pilot's Guide/playtest feedback (F1–F79 so far) and is
-**not** archived — keep adding to it as before.
+Last updated: 2026-12-30
 
----
+## Status
 
-## Current status (2026-09-19, 860 tests green)
+The trainer runs end to end on five panels (`gps`, `steam`, `stack`, `dual`, `n7153w`), from the IFR-1 or the keyboard,
+with the mouse on `stack` and `n7153w`. Behavior is checked against the GNS 530(A) Pilot's Guide, the 500W Pilot's Guide and
+the S-TEC 55X handbook. Five playtest rounds covered `gps`, `steam` and `dual`; round 5 passed 40 of 40.
 
-The trainer runs end to end on four layouts (`gps`, `steam`, `stack`,
-`dual`), driven by the IFR-1 or keyboard (`stack` also takes mouse input),
-validated against the GNS 530(A) Pilot's Guide 190-00181-00 Rev. H. Five
-rounds of structured playtesting are complete on `gps`/`steam`/`dual` — round
-5 was a clean 40/40 pass. See `FINDINGS.md` F1–F28 for the full list of what
-was found and fixed. `stack` is newly built (this pass) and has not yet been
-through a playtest round of its own.
+`feature/android-port` holds the Android app and is kept separate. Desktop work goes to `main`, which is then merged
+into it.
 
----
+## To check
 
-## `stack` layout — a single-page IFR panel (built 2026-09-17)
+Built and tested by the test suite, but not yet confirmed in use:
 
-**Goal** (user, 2026-09-17): a new layout putting everything relevant to
-instrument flight on one page, replacing the current back-and-forth between
-GNS pages and separate reference material with one screen — mocked up in
-`docs/mockups/stack-layout-mockup.png`. Design was worked out via Q&A before
-any code was written; the decisions below are the spec to build against.
+- [ ] `stack` and `n7153w`: a playtest round of their own
+- [ ] `--xplane-drive`: a flight with X-Plane 12 itself
+- [ ] NAV Morse idents: listen on real speakers
+- [ ] `faa2xp`: in X-Plane, that the FAA procedures win (HADCI hold at 0G7 should read 7.4° and 3900 ft; the old data
+      says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
+- [ ] Planner: Vy and Vref in the built-in aircraft are rough values, not checked against handbooks
 
-### Design decisions (from the 2026-09-17 conversation)
+## Known gaps
 
-- **Three columns.**
-  - **Left**: a tabbed reference panel (WX / MAP / PLATE / SETTINGS), plus
-    HDG/IAS/ALT autopilot-bug boxes underneath it.
-  - **Middle**: NAV1 and NAV2 as Bendix/King-style round CDI heads (needle,
-    glideslope diamond, rotating OBS card — reuse the existing round-VOR-head
-    drawing code from the `steam` layout), plus a standalone heading
-    indicator with a heading bug below them.
-  - **Right**: GNS 530 (top) + GNS 430 + transponder + S-TEC 55X autopilot,
-    stacked as one visually continuous column.
-- **WX tab**: the same METAR/TAF the GNS AUX>Weather page shows today
-  (`datasrc.wx`'s local cache), just surfaced here instead.
-- **MAP tab**: the existing track-up moving map, unchanged, moved into this
-  tab.
-- **PLATE tab**: a real behavior change — renders the selected approach-plate
-  PDF **inline** in the tab (rasterized), instead of today's hand-off to the
-  OS's PDF viewer. Needs a new dependency (below) since nothing in this repo
-  or the underlying system can rasterize a PDF today.
-- **SETTINGS tab**: application-level settings a pilot would plausibly want to
-  change *in flight* rather than only via a CLI flag at launch — explicitly
-  wind / winds-aloft and time-warp to start. (Not the GNS's own CDI/Alarms
-  Setup page — that stays on the GNS itself, where it already works.) Treat
-  this tab as the general home for "settable at launch only today" trainer
-  options going forward, not just these two.
-- **HDG/IAS/ALT boxes**: autopilot target bugs (heading bug, IAS set-point,
-  altitude preselect), shown *and* directly editable here (click + scroll or
-  +/- controls) — not read-only current-value readouts.
-- **GNS 530/430 visual style, in this layout only**: drop the photorealistic
-  faceplate SVG bezel used by `gps`/`dual`; draw them as clean vector panels
-  in the same visual language already used for the transponder and S-TEC
-  boxes, so the whole right-hand column reads as one consistent instrument
-  stack.
-- **GNS frequency annunciation** (a real, standing gap, not layout-specific):
-  the real GNS 530/430 screen shows COM/NAV active+standby frequencies inline
-  at the top of the display; this trainer's GNS screen never has. Add it —
-  decide during implementation whether this belongs on all layouts (it's a
-  faithfulness fix, arguably not `stack`-specific) or just `stack`.
-- **FMS pages unchanged**: the GNS boxes in `stack` still show their normal
-  pages (Default NAV, Flight Plan, DTO, PROC, MSG, etc.) and respond to the
-  same bezel keys/knobs as `gps`/`dual` today — `stack` changes their skin and
-  adds frequency annunciation, it doesn't remove any existing functionality.
-- **Mouse input is new.** Nothing in the trainer handles mouse events today
-  (keyboard + IFR-1 only). `stack` introduces real click support (tabs,
-  SETTINGS fields, AP bug boxes) — scope it to this layout; no requirement to
-  retrofit mouse support onto `gps`/`steam`/`dual`.
-- **New dependency**: `pypdfium2` (small, MIT-licensed, pure-wheel — no
-  system `poppler` needed, which this machine doesn't have) for PDF→image
-  rasterization, PLATE tab only.
-- **Name + access**: `--layout stack`; added to the `L` keyboard cycle
-  (`gps → steam → stack → gps`, with `dual` staying a 4th stop only under
-  `--dual`, unchanged).
-- **Window size**: `stack` has meaningfully more on-screen content than
-  1000×640 comfortably fits — resize when this layout is active; leave the
-  other layouts' window size alone.
+**Keyboard**
+- [ ] No key tunes COM1 or NAV1, or sets the transponder
+- [ ] `Enter` does nothing on the Nearest, waypoint, NAV/COM, Charts, VNAV and Flight Plan Catalog pages
 
-### Task checklist
+**GNS**
+- [ ] The Position page shows the Default NAV page
+- [ ] Direct-To: no search by facility or city name, no course field
+- [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
+- [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
 
-**Phase 0 — scaffolding**
-- [x] Add `pypdfium2` to `requirements.txt` / `pyproject.toml`
-- [x] `--layout stack` plumbed through `config.py` / `main.parse_args` /
-      the `L`-key cycle (`main._next_layout`)
-- [x] Window resizes for `stack` (other layouts unaffected)
-- [x] Mouse input: `pygame.MOUSEBUTTONDOWN` handling in `main.run()`'s event
-      loop, routed only when `stack` is active (`main._on_stack_click`); hit
-      rects registered every frame in `Renderer._stack_hit`
+**`stack`**
+- [ ] SETTINGS edits one wind for all altitudes, not a winds-aloft profile
+- [ ] No mouse wheel on the autopilot set points
 
-**Phase 1 — right column: the avionics stack**
-- [x] GNS 530/430 drawn as clean vector panels (no bezel SVG) for `stack`
-      (`_gns_unit(..., no_bezel=True)`)
-- [x] COM/NAV active+standby frequency annunciation on the GNS screen
-      (`_gns_unit(..., freq=(com, nav, label))`)
-- [x] Transponder + S-TEC AP boxes restyled to sit directly under the GNS
-      pair as one continuous column (`Renderer._stack_xpdr` + `draw_ap_panel`)
-- [x] Confirm FPL/DTO/PROC/MSG/etc. still route correctly through the
-      existing bezel-key handling with the new visual skin (unchanged code
-      path - `no_bezel` only affects `_gns_unit`'s drawing, not input)
+**Data**
+- [ ] Charts for Alaska and Hawaii airports are not matched
+- [ ] `faa2xp`: `earth_mora` and `earth_msa` are still 2406 data with a new header; localizer elevation is the airport's;
+      ILS DMEs, markers and LPV/GLS path points are kept from 2406
+- [ ] `faa2xp`: the fix type code in `earth_fix.dat` is a reused constant; its meaning is undocumented
 
-**Phase 2 — middle column: instrument cluster**
-- [x] NAV1/NAV2 round CDI+GS+OBS heads, reusing `draw_nav_head`/
-      `_vor_cdi_face`
-- [x] Standalone HDG indicator with a heading bug - `draw_hdg_indicator`,
-      sharing the six-pack's HDG card via the extracted `_hdg_card` helper
-      rather than duplicating it
+**Autopilot** (see `docs/AUTOPILOT_POH_REVIEW.md`)
+- [ ] No audible alerts
+- [ ] No power-up tests: the trainer always starts airborne
+- [-] Pilot-selectable intercept angle, control-wheel steering, yaw damper (decided 2026-09-21)
 
-**Phase 3 — left column: tabbed panel**
-- [x] Tab framework: click to switch WX/MAP/PLATE/SETTINGS
-      (`Renderer._stack_tabs`)
-- [x] WX tab (reuse `_draw_aux_weather`'s data path)
-- [x] MAP tab (reuse `_map`)
-- [x] PLATE tab: `pypdfium2` rasterization of the selected `datasrc.dtpp`
-      chart, rendered inline (`main._open_stack_plate` fetches+rasterizes
-      off-thread; `Renderer._draw_stack_plate` only reads the cache)
-- [x] SETTINGS tab: wind + time-warp control, click-driven
-      (`Renderer._draw_stack_settings`). Scoped down from the original
-      "wind/winds-aloft" idea to the uniform `--wind` value only
-      (`World.sim.set_wind`) - a full winds-aloft *profile* editor (per
-      altitude, multiple rows) didn't fit this pass; still on the backlog
-      below if wanted later.
+## Ideas
 
-**Phase 4 — AP bug boxes**
-- [x] HDG/IAS/ALT boxes wired to `Autopilot.heading_bug` / `World.ias_target`
-      / `Autopilot.alt_preselect`, click editable (`Renderer._stack_ap_bugs`
-      +/- buttons -> `main._on_stack_click`). Click-only, not scroll - a
-      `MOUSEWHEEL` alternative wasn't added this pass.
+- Failure injection (VOR out, loss of GPS) for partial-panel practice
+- Record and replay an IFR-1 session for regression tests
+- GTN 650 variant
+- Coverage outside the US, through a paid Navigraph API
 
-**Phase 5 — tests + docs**
-- [x] Headless render smoke tests for `stack` (same pattern as the other
-      layouts in `tests/test_render.py`) - single-unit, `--dual`, and all
-      four tabs
-- [x] Mouse hit-testing unit tests (synthetic `MOUSEBUTTONDOWN` events) -
-      tab switch, AP bugs, wind, time-warp
-- [x] `README.md`: document the new layout, its mouse controls, and the new
-      dependency
-- [x] `ARCHITECTURE.md`: move the §8 "planned" write-up (added 2026-09-17) to
-      the normal module-map/decisions sections once real, matching how every
-      other layout is documented
+## Recent changes
 
----
+- **2026-12-30** — Docs reorganized: a short README, guides in `docs/`, this file and `ARCHITECTURE.md` cut down.
+- **2026-12-30** — F81: NAV1 and NAV2 Morse idents you can hear, selected on the audio panel (`ident_audio.py`).
+- **2026-12-30** — `n7153w` photo panel with mouse controls, and a panel choice per aircraft in the planner
+  (`photo_panel.py`, `photo_controls.py`).
+- **2026-12-30** — Audio panel state (mic, listen, volume), shared with X-Plane.
+- **2026-12-29** — F80: the course knob steers the autopilot only on a VOR.
+- **2026-12-29** — `--xplane-drive`: fly X-Plane's aircraft from the trainer, so BeyondATC can follow
+  (`xplane_drive.py`). Flight logs (`flightlog.py`). Chart list downloaded when it is missing.
+- **2026-12-29** — BeyondATC flight planner (`batc/`), with live winds along the route and the alternate as a dashed line.
+- **2026-12-21** — Winds aloft moved to NOAA model data, after the NWS retired its coded tables. OBS card fixed for magnetic
+  variation. Approach activation tests. All fixes from the Android branch brought to `main`.
 
-## Backlog / ideas (unscheduled)
-
-- Non-US coverage via a Navigraph FMS Data API backend (paid; no redistribution)
-- Autopilot mode logic driven by the IFR-1 AP row (HDG/NAV/APR/ALT/VS arm+capture)
-- GNS 430 / GTN 650 screen variants beyond what `stack` adds
-- Failure injection (VOR out, GPS LOI) for partial-panel practice
-- Record/replay of an IFR-1 session for regression tests of `gns530`
-- `stack` SETTINGS tab: a real winds-aloft *profile* editor (per-altitude rows,
-  not just the uniform `--wind` value the click UI edits today)
-- `stack` AP-bug boxes: `MOUSEWHEEL` support alongside the existing +/- click
-  buttons (WORKING.md's original "click + scroll" idea - only click shipped)
-- `stack` layout: its own playtest round, same structured format as
-  `gps`/`steam`/`dual` got (F1-F28) - not yet run
-
-## Side project — "faa2xp": back-port FAA data into X-Plane (done, in-repo)
-
-**Goal:** give a *running X-Plane 12 install* current US nav data (frequencies,
-navaids, approaches) from the free FAA CIFP, without a Navigraph subscription.
-X-Plane's bundled data is stuck at AIRAC 2406. Built 2026-09-20 as the `faa2xp/`
-subpackage (not a separate repo); see ARCHITECTURE §5.4 and README "X-Plane
-data back-port". Installed on the author's X-Plane 12 on 2026-09-21: it starts
-cleanly, no navdata errors in `Log.txt`, and FDK shows the new 116.85 MHz.
-Accepted as good; open items below were not checked.
-
-- [x] `python -m faa2xp build|install|restore|status` - stage, install (dry run
-      unless `--yes`), reversible via manifest + `.faa2xp-backup/`
-- [x] `earth_nav.dat` (VOR/VORTAC/TACAN/DME/NDB/LOC/GS), `earth_fix.dat`,
-      `earth_awy.dat`, `earth_hold.dat` merged over the default files
-- [x] `FAACIFP18` copied into `Custom Data/`; X-Plane overrides terminal
-      procedures per US airport from it. Per Laminar's "Navdata in X-Plane 11
-      and 12", `Custom Data/earth_*.dat` replace the base layer wholesale, so
-      install also copies the default `CIFP/` (non-US procedures) and restamps
-      `earth_mora/msa` to the cycle (first attempt omitted `CIFP/` and X-Plane
-      refused to start: "No Procedures found in 'CIFP' folder")
-- [ ] Not confirmed in the sim: the FAA procedures actually win (e.g. HADCI
-      hold at 0G7 reads 7.4 deg / 3900 ft, old data 7.0 / 3400), an ILS
-      tunes/captures, a non-US airport (CYYZ/EGLL) still lists procedures
-- [ ] `earth_mora/msa` are still 2406 data with only the header cycle changed
-- [ ] ILS/LOC elevation is the airport elevation (CIFP P.I has no localizer
-      elevation); ILS-DME, markers, LPV/GLS path points are kept from 2406
-- [ ] Fix type code (7-digit column in `earth_fix.dat`) is a reused constant per
-      enroute/terminal; its meaning is undocumented
-
-## Backlog - autopilot fidelity vs the S-TEC 55X POH
-
-`docs/AUTOPILOT_POH_REVIEW.md` compares the POH (local copy `docs/reference/STEC_System55X_POH_4thEd.pdf`,
-gitignored) with `autopilot.py` and lists 30+ gaps in priority order. The big ones: VOR/LOC intercept is a
-22 deg proportional law rather than the POH's 45 deg / CAP -> CAP SOFT -> SOFT sequence; one 3 deg/s turn rate
-for every mode (POH: 90%, GPSS 90-130%); NAV silently flies the GPS DTK (that is GPSS); GS arms on the APR press
-and captures at 75% deflection (POH: 5%); no RDY/roll-mode interlock; ALT knob 100 ft (POH 20 ft, +/-360).
-Not scheduled - awaiting a decision on order (review sec.5).
-
-## Backlog - deliberately skipped (autopilot review, decided 2026-09-21)
-
-Pilot-selectable intercept angle (R9), control-wheel steering, yaw damper: not wanted. Power-up / pre-flight tests
-(POH sec.2): back burner - the trainer always starts airborne, so there is no start-up sequence to hang them on.
-
-## Done log
-
-- **2026-12-29** — BeyondATC flight planner (`batc/`, `scripts/batc-start.cmd`,
-  `scripts/batc-undo.cmd`): plans on the cached FAA cycle and serves the plan
-  to BeyondATC in SimBrief's format, with live winds from the per-station
-  forecasts in `datasrc.wx`. Also fixed `faa2xp` joining separate
-  stretches of airways that share a name (V457 in PA and Alaska). README,
-  ARCHITECTURE and CLAUDE.md checked against the code and updated.
-
-- **2026-09-24** — F78: moving map declutter + real symbols (requested
-  directly: too many small airports cluttering a PVD->KJFK route).
-  Checked the real Pilot's Guide's Map Setup page (p.35-36, a real
-  documented feature: Large/Medium/Small airport classes, separate VOR/
-  NDB groups, per-category range limits). Added `Airport.size_class`,
-  reworked `main._nearby()` to range-cap by size class and include NDBs
-  (previously `ndb=False` - never shown at all) and VOR-DME/VORTAC
-  navaids, and added real symbol-drawing (`_draw_airport_symbol`,
-  `_draw_vor_symbol` compass-rose hexagon, `_draw_ndb_symbol` ring)
-  replacing the uniform dot. 1059 tests pass.
-
-- **2026-09-24** — F77: the Flight Plan page never scrolled past its
-  first screenful (reported directly: `--plan "KBOS PVD KJFK" --approach
-  "KJFK I22R"`, a 15-waypoint plan on the 530W's ~11-row screen - the
-  whole approach was unreachable). `render._draw_fpl` always drew
-  `wps[:cap]`; now scrolls a `top` offset to keep the cursor centred in
-  the visible window (same fix the NRST list page already had for the
-  identical bug). 1056 tests pass.
-
-- **2026-09-23** — F76: broadened the F74/F75 validation sweep beyond ILS
-  to every approach type (RNAV/GPS, RNP, LOC-only, VOR, LDA - ~90
-  approaches across ~50 major airports). Found KIND's RNP approach
-  H05LZ steering ~35° off its own course onto RW05L's unrelated,
-  separate ILS - `GpsNav._approach_vloc_freq`'s "runway -> its ILS"
-  auto-tune fired for any approach type landing on an ILS-equipped
-  runway, not just the loaded ILS itself. Gated it to the ILS/LOC/
-  LDA/SDF route-type family; RNAV/RNP/VOR/NDB approaches no longer
-  auto-tune an unrelated ILS at all. Several other large excursions the
-  broadened sweep surfaced (KIND H32-Z, KMDW H22LX, KEWR H29-Z, KRSW
-  S24, KPDX VOR-A) were traced individually and are not bugs - real
-  large course changes on offset/curved-final approaches, or the
-  validation script's own simplified FAF/MAP-adjacency assumption not
-  holding for procedures with extra legs. 1055 tests pass.
-
-- **2026-09-23** — F75: a randomized closed-loop validation sweep of ILS
-  approaches at major-metro airports (requested directly, follow-up to
-  F74) found one more real bug: KIAD ILS 19L swung ~172° off course at
-  the CDI's GPS->VLOC switch. Root cause distinct from F74 - KIAD's
-  110.1 is shared between the two ENDS of the same runway (ISGC/RW19L
-  and IIAD/RW01R, exact reciprocals, standard FAA practice), which are
-  too close to geometry to disambiguate reliably; ordinary track noise
-  flipped the pick mid-approach. Fixed by threading `GpsNav.
-  approach_ref` through as a `prefer_ident` hint into
-  `RadioReceiver.resolve`/`RadioStack.resolve`, so the GNS's own known
-  station always wins over a closer/marginally-better-aligned
-  reciprocal-end station. A 28-approach sweep (8 + a follow-up 20)
-  across major airports nationwide is clean after the fix. 1054 tests
-  pass.
-
-- **2026-09-23** — F74: KJFK ILS/LOC 22R playtest report ("aircraft way
-  right chasing the needle, then shoots way left"), reproduced headlessly
-  with a real closed-loop `World`/`SimModel` run rather than guessed at.
-  Two bugs, both firing at the GPS->VLOC CDI auto-switch near the FAF: (1)
-  `radios.py`'s station-resolve picked a course-less navdata duplicate /
-  the wrong same-frequency parallel-runway localizer (KJFK's 109.5 serves
-  both 22R and 04R) by raw nearest-distance - now ranks by
-  (has-course-data, beam-alignment error, distance); (2)
-  `autopilot.py`'s coupler fully reset (zeroing wind trim, restarting the
-  capture timeline) on any CDI-source label change, not just a genuine
-  lateral-mode change - now only resets fully on a real mode change or a
-  far-off-centre new reading. Fixed `xtk` holds within ~0.02 nm through
-  the switch and to the MAP now, vs. the wild swing before. 1051 tests
-  pass.
-
-- **2026-09-23** — F73: cancelling an active Direct-To used a bare CLR
-  press (F14's approximation) instead of the Pilot's Guide's documented
-  DCT > MENU > "Cancel Direct-To NAV?" > ENT (sec.3 pp.47-48). Added
-  `GpsNav._dto_menu`/`_apply_dto_menu` (the Direct-to Options pop-up,
-  reusing the existing `FplMenu` machinery) and `render._dto_menu_page`;
-  dropped the CLR shortcut. Keyboard `X` (MNU) now reaches this menu while
-  the DTO dialog has the keyboard (`main._on_key` previously swallowed
-  every unhandled key there). 1047 tests pass.
-
-- **2026-09-20/21** — `faa2xp/` built and installed (see the side-project
-  section above): FAA CIFP -> X-Plane 12 `Custom Data`, reversible. F48 fixed a
-  trainer CIFP parser bug found on the way (letter-category localizers dropped).
-  894 tests pass.
-
-See `archive/WORKING-2026-09-11.md` for the full dated log through M0–M16 and
-the "gps"/"steam"/"dual" layouts' initial build, and `FINDINGS.md` for every
-playtest-round fix (F1–F29) since.
-
-- **2026-09-17** — `stack` layout built end to end, Phase 0-5 of the
-  checklist above: `--layout stack` (+ `L`-cycle, window resize, mouse
-  input), the right-hand GNS 530/430 + XPDR + S-TEC 55X column
-  (`_gns_unit(no_bezel=True, freq=...)`, `Renderer._stack_xpdr`), the middle
-  NAV1/NAV2 + standalone HDG column (`draw_hdg_indicator`, sharing the
-  six-pack's card via the new `_hdg_card` helper), and the left
-  WX/MAP/PLATE/SETTINGS tab panel + clickable HDG/IAS/ALT AP-bug boxes.
-  `pypdfium2` added for the PLATE tab's inline PDF rasterization. 825 -> 834
-  tests. Two items scoped down from the original design (see Backlog): the
-  SETTINGS wind editor is a single uniform value, not a winds-aloft profile;
-  AP-bug boxes are click-only, no scroll-wheel. Not yet playtested.
-
-- **2026-09-18** — F29: WX/PLATE tabs could only ever show the departure
-  airport - no click target existed to switch stations, and PLATE had no
-  airport strip at all. `_draw_aux_weather`/`_draw_stack_plate` now register
-  `wx:airport:N`/`plate:airport:N`/`plate:chart:N` hit rects, dispatched by
-  `main._on_stack_click` the same way the tab/bug clicks already were. 837 ->
-  839 tests.
-
-- **2026-09-18** — F30: PLATE's chart list ("STR STR STR IAP IAP DP DP DP DP
-  DP") was `chart_code`-only, indistinguishable and unbounded; the middle
-  column (NAV1/NAV2/HDG) was window-width-wide when `draw_nav_head` only
-  ever uses ~440px of it. `_draw_stack_plate` now shows a `plate:filter:CODE`
-  chip row over a scrollable full-chart-name list; `_stack_layout`'s middle
-  column is now a fixed 440px, freeing the rest for the left tab column. 839
-  -> 843 tests.
-
-- **2026-09-18** — F31: 440px still left real dead space, and rendering an
-  actual frame to a PNG (rather than guessing from code) found
-  `draw_ap_panel`'s VS-window column position assumed a `steam`-width box and
-  ran off `stack`'s narrower one, overlapping whatever sat next to it.
-  Narrowed the middle column to 380px; `draw_ap_panel` gained
-  `show_info=False` (drops its now-redundant side info box, wraps the VS
-  window onto its own line instead of overflowing - `steam` unaffected,
-  still the `show_info=True` default); HDG/IAS/ALT bugs moved from a
-  separate bottom row into `Renderer._stack_hdg_info`, next to the HDG dial
-  at the same x NAV1/NAV2 place their own OBS info column. Dropping that
-  bottom row also gave the tab content area its height back, and
-  `_draw_stack_plate`'s image already sizes off the passed rect, so PLATE
-  grows with the column for free. 843 -> 844 tests.
-
-- **2026-09-18** — F32: `draw_hdg_indicator` still centered the dial even
-  after F31's info column moved to a left-biased x - two independently
-  computed geometries for one box, drifted apart, overlapping. Also, that
-  info column showed the *autopilot's* set points, editable right there,
-  when the placement (beside the dial, like NAV1/NAV2's OBS) implied
-  actuals. `draw_hdg_indicator` now calls `_card_geometry` itself (one call
-  site, not two); the info column split into `_stack_hdg_actuals`
-  (read-only, from `Scene.sixpack`) and `_stack_setpoint_bugs` (editable,
-  restored under the tab column where the boxes lived before F31). 844 ->
-  846 tests.
-
-- **2026-09-18** — F33: the round NAV1 head was always built from the raw
-  tuned NAV1 receiver, ignoring `nav.cdi_source` entirely - on the real
-  airplane it's a GPS-slaved analog CDI, so it should show GPS deviation
-  while the GNS's own CDI key is on GPS, the receiver only once it's VLOC.
-  `instruments.gps_nav_head(nav, panel)` repackages `panel.cdi` (already
-  correctly source-switched) into a `NavHead`; `Renderer._nav1_view` picks
-  it or the tuned receiver per `cdi_source`. NAV2 unaffected. 846 -> 852
-  tests.
-
-- **2026-09-18** — F34: PROC only ever loaded a selected procedure - no
-  Load?/Activate? choice existed, so activating one right after selecting
-  it took a second PROC-menu round trip. Verified against the Pilot's Guide
-  p.61 step 5 (text extracted via `pypdfium2` from a mirror with a real
-  text layer): "'Load?' or 'Activate?' (approaches only)" is the actual next
-  step after picking the transition, not a separate later action.
-  `ProcSelect` gained a `LOADACT` step between TRANS and closing;
-  "Activate?" (approaches only - SIDs/STARs get "Load?" only, per the
-  manual) loads then calls the same `_activate_approach` the PROC menu's
-  "Activate Approach?" already uses. 852 -> 855 tests.
-
-- **2026-09-19** — F35: single-unit `stack` gained a COM2/NAV2 tuning panel
-  (`Renderer._stack_radio2`, `ap_h` tall, click flip-flop/MHz/kHz); in
-  `--dual`, FMS2 now drives NAV2 like FMS1 drives NAV1 (`World._panel2`,
-  `Renderer._nav2_view`, FMS2's CDI strip on its own panel). 855 -> 860
-  tests.
+Earlier: [archive/WORKING-2026-12-30.md](archive/WORKING-2026-12-30.md) (September to December) and
+[archive/WORKING-2026-09-11.md](archive/WORKING-2026-09-11.md) (the initial build).

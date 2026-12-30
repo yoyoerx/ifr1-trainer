@@ -1,0 +1,83 @@
+# Panels
+
+[Back to the README](../README.md)
+
+`--layout` picks the panel to start on, and `L` cycles through them in flight.
+
+| `--layout` | What it shows | Mouse |
+|---|---|---|
+| `gps` (default) | The GNS unit with a moving map, HSI, DME and marker lamps | no |
+| `steam` | Six-pack, NAV1 and NAV2 heads, radios, autopilot | no |
+| `stack` | One page with GNS, NAV heads, transponder, autopilot, weather, map and plates | yes |
+| `dual` | Two GNS units stacked, with the map and HSI of the first; needs `--dual` | no |
+| `n7153w` | Photo panel of a Piper Cherokee | yes |
+
+`L` goes gps → steam → stack, then `dual` if you started with `--dual`, and `n7153w` only if you
+started on it. `H` switches the NAV1 head between a round CDI and an HSI on `steam`.
+
+## GPS units
+
+`--unit` picks the GPS:
+
+- `530` (default): GNS 530.
+- `430`: GNS 430. It works the same on a shorter screen.
+- `530w`: the WAAS GNS 530W, with LPV, L/VNAV, LNAV+V and LP+V glidepaths, angular scaling on
+  approach and a 2 nm enroute CDI. `Y` simulates a loss of WAAS integrity.
+
+`--dual` adds a second, independent unit: a 430 beside a 530 or 530W, or a 530 beside a 430. Both
+start on the same plan, and then each keeps its own plan, cursor and nav state. The IFR-1's FMS1 and
+FMS2 selector positions drive them. On the keyboard, `U` swaps which one the GNS keys work, and
+`KBD FMS2` shows while it is the second. Without `--layout`, `--dual` starts on the `dual` panel.
+
+NAV1 follows the GNS's CDI key: GPS course and deviation on GPS, the tuned receiver on VLOC. With
+`--dual`, NAV2 follows the second unit the same way.
+
+## `stack`
+
+The window is larger on this panel (1360 x 860) and goes back when you leave it.
+
+- **Left:** tabs, with the autopilot targets below them. Click `+` or `-` to change heading, airspeed
+  or altitude.
+  - **WX:** METAR and TAF. Click an airport of the flight plan to switch.
+  - **MAP:** the moving map.
+  - **PLATE:** approach plates, drawn in the panel. Click an airport, a chart type and a chart.
+  - **SETTINGS:** wind and time warp. The wind here is one direction and speed for all altitudes, and
+    it replaces a winds-aloft profile.
+- **Middle:** NAV1, NAV2 and a heading indicator, with the actual heading, airspeed, altitude and
+  altimeter setting beside it.
+- **Right:** the GNS with its COM and NAV frequencies, the second GNS with `--dual` (or a COM2/NAV2
+  tuning box without it), the transponder and the S-TEC 55X autopilot.
+
+## `n7153w`
+
+This is the photorealistic panel of N7153W, a Piper Cherokee: its flight
+instruments, CDI with glideslope, GNS 430, SL 40 (COM2), GTX 330 and marker lamps, each where it
+is in the airplane. It uses a GNS 430 unless `--unit` says otherwise, and the window fits the
+screen. The GNS 430 is as small as the real one, so press `Z` or click its screen to show it
+enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
+The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine and
+fuel gauges are for looks: the trainer has no engine model. There is no NAV2 or DME indicator.
+
+### Mouse
+
+The mouse works its buttons and knobs. Point at one to see what it does and its value. Click a
+button, and turn a knob with the wheel. On a double knob the cap is the small knob and the ring is
+the large one (or hold Shift for the large one); click the cap to push it. A single knob also
+turns when you click its left or right half, and Shift turns it ten times as fast.
+
+- **GMA 340**: COM1/COM2 listen buttons, NAV1/NAV2 (the Morse ident), COM1/COM2 MIC, TEST. The other keys have nothing to act on.
+- **GNS 430**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
+  on/off). The left knob tunes COM; push it for
+  VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
+- **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL.
+- **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
+  count-up timer.
+- **Timers**: STOP/START starts and stops the count. Click MIN or SEC, or hold STOP/START, to reset it.
+- **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
+  indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
+  changes the speed, altitude or heading to fly, because the airplane has no control for those.
+
+### Artwork
+
+The photo is not in the repository: put it at `data/panels/n7153w/panel.png` (`photo_panel.py`
+lists the files), and without it the panel is drawn plain.

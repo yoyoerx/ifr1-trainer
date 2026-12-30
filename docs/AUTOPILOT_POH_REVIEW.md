@@ -60,7 +60,7 @@ Status: **OK** matches the text - **PARTIAL** right idea, wrong numbers or missi
 | A1 | Sec.3.3.3, 3.3.4: LOC/VOR **front course** inbound: **APR** button = NAV APR, intercepts and tracks. | `press_apr` through the same coupler as NAV, tracking in CAP SOFT (never SOFT). | **OK** |
 | A2 | Sec.3.3.1: REV = back course (HSI: course pointer stays on the front course, AP reverses sensing). | `press_rev` reverses the deflection sign. | **OK** |
 | A3 | Sec.3.2.1.1 p.3-12: **GS arms automatically** after 1 s (rev 5+; 10 s rev 4-) when: NAV APR + **ALT engaged** + no flags + LOC freq + within **50%** of LOC + **>10%** GDI below the glideslope. | F53: GS arms itself after 1 s of: APR + ALT engaged, LOC tuned on VLOC, no flags, within 50% of the localizer, >10% GDI below the beam (`_track_glideslope`). Rev 4 (10 s / 60%) is not modelled. | **OK** |
-| A4 | p.3-12: GS **captures at 5% GDI** below centerline; ALT annunciation drops. | F53: engages at 5% GDI below the beam (the ALT annunciation goes out); nominal descent uses the 3.00 deg rate (5.31 fpm/kt). Headless ILS 08: |GDI| <= 0.05 through the approach in 0/270@25/090@30 wind. | **OK** |
+| A4 | p.3-12: GS **captures at 5% GDI** below centerline; ALT annunciation drops. | F53: engages at 5% GDI below the beam (the ALT annunciation goes out); nominal descent uses the 3.00 deg rate (5.31 fpm/kt). Headless ILS 08: \|GDI\| <= 0.05 through the approach in 0/270@25/090@30 wind. | **OK** |
 | A5 | p.3-12: pressing **APR** with GS armed disables it (GS flashes); again re-arms (1 s / 10 s). Pressing **ALT** above the beam engages GS manually; caution >20% above - "aggressive". | F53: APR press with GS armed disarms it (GS flashes), the next press re-arms it (back after 1 s); ALT press with APR+ALT and a usable beam engages GS at once, ALT again leaves it. The >20%-above caution is not enforced (the descent is just rate-clamped). | **OK** |
 | A6 | p.3-13: GS annunciation **flashes** at >50% GDI or flag (with FAIL). | F53: the GS annunciation flashes at >50% GDI or a flag (`flashing`, blinking in the panel). | **OK** |
 | A7 | p.3-12: at DH disconnect - the AP does not level off (sec.3.5.1 caution for WAAS at DH/MDA). | No automatic level-off at DH/MDA - the pilot disconnects (POH sec.3.2.1, 3.5.1 caution); the trainer does the same. | **OK** |
@@ -92,22 +92,20 @@ Docstring/comment citations in `autopilot.py` to "POH sec.4.2.2" and "sec.4.2.5"
 edition (its intercept text is sec.3.1.2, GPSS is sec.3.1.3; sec.4.2 is pitch limits). They should be re-pointed
 or the other edition sourced and saved beside this one.
 
-## 5. Recommended order (highest training impact first)
+## 5. What came of it
 
-1. **VLOC intercept + capture, staged (R1-R5, R7, R8, A1).** One shared "CDI coupler" with the POH's 45 deg
-   cut, 100->20% turn-in, 15% capture, and the CAP -> CAP SOFT -> SOFT timeline (90/45/15% std-rate limits,
-   wind correction at +30 s, ignore excursions in SOFT). This is the bulk of what a pilot sees on every
-   VOR/LOC/ILS.
-2. **Per-mode turn-rate limits (R10)** in `SimModel`/`Commands` (90% NAV/APR/HDG/REV; GPSS 90-130%).
-3. **NAV vs GPSS (R11).** NAV follows the selected course pointer / CDI deflection (GPS or VLOC); GPSS follows
-   the GPS. Add the 530 "Set course to ###" advisory (Pilot's Guide p.80, >10 deg difference).
-4. **RDY / roll-mode interlock (R16)** and disconnect alert (O2).
-5. **Glideslope auto-arm, 5% capture, APR re-arm (A3-A5).**
-6. **Knob ranges and flashes (P1-P3, R6, A6).**
-7. **Pilot-selectable intercept angle (R9)**, GPS glideslope (A8), CWS (O1).
+Every item recommended here has been built (F49 to F57, F80) or decided against:
 
-Decisions to make before starting: the S-TEC turn-in point and the timed stages are not published as
-formulas - they are "variable"/closure-rate driven. The trainer would pick and document its own model (F49
-already does for the GPS leg); tests should assert the POH's bounds (45 deg, 100-20%, 15%, 15/30/75 s,
-90/45/15%), not a specific curve. And R11 changes the pilot workflow (keeping the course pointer on DTK),
-so it should be a setting, not a silent change.
+| Item | Result |
+|---|---|
+| Staged VLOC intercept and capture (R1-R5, R7, R8, A1) | F49, F50, F57 |
+| Turn-rate limit per mode (R10) | F50 |
+| NAV or GPSS, and "Set course to ###" (R11) | F51, then F80: the course pointer steers only on a VOR |
+| RDY and the roll-mode interlock (R16), disconnect flash (O2) | F52, F54 |
+| Glideslope auto-arm, 5% capture, APR re-arm (A3-A5) | F53 |
+| Knob ranges and flashes (P1-P3, R6, A6) | F53, F54, F57 |
+| GPS glideslope (A8) | F55, F56 |
+| Selectable intercept angle (R9), control-wheel steering (O1), yaw damper (O5) | Not wanted (2026-09-21) |
+
+Still not modelled: audible alerts (P5, O2) and the power-up tests (O3). The manual gives bounds for the turn-in and
+the timed stages, not formulas, so the curves inside those bounds are the trainer's own (F57).

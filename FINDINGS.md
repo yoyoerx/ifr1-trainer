@@ -1,27 +1,51 @@
-# FINDINGS.md — GNS 530 function/graphics validation
+# FINDINGS.md — validation log
 
-Validation of the trainer's GNS 530 surface against the **Garmin GNS 530(A)
-Pilot's Guide and Reference, 190-00181-00 Rev. H** (Dec 2009, Main SW 6.03).
-Modules audited: `gpsnav.py`, `gns530.py`, `instruments.py`, `render.py`,
-`main.py`.
+Every behavior checked against the manuals, and each fix, numbered F1 onward. Check it before changing CDI, navigation
+or autopilot behavior. Add new entries after the last F number; code comments and tests cite these numbers, so never
+reuse or renumber them.
 
-Date: 2026-09-10. Re-validated against the actual Pilot's Guide PDF 2026-09-11
-(prior passes worked from a paraphrased summary of the manual's text, not the
-document itself).
+**Sources**
+
+- **Pilot's Guide:** Garmin GNS 530(A) Pilot's Guide and Reference, 190-00181-00 Rev. H (Dec 2009, Main SW 6.03).
+- **500W Pilot's Guide:** 190-00357-00 Rev. K, for the 530W (F55 onward).
+- **S-TEC POH:** System Fifty Five X, 4th Ed.; see `docs/AUTOPILOT_POH_REVIEW.md`.
+- **AC 00-31A**, for the Morse idents (F81).
+
+**Replaced entries**
+
+| Entry | Now |
+|---|---|
+| F14: CLR cancels a Direct-To | F73: through the Direct-To page's menu |
+| F40: ident Morse speed | F81: FAA dot length |
+| F51, and F52 item 1: NAV and APR fly the course pointer | F80: the pointer steers only on a VOR |
+
+**Find an entry**
+
+| Subject | Entries |
+|---|---|
+| CDI scale, source and needles | F1-F3, F12, F13, F18, F33, F36, F42, F47, F53, F69 |
+| Flight plan, Direct-To, legs and holds | F5, F10, F11, F14, F16, F17, F43, F45, F46, F67, F69, F73, F77 |
+| Approaches and procedures | F34, F67, F69, F74-F76, F79 |
+| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66 |
+| Airspace, map and centers | F16, F62-F65, F68, F78 |
+| 530W (WAAS) | F55, F56, F58, F70 |
+| Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81 |
+| `stack` layout | F29-F32, F35, F37, F72 |
+| Winds, ground contact, performance | F37, F39, F68, F71 |
 
 ---
 
-## Verdict
+## Verdict of the first audit (2026-09-10)
 
 The avionics **core the project claims** — flight plan, Direct-To, waypoint
 sequencing with turn anticipation, SUSP, OBS, CDI source, nav-data expiry — is
 present and behaviourally faithful to the manual. The gaps are (a) three CDI
 fidelity bugs, (b) features that exist in the core but were unreachable from the
-running trainer, and (c) UI-surface / procedure richness that is milestone-scale
-and already tracked as parked work in `WORKING.md`.
+running trainer, and (c) larger UI and procedure features, listed under "Deferred" at the end.
 
-Items **F1–F11** below are fixed in this pass (code + tests). Items **D1–D9** are
-documented as deferred, with rationale.
+Items **F1–F11** came from this audit. Items **D1–D9** were deferred then; the table at the end says what became
+of them.
 
 **2026-09-11 re-validation:** pulled the actual 288-page manual PDF
 (`static.garmin.com/pumac/GNS530_PilotsGuide.pdf`, Dec 2009 / Rev H — matches
@@ -36,7 +60,7 @@ no further code was needed there.
 
 ---
 
-## Fixed this pass
+## Findings
 
 ### F1 — Enroute GPS CDI full-scale was 2.0 nm, should be 5.0 nm
 `instruments.GPS_FULL_SCALE_NM[Phase.ENROUTE]` was `2.0`. The 530 Pilot's Guide
@@ -1787,38 +1811,6 @@ not part of what was reported.
 instead of `gp.fpl.to_wp`, and to establish a realistic off-course position first, matching how a
 real GPS always has a position by the time PROC is pressed).
 
-## Deferred — milestone-scale, tracked in WORKING.md
-
-These are real gaps against the manual but each is a multi-day feature, not a
-defect in the implemented surface. They are consistent with the project's stated
-scope ("cheap 2D rendering", "correct avionics behaviour" first) and most are
-already listed as parked in `WORKING.md` (M4 / M5 follow-ups).
-
-**M14–M16 update (2026-09-11):** D4 + D5 done, D1 + D3 + D6 substantially done.
-The remaining items are polish; each row below is annotated with its current
-state.
-
-| # | Gap vs manual | State | Tracked as |
-|---|---|---|---|
-| D1 | **Select Direct-To Waypoint page** — identifier spinner **done** (M11); WPT/NRST pick now available via their own pages + ENT (M15). **ENT-ENT activation fixed (2026-09-11)**: the page previously activated on a single ENT; sec.4.1 of the Pilot's Guide is explicit that ENT always confirms the identifier ("Activate?" highlighted) and a *second* ENT activates — with no shortcut even to re-centre on the already-active waypoint ("Press the Direct-to Key, followed by the ENT Key twice"). `DirectToEntry.confirming` gates this; CLR while confirming backs out to editing rather than closing the page outright. Still missing: facility/city name search (Spell'N'Find), a `CRS` course field, `+MAP` from the map pointer. | mostly done | WORKING.md "Done log" 2026-09-11 |
-| D2 | **Flight Plan Catalog** — in-place add/delete/replace of the *active* plan (M15); **19 stored plans (FPL 01-19), recall/store/copy/invert/sort/delete + a comment line are DONE (2026-09-11)**: `GpsNav.fpl_catalog` + a Flight Plan Catalog page (ENT recalls, CLR deletes) + the MNU key's `FplMenu` pop-up (Invert/Copy/Sort/Delete Flight Plan); `FlightPlan.comment` (auto "ORIGIN/DEST", or `catalog_set_comment`) shown on the Catalog page and used to sort it; `crossfill(other)` copies the active plan to another `GpsNav` instance. Still deferred: an on-screen free-text comment editor (API only) and a live second FMS unit for crossfill to actually target (`main.World` runs one GPS; see M8 follow-up). | mostly done | WORKING.md "Done log" 2026-09-11 |
-| D3 | **Interactive PROC picker** — on-screen approach/SID/STAR + transition selector. **DONE**: `gpsnav.ProcSelect` (`begin_proc_select`), a MENU → PROC → TRANS modal wizard on the PROC bezel key (`render._proc_page`), ending in `load_procedure`; Activate Approach / Vectors-To-Final once loaded. | **DONE** | WORKING.md "Done log" 2026-09-11 |
-| D4 | **Non-fix procedure legs** — CA/VA/FA/CD/VD/FD/FC/CR/VR/CI/VI/PI/HM/HA/FM/VM synthesis + DME/RF arcs; MAP/HOLD/FAF map symbols. | **DONE (M14)** | — |
-| D5 | **`SUSP` at the missed-approach point** and manual-termination legs (latched, no re-trip). **A holding pattern is actually flown**, not just suspended: the AIM 5-3-9 entry (`navmath.hold_entry`) + one circuit on synthetic outbound/inbound legs; a single-circuit HILPT (`HF`) auto-continues once re-established inbound, `HM`/`HA` repeat until SUSP is released. | **DONE (M14 + 2026-09-11)** | WORKING.md "Done log" 2026-09-11 |
-| D6 | **Page bodies** — Default NAV, Flight Plan, Flight Plan Catalog, **VNAV**, an **in-screen Map** page, **WPT (Airport/INT/NDB/VOR)**, **NRST (APT/VOR/NDB/INT)** and the full **AUX group** (Trip Planning, Utility, Setup, Nav Data) are all drawn (M15 + 2026-09-11). Still stubs: NAV/COM and Position (both fall through to the Default NAV body). | mostly done | WORKING.md "Done log" 2026-09-11 |
-| D7 | **VNAV** — **DONE (2026-09-11)**: `gpsnav.VnavProfile`/`VnavStatus` program a target fix/altitude/descent-angle and report distance-to-target, top-of-descent distance and vertical deviation once armed, on a dedicated VNAV page (ALT bezel key). Computed on demand from ownship altitude (`vnav_status(alt_ft)`) rather than folded into `update()`/`NavState`, so it's a page-and-a-half of guidance, not a fully-modelled vertical FMS (no "distance before" offset field, no coupling to the autopilot's VS/ALT capture). | **DONE** | WORKING.md "Done log" 2026-09-11 |
-| D8 | **VLOC auto-tune** + **GPS→VLOC CDI auto-switch** on an active LOC/ILS approach are **DONE**: `--approach` stages the frequency to VLOC standby (`GpsNav._approach_vloc_freq`); `World._auto_vloc` auto-*activates* it near the FAF only when nobody is at the controls (GPS-follow, autopilot off) — with the AP flying APR/GS (the normal case) the pilot presses SWAP themselves and a one-shot `TUNE VLOC` message reminds them — and always auto-switches the CDI GPS→VLOC once the correct frequency is received. **Morse ident is DONE (2026-09-11)** as a visual blink (`radios.morse_is_keyed`, no audio backend) synced beside the station ident. | mostly done | WORKING.md "Done log" 2026-09-11 |
-| D9 | **IFR-1 long-press events** — **DONE (2026-09-11)**: `ifr1.IFR1.poll()` times a held button off the wall clock (the device only pushes a report on a state change, so a sustained hold produces no further frames) and fires `Event.long_press` past `LONG_PRESS_S`; `route_event` binds `CLR`-hold → Default NAV (F8) and COM `SWAP`-hold → 121.5 (F9) directly to the device, with the keyboard `Home`/`F11` kept as a no-hardware fallback. | **DONE** | WORKING.md "Done log" 2026-09-11 |
-
----
-
-## Not applicable to this trainer
-
-TAWS / TERRAIN pages, TIS / GTS traffic, weather data link, FDE/RAIM pages,
-Satellite Status page, checklists, fuel planning sensors, the instrument-panel
-self-test page, crossfill to a second unit. These are out of scope per
-`ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).
-
 ### F80 - The course knob steers the autopilot only on a VOR
 
 User decision, 2026-12-29, after a flight where NAV was engaged in the air with the CRS card apparently never
@@ -1847,3 +1839,30 @@ User request, 2026-12-30: hear the Morse ident on NAV1 or NAV2 through the audio
 * The GNS VLOC volume knob sets NAV1's volume and its push turns the ident tone on/off (430 Pilot's Guide,
   Key and Knob Functions).
 * Not modelled: voice idents and the DME's own 1350 Hz ident.
+
+---
+
+## Deferred in the first audit
+
+What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
+
+| # | Gap vs manual | State | Tracked as |
+|---|---|---|---|
+| D1 | **Select Direct-To Waypoint page** — identifier spinner **done** (M11); WPT/NRST pick now available via their own pages + ENT (M15). **ENT-ENT activation fixed (2026-09-11)**: the page previously activated on a single ENT; sec.4.1 of the Pilot's Guide is explicit that ENT always confirms the identifier ("Activate?" highlighted) and a *second* ENT activates — with no shortcut even to re-centre on the already-active waypoint ("Press the Direct-to Key, followed by the ENT Key twice"). `DirectToEntry.confirming` gates this; CLR while confirming backs out to editing rather than closing the page outright. Still missing: facility/city name search (Spell'N'Find), a `CRS` course field, `+MAP` from the map pointer. | mostly done | archive/WORKING-2026-09-11.md |
+| D2 | **Flight Plan Catalog** — in-place add/delete/replace of the *active* plan (M15); **19 stored plans (FPL 01-19), recall/store/copy/invert/sort/delete + a comment line are DONE (2026-09-11)**: `GpsNav.fpl_catalog` + a Flight Plan Catalog page (ENT recalls, CLR deletes) + the MNU key's `FplMenu` pop-up (Invert/Copy/Sort/Delete Flight Plan); `FlightPlan.comment` (auto "ORIGIN/DEST", or `catalog_set_comment`) shown on the Catalog page and used to sort it; `crossfill(other)` copies the active plan to another `GpsNav` instance. Still open: an on-screen comment editor, and a way to crossfill between the two units of `--dual` (both API only). | mostly done | archive/WORKING-2026-09-11.md |
+| D3 | **Interactive PROC picker** — on-screen approach/SID/STAR + transition selector. **DONE**: `gpsnav.ProcSelect` (`begin_proc_select`), a MENU → PROC → TRANS modal wizard on the PROC bezel key (`render._proc_page`), ending in `load_procedure`; Activate Approach / Vectors-To-Final once loaded. | **DONE** | archive/WORKING-2026-09-11.md |
+| D4 | **Non-fix procedure legs** — CA/VA/FA/CD/VD/FD/FC/CR/VR/CI/VI/PI/HM/HA/FM/VM synthesis + DME/RF arcs; MAP/HOLD/FAF map symbols. | **DONE (M14)** | — |
+| D5 | **`SUSP` at the missed-approach point** and manual-termination legs (latched, no re-trip). **A holding pattern is actually flown**, not just suspended: the AIM 5-3-9 entry (`navmath.hold_entry`) + one circuit on synthetic outbound/inbound legs; a single-circuit HILPT (`HF`) auto-continues once re-established inbound, `HM`/`HA` repeat until SUSP is released. | **DONE (M14 + 2026-09-11)** | archive/WORKING-2026-09-11.md |
+| D6 | **Page bodies** — Default NAV, Flight Plan, Flight Plan Catalog, **VNAV**, an **in-screen Map** page, **WPT (Airport/INT/NDB/VOR)**, **NRST (APT/VOR/NDB/INT)** and the full **AUX group** (Trip Planning, Utility, Setup, Nav Data) are all drawn (M15 + 2026-09-11). NAV/COM was added in F59. Still a stub: Position (it shows the Default NAV body). | mostly done | archive/WORKING-2026-09-11.md |
+| D7 | **VNAV** — **DONE (2026-09-11)**: `gpsnav.VnavProfile`/`VnavStatus` program a target fix/altitude/descent-angle and report distance-to-target, top-of-descent distance and vertical deviation once armed, on a dedicated VNAV page (ALT bezel key). Computed on demand from ownship altitude (`vnav_status(alt_ft)`) rather than folded into `update()`/`NavState`, so it's a page-and-a-half of guidance, not a fully-modelled vertical FMS (no "distance before" offset field, no coupling to the autopilot's VS/ALT capture). | **DONE** | archive/WORKING-2026-09-11.md |
+| D8 | **VLOC auto-tune** + **GPS→VLOC CDI auto-switch** on an active LOC/ILS approach are **DONE**: `--approach` stages the frequency to VLOC standby (`GpsNav._approach_vloc_freq`); `World._auto_vloc` auto-*activates* it near the FAF only when nobody is at the controls (GPS-follow, autopilot off) — with the AP flying APR/GS (the normal case) the pilot presses SWAP themselves and a one-shot `TUNE VLOC` message reminds them — and always auto-switches the CDI GPS→VLOC once the correct frequency is received. **Morse ident is DONE (2026-09-11)** as a visual blink beside the station ident, and audible since F81. | mostly done | archive/WORKING-2026-09-11.md |
+| D9 | **IFR-1 long-press events** — **DONE (2026-09-11)**: `ifr1.IFR1.poll()` times a held button off the wall clock (the device only pushes a report on a state change, so a sustained hold produces no further frames) and fires `Event.long_press` past `LONG_PRESS_S`; `route_event` binds `CLR`-hold → Default NAV (F8) and COM `SWAP`-hold → 121.5 (F9) directly to the device, with the keyboard `Home`/`F11` kept as a no-hardware fallback. | **DONE** | archive/WORKING-2026-09-11.md |
+
+---
+
+## Not applicable to this trainer
+
+TAWS / TERRAIN pages, TIS / GTS traffic, weather data link, FDE/RAIM pages,
+Satellite Status page, checklists, fuel planning sensors, the instrument-panel
+self-test page, crossfill to a second unit. These are out of scope per
+`ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).
