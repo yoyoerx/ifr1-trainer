@@ -995,6 +995,79 @@ def test_menu_on_dto_page_clr_backs_out_without_cancelling(db):
     assert w.gns.dto is not None                       # not cancelled
 
 
+def _on_page(g, page, *, cursor=True):
+    from gpsnav import PAGE_GROUPS
+    group = next(name for name, pages in PAGE_GROUPS.items() if page in pages)
+    g.cursor.group = list(PAGE_GROUPS).index(group)
+    g.cursor.page = PAGE_GROUPS[group].index(page)
+    if cursor:
+        main_mod._on_key(_key(pygame.K_TAB), _KeyWorld(g), {})
+
+
+class _KeyWorld:
+    """Just enough of `World` for a GNS key."""
+
+    def __init__(self, g):
+        self.gns, self.gns2 = g, None
+
+
+@pytest.mark.parametrize("enter", [pygame.K_RETURN, pygame.K_KP_ENTER])
+def test_on_key_enter_tunes_a_listed_frequency(db, enter):
+    """F82: Enter had no keyboard route to the GNS outside the dialogs and the Flight Plan page."""
+    w = _bare_world(db)
+    ui = {}
+    w.gns.update(Point(40.0, -74.0), 0.0, 120.0)
+    _on_page(w.gns, "Nearest VOR")
+    main_mod._on_key(_key(pygame.K_PAGEUP, shift=True), w, ui)     # large knob -> the frequency
+    main_mod._on_key(_key(enter), w, ui)
+    assert w.gns.pop_tune_requests() == [("VLOC", 113.0, "VOR")]
+
+
+def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
+    w = _bare_world(db)
+    ui = {}
+    g = w.gns
+    g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
+    g.vnav_set("CHAR", 2000.0)
+    armed = g.vnav.armed
+    _on_page(g, "VNAV", cursor=False)
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert g.vnav.armed is not armed
+
+    assert g.catalog_store(0)
+    g.fpl.clear()
+    _on_page(g, "Flight Plan Catalog")
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert [p.ident for p in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
+    assert g.cursor.page_name == "Flight Plan"
+
+
+def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeypatch):
+    w = _bare_world(db)
+    ui = {}
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(w.gns, "Charts")
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert opened == [w.gns]
+
+    w.gns._restart_confirm = {"vtf": False}
+    done = []
+    monkeypatch.setattr(w.gns, "_activate_approach", lambda *, vtf: done.append(vtf))
+    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
+    assert done == [False] and w.gns._restart_confirm is None and opened == [w.gns]
+
+
+def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
+    second = gns430_mod.Gns430(db)
+    w = _bare_world(db, gns2=second)
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(second, "Charts")
+    main_mod._on_key(_key(pygame.K_RETURN), w, {"kbd_fms2": True})
+    assert opened == [second]
+
+
 def test_on_key_x_opens_and_drives_the_fpl_menu(db):
     """O1: "Menu button needs a key" - the MNU key had no keyboard route at
     all. `X` opens it; once open, Up/Down move the selection and Enter

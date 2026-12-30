@@ -65,12 +65,9 @@ The keyboard works alongside the IFR-1 or without it (`--no-device`).
 With the cursor on (`Tab`), `PgUp`/`PgDn` act as the inner knob and `Shift+PgUp`/`Shift+PgDn` as the outer
 one, so you can scroll lists and change fields.
 
-**What the keyboard can't do.** It has no key to tune COM1 or NAV1 or to set the transponder. `Enter` works only
-on the Direct-To, PROC, menu and Flight Plan pages, so it can't put a listed frequency in standby, open a chart,
-recall a stored flight plan or arm VNAV. Without the IFR-1, the mouse covers most of this:
-
-- on the `stack` panel you can open plates and tune COM2 and NAV2;
-- on the `n7153w` panel you can work every GNS, COM and transponder control.
+**What the keyboard can't do.** It has no key to tune COM1 or NAV1 directly or to set the transponder. You can put a
+frequency listed on a GNS page in standby with `Enter`, but no key swaps it to active. Without the IFR-1, use the
+mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
 
 ### Anytime
 
@@ -93,6 +90,7 @@ recall a stored flight plan or arm VNAV. Without the IFR-1, the mouse covers mos
 | `PgUp` / `PgDn` | Page within the current group (small knob) |
 | `Shift+PgUp` / `Shift+PgDn` | Page **group**: NAV → WPT → AUX → NRST (large knob) |
 | `Tab` | CRSR (cursor on/off) |
+| `Enter` | ENT: put the highlighted frequency in standby (Nearest, waypoint and NAV/COM pages), open the highlighted airport or navaid, open a chart, arm VNAV, recall a stored flight plan, or answer "Yes" in a confirmation window |
 | `D` | Open the Direct-To entry page. With the cursor on a Flight Plan leg, press `D` twice for "Activate Leg?", then `Enter` |
 | `C` | CLR: back out of a page, delete the selected Flight Plan or Catalog row, or return to Default NAV. It does **not** cancel an active Direct-To; use `X` for that |
 | `R` | Open PROC (approach/SID/STAR selector) |

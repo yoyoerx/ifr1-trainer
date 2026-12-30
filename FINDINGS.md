@@ -26,7 +26,7 @@ reuse or renumber them.
 | CDI scale, source and needles | F1-F3, F12, F13, F18, F33, F36, F42, F47, F53, F69 |
 | Flight plan, Direct-To, legs and holds | F5, F10, F11, F14, F16, F17, F43, F45, F46, F67, F69, F73, F77 |
 | Approaches and procedures | F34, F67, F69, F74-F76, F79 |
-| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66 |
+| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82 |
 | Airspace, map and centers | F16, F62-F65, F68, F78 |
 | 530W (WAAS) | F55, F56, F58, F70 |
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
@@ -1839,6 +1839,16 @@ User request, 2026-12-30: hear the Morse ident on NAV1 or NAV2 through the audio
 * The GNS VLOC volume knob sets NAV1's volume and its push turns the ident tone on/off (430 Pilot's Guide,
   Key and Knob Functions).
 * Not modelled: voice idents and the DME's own 1350 Hz ident.
+
+### F82 - Enter did nothing on most GNS pages from the keyboard
+
+Found 2026-12-30 while checking the docs. `main._on_key` sent ENT only from the Direct-To, PROC and menu windows
+and the Flight Plan page. On the Nearest, WPT, NAV/COM, Charts, VNAV and Flight Plan Catalog pages, and in the
+"Restart Approach?" and airspace windows, Enter had no handler, so F59's "ENT puts the frequency in standby" worked
+only with the IFR-1 or the `n7153w` mouse.
+
+**Fix:** Enter (and keypad Enter) now sends ENT to the unit the keyboard is driving. On the Charts page it opens the
+selected plate, as the IFR-1 does, unless a confirmation or airspace window is open over it.
 
 ---
 

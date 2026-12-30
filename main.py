@@ -1621,6 +1621,15 @@ def _on_key(e, w: World, ui: dict) -> None:
 
     if k == pygame.K_ESCAPE:
         ui["running"] = False
+    elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        # ENT on every other page (Nearest, WPT, NAV/COM, Charts, VNAV,
+        # Catalog) and in the confirmation windows (F82). A window open over
+        # the Charts page takes the key instead of opening a plate.
+        window = any(getattr(g, a, None) is not None
+                     for a in ("_remove_confirm", "_restart_confirm", "_airspace_info"))
+        if g.cursor.page_name == "Charts" and not window:
+            _open_selected_chart(w, g)          # file I/O, so not in gpsnav (as in route_event)
+        g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     elif k == pygame.K_LEFT:
         w.manual_heading = (w.manual_heading - 5) % 360
     elif k == pygame.K_RIGHT:
