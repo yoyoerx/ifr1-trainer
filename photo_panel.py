@@ -66,6 +66,8 @@ ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine
 PAINT = (226, 226, 212)
 FACE = (17, 18, 19)
 GREEN, YELLOW, RED = (30, 128, 60), (222, 176, 24), (196, 36, 30)
+TACH_ARCS = ((800, 2050, GREEN), (2050, 2350, YELLOW), (2350, 2700, GREEN))   # N7153W's, plus a red line at 2700
+TACH_RIM = (2946, 417)                                     # middle of the face in the close-up; the hub is off to one side
 LIME, ORANGE = (214, 232, 40), (236, 92, 24)
 _SS = 2                               # moving parts are drawn at 2x and smoothed down
 
@@ -323,8 +325,16 @@ class PhotoPanel:
             self._pivots[name] = ((px - x + mr) * K, (py - y + mr) * K)
             if name == "tachometer":                       # its coloured arcs were lost with the glare
                 at, a = self._pivots[name], lambda v: _interp(_TACH_ART, v)
-                for v0, v1, c in ((2150, 2350, YELLOW), (2350, 2700, GREEN)):
-                    self._arc(s, r, 139 * K, 145 * K, a(v0), a(v1), c, at=at)
+                mid = ((TACH_RIM[0] - x + mr) * K, (TACH_RIM[1] - y + mr) * K)
+                def on_rim(v, rad):                        # where the needle at v crosses a ring round the face
+                    ux, uy = math.sin(math.radians(a(v))), -math.cos(math.radians(a(v)))
+                    dx, dy = at[0] - mid[0], at[1] - mid[1]
+                    b = ux * dx + uy * dy
+                    t = -b + math.sqrt(b * b - dx * dx - dy * dy + (rad * K) ** 2)
+                    return at[0] + ux * t, at[1] + uy * t
+                for v0, v1, c in TACH_ARCS:
+                    vs = range(v0, v1 + 1, 25)
+                    pygame.draw.polygon(s, c, [on_rim(v, 129) for v in vs] + [on_rim(v, 123) for v in reversed(vs)])
                 self._tick(s, r, 122 * K, 147 * K, a(2700), 5 * K, RED, at=at)          # red line
             return s
         s.fill((*FACE, 255))
@@ -404,8 +414,8 @@ class PhotoPanel:
         return s
 
     def _face_tachometer(self, s, r):
-        self._arc(s, r, r * .86, r * .93, tach_angle(2150), tach_angle(2350), YELLOW)
-        self._arc(s, r, r * .86, r * .93, tach_angle(2350), tach_angle(2700), GREEN)
+        for v0, v1, c in TACH_ARCS:
+            self._arc(s, r, r * .86, r * .93, tach_angle(v0), tach_angle(v1), c)
         for v in range(0, 3501, 100):
             big = v % 500 == 0
             self._tick(s, r, r * (.80 if big else .87), r * .95, tach_angle(v), r * (.035 if big else .018))
