@@ -44,6 +44,10 @@ DIALS = {
 FACE_ORIGIN = {"airspeed": (315, 255), "altimeter": (322, 622), "tachometer": (2779, 240),
                "egt": (2420, 235), "clock": (870, 755)}
 FACE_SIZE = {"clock": 260}
+# where the needle turns on each close-up. The photo looks at the dials from the
+# right, so this is not quite the middle of the opening.
+PIVOTS = {"airspeed": (507, 422), "altimeter": (526, 785), "tachometer": (2931, 427),
+          "egt": (2592, 463), "clock": (1011, 865)}
 SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
 MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
 COMPASS = (88, 517, 134, 100)
@@ -66,8 +70,14 @@ LIME, ORANGE = (214, 232, 40), (236, 92, 24)
 _SS = 2                               # moving parts are drawn at 2x and smoothed down
 
 # airspeed dial, mph -> degrees clockwise from the top, read off the photo
-_ASI = ((0, 0), (40, 20), (60, 47), (80, 88), (100, 135), (120, 185), (140, 241), (160, 289), (180, 340))
+_ASI = ((0, 0), (40, 20.7), (50, 34.8), (60, 52.4), (70, 69.5), (80, 88.6), (90, 109.4), (100, 130.9), (110, 158.6),
+        (120, 184.4), (130, 209.7), (140, 234.4), (150, 259.8), (160, 288.3), (170, 314.5), (180, 337.9))
+# the tachometer close-up's own marks, seen at that angle (rpm -> degrees)
+_TACH_ART = ((0, 226.4), (500, 260.3), (1000, 299.6), (1500, 340.3), (2000, 19.9 + 360), (2500, 58.0 + 360),
+             (3000, 97.5 + 360), (3500, 138.6 + 360))
 _VSI = ((0, 0), (500, 55), (1000, 105), (1500, 146), (2000, 172))
+# altimeter close-up, the same way (digit on the dial -> degrees)
+_ALT_ART = tuple((d, d * 36 + e) for d, e in enumerate((-2, -.5, 0, 2, -1, -2.6, -2, -1, 0, -.5, -2)))
 KT_TO_MPH = 1.15078
 
 
@@ -146,6 +156,7 @@ class PhotoPanel:
             self.bg.blit(pygame.transform.smoothscale(art, size), (0, 0))
         else:
             self._plain_background()
+        self._pivots: dict = {}                        # dial -> needle centre on a close-up, 2x px
         self._statics = {n: self._static(n, art_dirs) for n in DIALS}
         self._attitude_ball = self._ball()
         self._paint_strips()
@@ -175,28 +186,29 @@ class PhotoPanel:
         return max(8, round(DIALS[name][2] * self.k * _SS))
 
     @staticmethod
-    def _pt(c, r, deg):
+    def _pt(c, r, deg, at=None):
         a = math.radians(deg)
-        return c + r * math.sin(a), c - r * math.cos(a)
+        x, y = at or (c, c)
+        return x + r * math.sin(a), y - r * math.cos(a)
 
-    def _tick(self, s, c, r0, r1, deg, w, color=PAINT):
+    def _tick(self, s, c, r0, r1, deg, w, color=PAINT, at=None):
         a = math.radians(deg)
         nx, ny = math.cos(a) * w / 2, math.sin(a) * w / 2
-        (x0, y0), (x1, y1) = self._pt(c, r0, deg), self._pt(c, r1, deg)
+        (x0, y0), (x1, y1) = self._pt(c, r0, deg, at), self._pt(c, r1, deg, at)
         pygame.draw.polygon(s, color, [(x0 - nx, y0 - ny), (x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny)])
 
-    def _arc(self, s, c, r0, r1, d0, d1, color):
+    def _arc(self, s, c, r0, r1, d0, d1, color, at=None):
         n = max(2, int(abs(d1 - d0) / 2))
         ds = [d0 + (d1 - d0) * i / n for i in range(n + 1)]
-        pygame.draw.polygon(s, color, [self._pt(c, r1, d) for d in ds] + [self._pt(c, r0, d) for d in reversed(ds)])
+        pygame.draw.polygon(s, color, [self._pt(c, r1, d, at) for d in ds] + [self._pt(c, r0, d, at) for d in reversed(ds)])
 
-    def _hand(self, s, c, deg, length, w, color=PAINT, back=0.2, tip=0.12, cy=None):
-        """A tapered hand with a soft shadow. ``cy`` moves the pivot down the face."""
+    def _hand(self, s, c, deg, length, w, color=PAINT, back=0.2, tip=0.12, at=None):
+        """A tapered hand with a soft shadow, turning about ``at`` (default: the middle)."""
         def shape(ox, oy):
             a = math.radians(deg)
             ux, uy, vx, vy = math.sin(a), -math.cos(a), math.cos(a), math.sin(a)
-            y0 = c if cy is None else cy
-            return [(c + ox + ux * f + vx * g, y0 + oy + uy * f + vy * g) for f, g in
+            x0, y0 = at or (c, c)
+            return [(x0 + ox + ux * f + vx * g, y0 + oy + uy * f + vy * g) for f, g in
                     ((-length * back, -w * .35), (length * (1 - tip), -w / 2), (length, 0),
                      (length * (1 - tip), w / 2), (-length * back, w * .35))]
         off = max(1, w * 0.5)
@@ -307,6 +319,12 @@ class PhotoPanel:
             x, y, mr = DIALS[name]
             ox, oy = FACE_ORIGIN[name]
             s.blit(pygame.transform.smoothscale(art, (n, n)), (round((ox - x + mr) * K), round((oy - y + mr) * K)))
+            px, py = PIVOTS[name]
+            self._pivots[name] = ((px - x + mr) * K, (py - y + mr) * K)
+            if name == "tachometer":                       # its coloured arcs were lost with the glare
+                at, a = self._pivots[name], lambda v: _interp(_TACH_ART, v)
+                for v0, v1, c in ((2150, 2350, RED), (2350, 2700, GREEN)):
+                    self._arc(s, r, 139 * K, 145 * K, a(v0), a(v1), c, at=at)
             return s
         s.fill((*FACE, 255))
         getattr(self, f"_face_{name}", lambda *_: None)(s, r)
@@ -483,32 +501,39 @@ class PhotoPanel:
     def _base(self, name):
         return self._statics[name].copy(), self._r(name)
 
-    def _hub(self, s, r, size=.07, cy=None):
-        y = r if cy is None else cy
-        pygame.draw.circle(s, (34, 35, 37), (r, y), max(2, r * size))
-        pygame.draw.circle(s, (74, 76, 78), (r - r * size * .25, y - r * size * .25), max(1, r * size * .4))
+    def _hub(self, s, r, size=.07, at=None):
+        x, y = at or (r, r)
+        pygame.draw.circle(s, (34, 35, 37), (x, y), max(2, r * size))
+        pygame.draw.circle(s, (74, 76, 78), (x - r * size * .25, y - r * size * .25), max(1, r * size * .4))
 
     def draw_airspeed(self, dst, ias_kt):
         s, r = self._base("airspeed")
-        self._hand(s, r, asi_angle(max(0.0, ias_kt)), r * .84, r * .075)
-        self._hub(s, r)
+        at = self._pivots.get("airspeed")
+        self._hand(s, r, asi_angle(max(0.0, ias_kt)), r * .84, r * .06, at=at)
+        self._hub(s, r, at=at)
         self._put(dst, "airspeed", s)
 
     def draw_altimeter(self, dst, alt_ft, baro):
         s, r = self._base("altimeter")
-        q = pygame.Rect(0, 0, r * .27, r * .14)            # the Kollsman window
-        q.center = (r * 1.50, r)
+        at = self._pivots.get("altimeter")
+        q = pygame.Rect(0, 0, r * .32, r * .14)            # the Kollsman window
+        q.center = (r * (1.76 if at else 1.50), r * (.935 if at else 1))
         pygame.draw.rect(s, (225, 225, 214), q)
         self.text(s, f"{baro:.2f}", *q.center, r * .10, (16, 16, 16))
-        if alt_ft < 10000:                                 # the low-altitude flag
+        if at and alt_ft >= 10000:                         # the low-altitude flag, gone above 10,000 ft
+            pygame.draw.rect(s, s.get_at((round(r * 1.05), round(r * 1.12))),
+                             (r * .87, r * 1.17, r * .58, r * .35), border_radius=round(r * .08))
+        elif not at and alt_ft < 10000:
             for i in range(5):
                 x = r * (.80 + i * .08)
                 pygame.draw.line(s, PAINT, (x, r * 1.22), (x + r * .09, r * 1.40), max(2, round(r * .032)))
         h, th, tt = alt_angles(max(0.0, alt_ft))
-        self._tick(s, r, r * .16, r * .90, tt, r * .02)
-        self._hand(s, r, th, r * .50, r * .13, tip=.35)
-        self._hand(s, r, h, r * .84, r * .075)
-        self._hub(s, r)
+        if at:
+            h, th, tt = (_interp(_ALT_ART, a / 36) for a in (h, th, tt))
+        self._tick(s, r, r * .16, r * .78, tt, r * .02, at=at)
+        self._hand(s, r, th, r * .46, r * .13, tip=.35, at=at)
+        self._hand(s, r, h, r * (.78 if at else .84), r * .065, at=at)
+        self._hub(s, r, at=at)
         self._put(dst, "altimeter", s)
 
     def draw_vsi(self, dst, fpm):
@@ -588,25 +613,32 @@ class PhotoPanel:
 
     def draw_tachometer(self, dst, rpm):
         s, r = self._base("tachometer")
-        self._hand(s, r, tach_angle(rpm), r * .82, r * .075)
-        self._hub(s, r)
+        at = self._pivots.get("tachometer")
+        self._hand(s, r, _interp(_TACH_ART, rpm) if at else tach_angle(rpm), r * .82, r * .065, at=at)
+        self._hub(s, r, at=at)
         self._put(dst, "tachometer", s)
 
     def draw_egt(self, dst):
         s, r = self._base("egt")
-        cy = r * 1.48
-        self._hand(s, r, 12, r * 1.08, r * .06, RED, back=0, cy=cy)
-        pygame.draw.circle(s, (30, 31, 33), (r, cy + r * .28), r * .62)
-        self._hub(s, r, .08, cy)
+        at = self._pivots.get("egt")
+        if at:                                             # comes out from behind the cover plate
+            K = self.k * _SS
+            self._tick(s, r, 42 * K, 119 * K, 12.5, 7 * K, RED, at=at)
+        else:
+            at = (r, r * 1.48)
+            self._hand(s, r, 12, r * 1.08, r * .06, RED, back=0, at=at)
+            pygame.draw.circle(s, (30, 31, 33), (r, at[1] + r * .28), r * .62)
+            self._hub(s, r, .08, at)
         self._put(dst, "egt", s)
 
     def draw_clock(self, dst, now=None):
         s, r = self._base("clock")
+        at = self._pivots.get("clock")
         t = now or time.localtime()
-        self._hand(s, r, (t.tm_hour % 12 + t.tm_min / 60) * 30, r * .48, r * .13)
-        self._hand(s, r, (t.tm_min + t.tm_sec / 60) * 6, r * .76, r * .09)
-        self._hand(s, r, t.tm_sec * 6, r * .84, r * .035, RED)
-        self._hub(s, r, .13)
+        self._hand(s, r, (t.tm_hour % 12 + t.tm_min / 60) * 30, r * .42, r * .12, at=at)
+        self._hand(s, r, (t.tm_min + t.tm_sec / 60) * 6, r * .66, r * .08, at=at)
+        self._hand(s, r, t.tm_sec * 6, r * .70, r * .035, RED, at=at)
+        self._hub(s, r, .13, at)
         self._put(dst, "clock", s)
 
     def draw_compass(self, dst, hdg):

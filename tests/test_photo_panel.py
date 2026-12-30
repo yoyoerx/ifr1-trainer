@@ -30,9 +30,9 @@ def _dial(p, name, draw):
 
 
 def test_scales_match_the_marks_on_the_real_dials():
-    assert pp.asi_angle(100 / pp.KT_TO_MPH) == pytest.approx(135)      # the outer scale is mph
+    assert pp.asi_angle(100 / pp.KT_TO_MPH) == pytest.approx(130.9)    # the outer scale is mph
     assert pp.asi_angle(0) == 0
-    assert pp.asi_angle(999) == 340                                    # stops at the last mark
+    assert pp.asi_angle(999) == 337.9                                  # stops at the last mark
     assert pp.vsi_angle(0) == 270
     assert pp.vsi_angle(500) == 325 and pp.vsi_angle(-500) == 215       # up is clockwise from 9 o'clock
     assert pp.alt_angles(4380) == pytest.approx((136.8, 157.68, 15.768))
@@ -134,3 +134,22 @@ def test_the_trainer_runs_on_the_panel(db, monkeypatch):
     finally:
         pygame.init()
         pygame.display.set_mode((1000, 640))
+
+
+def test_close_up_needles_turn_about_the_photographed_hub(tmp_path):
+    """The close-ups are seen slightly from the side, so the hub is off-centre."""
+    pygame.display.set_mode((64, 64))
+    face = pygame.Surface((350, 350))
+    for n in pp.FACE_ORIGIN:
+        pygame.image.save(face, str(tmp_path / f"dial-{n}.png"))
+    p = pp.PhotoPanel((pp.MASTER_W, pp.MASTER_H), _FONT_DIR, art_dirs=(tmp_path,))
+    for name, draw in {"airspeed": lambda s: p.draw_airspeed(s, 80 / pp.KT_TO_MPH), "clock": p.draw_clock, "egt": p.draw_egt,
+                       "altimeter": lambda s: p.draw_altimeter(s, 12700, 29.92),
+                       "tachometer": lambda s: p.draw_tachometer(s, 2500)}.items():
+        s = pygame.Surface((pp.MASTER_W, pp.MASTER_H))
+        draw(s)
+        assert name in p._pivots
+        if name == "airspeed":                                    # 80 mph points right, level with the hub
+            x, y = pp.PIVOTS[name]
+            assert s.get_at((x + 90, y - 2)).r > 120
+            assert s.get_at((x - 90, y)).r < 60
