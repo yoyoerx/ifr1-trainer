@@ -198,3 +198,16 @@ def test_ring_bar_and_hours_change_what_is_drawn():
     assert shot(lambda s: p.draw_attitude(s, 0, 0)) != shot(lambda s: p.draw_attitude(s, 0, 0, 3.0))
     assert shot(lambda s: p.draw_tachometer(s, 2300, 10.0)) != shot(lambda s: p.draw_tachometer(s, 2300, 11.0))
     assert shot(lambda s: p.draw_hobbs(s, 10.0)) != shot(lambda s: p.draw_hobbs(s, 11.0))
+
+
+def test_hobbs_close_up_goes_on_the_panel_and_tenths_show(tmp_path):
+    tile = pygame.Surface((300, 300))
+    tile.fill((200, 10, 10))
+    pygame.image.save(tile, str(tmp_path / "dial-hobbs.png"))
+    p = pp.PhotoPanel((1584, 672), _FONT_DIR, [tmp_path])
+    x, y, n = pp.HOBBS_TILE
+    assert p.bg.get_at((round((x + n / 2) * p.k), round((y + 40) * p.k)))[:3] == (200, 10, 10)
+    a, b = p.bg.copy(), p.bg.copy()
+    p.draw_hobbs(a, 876.1)
+    p.draw_hobbs(b, 876.2)
+    assert pygame.image.tobytes(a, "RGB") != pygame.image.tobytes(b, "RGB")

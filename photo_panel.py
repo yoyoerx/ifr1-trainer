@@ -10,6 +10,7 @@ Art is looked up in ``data/panels/n7153w/`` first (gitignored, local), then
 
     panel.png / panel.jpg       the whole panel, 3168x1344 or any size of the same shape
     dial-<name>.png             optional sharper faces without needles, 350x350 master px
+    dial-hobbs.png              optional hour meter with an empty counter window, 300x300
                                 (airspeed, altimeter, tachometer, egt, clock)
 
 Nothing is required: without art the panel is drawn plain, with the same
@@ -94,8 +95,9 @@ _TEMP_DEG = -0.52                     # the printed -30..30 C scale under the to
 # the hour meters' number drums, master px: (centre x, centre y, width, height)
 TACH_DRUMS = ((2873, 462.2, 22, 24), (2897.7, 462.3, 24, 24), (2922.7, 462.5, 23.5, 24), (2947.2, 462.8, 23, 24),
               (2971.4, 463.2, 21.5, 24), (2994.3, 463.6, 22, 24))
-HOBBS_DRUMS = ((2531.8, 1203, 14, 17), (2548, 1203.3, 14, 17), (2564, 1203.6, 14, 17), (2581, 1203.9, 14, 17),
-               (2596.5, 1204.2, 14, 17))
+HOBBS_TILE = (2448, 1044, 300)        # optional dial-hobbs.png, its counter window empty: (left, top, size)
+HOBBS_WINDOW = (2566, 1203.3, 77, 16.6, 3.1)         # centre, width, height, degrees it leans clockwise
+HOBBS_DRUMS = tuple((8.1 + 15.2 * i, 8.3, 13.8, 14.4) for i in range(5))         # inside the window
 _VSI = ((0, 0), (500, 55), (1000, 105), (1500, 146), (2000, 172))
 # altimeter close-up, the same way (digit on the dial -> degrees)
 _ALT_ART = tuple((d, d * 36 + e) for d, e in enumerate((-2, -.5, 0, 2, -1, -2.6, -2, -1, 0, -.5, -2)))
@@ -201,6 +203,12 @@ class PhotoPanel:
         else:
             self._plain_background()
         self._hobbs = self._tach_face = None           # the same for the hour meters
+        tile = _find_art("dial-hobbs", art_dirs)
+        if tile is not None:
+            q = self.rect((*HOBBS_TILE[:2], HOBBS_TILE[2], HOBBS_TILE[2]))
+            self.bg.blit(pygame.transform.smoothscale(tile, q.size), q)
+        else:                                          # cover the photo's own digits
+            self.bg.fill((25, 26, 27), self.rect((2523, 1194, 82, 19)))
         self._asi_ring = None                          # (ring setting, airspeed face drawn with it)
         self._pivots: dict = {}                        # dial -> needle centre on a close-up, 2x px
         self._statics = {n: self._static(n, art_dirs) for n in DIALS}
@@ -721,7 +729,8 @@ class PhotoPanel:
         pygame.draw.rect(s, ORANGE, q)
         self.text(s, label, x, y, r * .11, (30, 12, 6))
 
-    def _drums(self, dst, cells, positions, black_ones, shift=(0, 0), K=None, ink=(226, 226, 214)):
+    def _drums(self, dst, cells, positions, black_ones, shift=(0, 0), K=None, ink=(226, 226, 214), size=.80,
+               font="B612-Regular.ttf"):
         """Number drums; those in ``black_ones`` are black with light digits, the others the reverse."""
         K = K or self.k
         for i, ((x, y, w, h), pos) in enumerate(zip(cells, positions)):
@@ -732,21 +741,22 @@ class PhotoPanel:
                 f = .62 + .38 * math.sin(math.pi * (j + .5) / H)
                 pygame.draw.line(c, tuple(round(v * f) for v in ((40, 42, 45) if black else (206, 204, 188))), (0, j), (W, j))
             for d in (0, 1):
-                self.text(c, (int(pos) + d) % 10, W / 2, H * (.5 + d - pos % 1), H * .80, ink if black else (28, 28, 27),
-                          font="B612-Regular.ttf")
+                self.text(c, (int(pos) + d) % 10, W / 2, H * (.5 + d - pos % 1), H * size, ink if black else (28, 28, 27),
+                          font=font)
             dst.blit(c, c.get_rect(center=((x - shift[0]) * K, (y - shift[1]) * K)))
 
     def draw_hobbs(self, dst, hours):
-        q = self.rect((2523, 1194, 82, 19))
+        """Four black drums for the hours and a white one for the tenths."""
+        x, y, w, h, lean = HOBBS_WINDOW
         pos = tuple(round(p, 1) for p in drum_positions(hours * 10, 5, rolling=False))
-        if self._hobbs and self._hobbs[0] == pos:
-            dst.blit(self._hobbs[1], q)
-            return
-        s = pygame.Surface((q.w * _SS, q.h * _SS))
-        s.fill((25, 26, 27))
-        self._drums(s, HOBBS_DRUMS, pos, range(4), (2523, 1194), self.k * _SS)
-        self._hobbs = (pos, pygame.transform.smoothscale(s, q.size))
-        dst.blit(self._hobbs[1], q)
+        if self._hobbs is None or self._hobbs[0] != pos:
+            K = self.k * 4
+            s = pygame.Surface((round(w * K), round(h * K)), pygame.SRCALPHA)
+            self._drums(s, HOBBS_DRUMS, pos, range(4), K=K, ink=(244, 244, 236), size=.98, font="B612-Bold.ttf")
+            s = pygame.transform.rotozoom(s, -lean, 1)
+            self._hobbs = (pos, pygame.transform.smoothscale(s, (round(s.get_width() / 4), round(s.get_height() / 4))))
+        img = self._hobbs[1]
+        dst.blit(img, img.get_rect(center=(round(x * self.k), round(y * self.k))))
 
     def draw_tachometer(self, dst, rpm, hours=TACH_HOURS):
         pos = tuple(round(p, 1) for p in drum_positions(hours * 100, 6, rolling=True))
