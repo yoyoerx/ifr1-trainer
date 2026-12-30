@@ -120,4 +120,5 @@ or nav data.
 
 MIT; see [LICENSE](LICENSE). Bundled fonts, faceplates and magnetic model data have their own licenses, listed in
 [assets/fonts/README.md](assets/fonts/README.md), [assets/instruments/PROVENANCE.md](assets/instruments/PROVENANCE.md)
-and [assets/wmm/PROVENANCE.md](assets/wmm/PROVENANCE.md).
+and [assets/wmm/PROVENANCE.md](assets/wmm/PROVENANCE.md). The N7153W panel artwork is copyrighted, all rights reserved, and
+not under the MIT License: see [assets/panels/PROVENANCE.md](assets/panels/PROVENANCE.md).

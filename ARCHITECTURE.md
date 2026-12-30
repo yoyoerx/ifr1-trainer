@@ -158,7 +158,8 @@ driving X-Plane.
   changes.
 - **`ident_audio.py`** runs on real time, never the warped session clock.
 - **`photo_panel.py`** keeps all geometry in one 3168x1344 frame measured off the straightened photo, scaled once
-  per window size. Art is optional and local (`data/panels/n7153w/`).
+  per window size. Art is optional: `data/panels/n7153w/` (local), then
+  `assets/panels/n7153w/`, which is copyrighted and not under the MIT License.
 - **`xplane_drive.py`** uses "last change wins" for each synced value (`SyncChannel`). `World.toggle_xplane_drive`
   (`F12`) swaps between following and driving, and keeps `sim_model` in step so there is no jump.
 

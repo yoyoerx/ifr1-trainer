@@ -227,3 +227,12 @@ def test_drums_use_the_digit_sheet(tmp_path):
     want = [(7, 0), (3, 1), (4, 1), (5, 1)]                 # the last one halfway between two digits
     for got, (d, row) in zip(seen, want):
         assert got[0] / got[1] == pytest.approx((20 + 20 * d) / (50 * row + 50), rel=.06)
+
+
+def test_bundled_art_loads_and_carries_its_copyright():
+    art = pp.ART_DIRS[1]
+    names = {"panel.png", "dial-hobbs.png", "digits.png", *(f"dial-{n}.png" for n in pp.FACE_ORIGIN)}
+    assert {f.name for f in art.iterdir()} == names
+    assert all(b"tEXtCopyright\0Copyright (c)" in (art / n).read_bytes()[:200] for n in names)
+    p = pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=(art,))
+    assert p.has_art and p._digits is not None and set(p._pivots) == set(pp.FACE_ORIGIN)
