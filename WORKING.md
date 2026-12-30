@@ -30,10 +30,9 @@ Built and tested by the test suite, but not yet confirmed in use:
 ## Known gaps
 
 **Keyboard**
-- [ ] No key tunes COM1 or NAV1, swaps standby to active, or sets the transponder
+- [ ] No key dials a COM or NAV frequency, or sets the transponder
 
 **GNS**
-- [ ] With the IFR-1, ENT in the Direct-To or PROC window also opens a chart if the Charts page is behind it
 - [ ] The Position page shows the Default NAV page
 - [ ] Direct-To: no search by facility or city name, no course field
 - [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
@@ -63,6 +62,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-30** — F83: ENT in a window over the Charts page no longer opens a chart. New keys: `F` swaps COM1
+  (`Shift`: COM2) and `W` swaps NAV1 (`Shift`: NAV2).
 - **2026-12-30** — F82: `Enter` works on every GNS page from the keyboard.
 - **2026-12-30** — Docs reorganized: a short README, guides in `docs/`, this file and `ARCHITECTURE.md` cut down.
 - **2026-12-30** — F81: NAV1 and NAV2 Morse idents you can hear, selected on the audio panel (`ident_audio.py`).

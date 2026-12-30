@@ -301,3 +301,19 @@ def test_drawing_with_the_mouse_over_each_control(rig):
     before = pygame.image.tobytes(s, "RGB")
     c.draw_hover(s, p)
     assert pygame.image.tobytes(s, "RGB") == before
+
+
+def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeypatch):
+    from gpsnav import PAGE_GROUPS
+    c, w, _ = rig
+    opened = []
+    monkeypatch.setattr(c, "_open_chart", lambda w_, g: opened.append(g))
+    cur = w.gns.cursor
+    cur.group, cur.page = list(PAGE_GROUPS).index("AUX"), PAGE_GROUPS["AUX"].index("Charts")
+    press(c, "gns:DCT")
+    assert w.gns.window_open
+    press(c, "gns:ENT")
+    assert opened == []
+    w.gns._dto_dialog = None
+    press(c, "gns:ENT")
+    assert opened == [w.gns]

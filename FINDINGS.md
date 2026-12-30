@@ -26,7 +26,7 @@ reuse or renumber them.
 | CDI scale, source and needles | F1-F3, F12, F13, F18, F33, F36, F42, F47, F53, F69 |
 | Flight plan, Direct-To, legs and holds | F5, F10, F11, F14, F16, F17, F43, F45, F46, F67, F69, F73, F77 |
 | Approaches and procedures | F34, F67, F69, F74-F76, F79 |
-| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82 |
+| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82, F83 |
 | Airspace, map and centers | F16, F62-F65, F68, F78 |
 | 530W (WAAS) | F55, F56, F58, F70 |
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
@@ -1848,7 +1848,18 @@ and the Flight Plan page. On the Nearest, WPT, NAV/COM, Charts, VNAV and Flight 
 only with the IFR-1 or the `n7153w` mouse.
 
 **Fix:** Enter (and keypad Enter) now sends ENT to the unit the keyboard is driving. On the Charts page it opens the
-selected plate, as the IFR-1 does, unless a confirmation or airspace window is open over it.
+selected plate, as the IFR-1 does (see F83 for windows open over that page).
+
+### F83 - ENT in a window over the Charts page also opened a chart
+
+Found 2026-12-30 during F82. `main.route_event` opened the selected plate on any ENT while the page was Charts, so
+confirming a Direct-To or a PROC choice with the IFR-1 opened a chart too. The `n7153w` mouse had the same fault, except
+in PROC.
+
+**Fix:** `GpsNav.window_open` says whether any window owns the keys, and `GpsNav.ent_opens_chart` is true only on the
+Charts page with none open. The IFR-1, the keyboard and the mouse all ask it.
+
+Added with it: keyboard flip-flops, `F` for COM1 (`Shift` for COM2) and `W` for NAV1 (`Shift` for NAV2).
 
 ---
 

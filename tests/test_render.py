@@ -1058,6 +1058,42 @@ def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeyp
     assert done == [False] and w.gns._restart_confirm is None and opened == [w.gns]
 
 
+@pytest.mark.parametrize("window", ["direct-to", "proc"])
+def test_ifr1_ent_in_a_window_over_the_charts_page_does_not_open_a_chart(db, monkeypatch, window):
+    """F83: ENT belongs to the window; only with none open does it open the plate."""
+    from gpsnav import ProcSelect
+    from ifr1 import Event, Mode
+    w = _bare_world(db)
+    opened = []
+    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
+    _on_page(w.gns, "Charts")
+    ent = Event(mode=Mode.FMS1, pressed=("ENT",))
+    if window == "proc":
+        w.gns._proc_dialog = ProcSelect("KXYZ", "MENU", ["A", "B"])
+        monkeypatch.setattr(w.gns, "_proc_event", lambda *a: None)
+    else:
+        w.gns.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))
+    assert w.gns.window_open
+    main_mod.route_event(ent, w)
+    assert opened == []
+    w.gns._proc_dialog = w.gns._dto_dialog = None
+    main_mod.route_event(ent, w)
+    assert opened == [w.gns]
+
+
+@pytest.mark.parametrize("key, shift, radio", [
+    (pygame.K_f, False, "com1"), (pygame.K_f, True, "com2"),
+    (pygame.K_w, False, "nav1"), (pygame.K_w, True, "nav2")])
+def test_on_key_f_and_w_swap_standby_and_active(db, key, shift, radio):
+    w = _bare_world(db)
+    before = {n: (getattr(w.radios, n).active_mhz, getattr(w.radios, n).standby_mhz)
+              for n in ("com1", "com2", "nav1", "nav2")}
+    main_mod._on_key(_key(key, shift=shift), w, {})
+    for name, (active, standby) in before.items():
+        rx = getattr(w.radios, name)
+        assert (rx.active_mhz, rx.standby_mhz) == ((standby, active) if name == radio else (active, standby))
+
+
 def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
     second = gns430_mod.Gns430(db)
     w = _bare_world(db, gns2=second)

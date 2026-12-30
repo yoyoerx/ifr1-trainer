@@ -218,7 +218,7 @@ class PhotoControls:
     # -- actions ----------------------------------------------------------
     def _gns(self, *, outer=0, inner=0, press="") -> None:
         g = self.w.gns
-        if press == "ENT" and getattr(g, "_proc_dialog", None) is None and g.cursor.page_name == "Charts":
+        if press == "ENT" and g.ent_opens_chart:
             self._open_chart(self.w, g)
         g.handle_event(Event(mode=Mode.FMS1, outer=outer, inner=inner, pressed=(press,) if press else ()))
 

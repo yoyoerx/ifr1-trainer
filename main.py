@@ -937,7 +937,7 @@ def route_event(ev, w: World) -> None:
         # ENT on the Charts page fetches + opens a plate PDF - real file I/O,
         # so it's intercepted here rather than in gpsnav.py's pure state
         # machine (same split as the Weather page's data living in render.py).
-        if "ENT" in pressed and fms_gns.cursor.page_name == "Charts":
+        if "ENT" in pressed and fms_gns.ent_opens_chart:
             _open_selected_chart(w, fms_gns)
         fms_gns.handle_event(ev)
         return
@@ -1623,11 +1623,8 @@ def _on_key(e, w: World, ui: dict) -> None:
         ui["running"] = False
     elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
         # ENT on every other page (Nearest, WPT, NAV/COM, Charts, VNAV,
-        # Catalog) and in the confirmation windows (F82). A window open over
-        # the Charts page takes the key instead of opening a plate.
-        window = any(getattr(g, a, None) is not None
-                     for a in ("_remove_confirm", "_restart_confirm", "_airspace_info"))
-        if g.cursor.page_name == "Charts" and not window:
+        # Catalog) and in the confirmation windows (F82)
+        if g.ent_opens_chart:
             _open_selected_chart(w, g)          # file I/O, so not in gpsnav (as in route_event)
         g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     elif k == pygame.K_LEFT:
@@ -1688,6 +1685,10 @@ def _on_key(e, w: World, ui: dict) -> None:
         g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
     elif k == pygame.K_F11:
         w.radios.com1.set_emergency()
+    elif k == pygame.K_f:                                         # flip-flop: standby <-> active
+        (w.radios.com2 if shift else w.radios.com1).swap()
+    elif k == pygame.K_w:
+        (w.radios.nav2 if shift else w.radios.nav1).swap()
     elif k == pygame.K_e:
         w.radios.audio.toggle("com1" if shift else "com2")
     elif k == pygame.K_t:

@@ -65,9 +65,9 @@ The keyboard works alongside the IFR-1 or without it (`--no-device`).
 With the cursor on (`Tab`), `PgUp`/`PgDn` act as the inner knob and `Shift+PgUp`/`Shift+PgDn` as the outer
 one, so you can scroll lists and change fields.
 
-**What the keyboard can't do.** It has no key to tune COM1 or NAV1 directly or to set the transponder. You can put a
-frequency listed on a GNS page in standby with `Enter`, but no key swaps it to active. Without the IFR-1, use the
-mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
+**What the keyboard can't do.** It has no key to dial a frequency or set the transponder. You can put a frequency
+listed on a GNS page in standby with `Enter`, then swap it to active with `F` or `W`. To dial any other
+frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
 
 ### Anytime
 
@@ -111,6 +111,8 @@ mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
 |---|---|
 | `O` / `Shift+O` | NAV1 OBS −1 / +1 |
 | `K` / `P` | NAV2 OBS −1 / +1 |
+| `F` / `Shift+F` | Swap standby and active on COM1 / COM2 |
+| `W` / `Shift+W` | Swap standby and active on NAV1 / NAV2 |
 | `F11` | COM1 emergency (121.5) |
 | `E` / `T` | Hear COM2 on/off (`Shift+E`: COM1) / transmit on COM1 or COM2 |
 | `I` `J` | COM1 / COM2 volume up; with `Shift` down |

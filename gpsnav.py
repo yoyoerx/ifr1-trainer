@@ -1337,6 +1337,18 @@ class GpsNav:
         return list(self.messages)
 
     # -- IFR-1 events -------------------------------------------------
+    @property
+    def window_open(self) -> bool:
+        """Whether a window over the page owns the keys (every overlay `handle_event` checks first)."""
+        return any(x is not None for x in (
+            self._proc_dialog, self._leg_confirm, self._remove_confirm, self._restart_confirm,
+            self._dto_menu, self._dto_dialog, self._airspace_info, self._fpl_menu))
+
+    @property
+    def ent_opens_chart(self) -> bool:
+        """Whether ENT means "open the selected plate". The caller does that, because it is file I/O (F83)."""
+        return self.cursor.page_name == "Charts" and not self.window_open
+
     def handle_event(self, ev) -> None:
         """Apply one ``ifr1.Event``. Only FMS modes drive the GPS pages here;
         COM/NAV/XPDR tuning and the AP row are ``main.py``'s job."""
