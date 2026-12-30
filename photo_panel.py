@@ -1,0 +1,673 @@
+"""photo_panel.py - the photorealistic N7153W (Piper Cherokee) panel.
+
+``--layout n7153w``. A straightened photo of the real panel is the background;
+every moving part (needles, cards, radio displays) is drawn over it in the
+place it has in the photo. All geometry is in *master* pixels, the 3168x1344
+frame the photo was straightened into, and scaled once to the window.
+
+Art is looked up in ``data/panels/n7153w/`` first (gitignored, local), then
+``assets/panels/n7153w/``:
+
+    panel.png / panel.jpg       the whole panel, 3168x1344 or any size of the same shape
+    dial-<name>.png             optional sharper faces without needles, 350x350 master px
+                                (airspeed, altimeter, tachometer, egt, clock)
+
+Nothing is required: without art the panel is drawn plain, with the same
+instruments in the same places.
+
+Engine and fuel gauges are set dressing. The trainer has no engine model, so
+the tachometer follows airspeed and climb, and the rest sit at normal readings.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from pathlib import Path
+
+import pygame
+
+from navmath import norm360
+
+MASTER_W, MASTER_H = 3168, 1344
+_ROOT = Path(__file__).resolve().parent
+ART_DIRS = (_ROOT / "data" / "panels" / "n7153w", _ROOT / "assets" / "panels" / "n7153w")
+
+# name: (centre x, centre y, visible face radius), measured off the straightened photo
+DIALS = {
+    "airspeed": (508, 424, 126), "attitude": (960, 422, 129), "heading": (1433, 431, 136),
+    "altimeter": (507, 789, 129), "clock": (997, 872, 85), "nav": (1451, 897, 137),
+    "vsi": (155, 971, 125), "turn": (506, 1166, 134),
+    "egt": (2595, 416, 100), "tachometer": (2935, 415, 138),
+}
+# where each optional dial close-up was cut from the master frame: (left, top), 350 px square
+FACE_ORIGIN = {"airspeed": (315, 255), "altimeter": (322, 622), "tachometer": (2779, 240),
+               "egt": (2420, 235), "clock": (870, 755)}
+FACE_SIZE = {"clock": 260}
+SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
+MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
+COMPASS = (92, 516, 130, 100)
+STRIPS = {  # (rect, three gauges of (legend, scale, pointer 0..1, coloured arcs))
+    "fuel": ((2529, 668, 482, 72), (("FUEL - GAL", "E  1/2  25", 0.72, ()),
+                                    ("FUEL PRESS", "0  5  10 15", 0.27, ((0.0, 0.32, "g"), (0.32, 0.38, "r"))),
+                                    ("FUEL - GAL", "E  1/2  25", 0.66, ()))),
+    "oil": ((2529, 847, 482, 66), (("OIL PRESS", "0  50  100", 0.72, ((0.3, 0.5, "y"), (0.5, 0.92, "g"))),
+                                   ("GEN AMPS", "0  20  40", 0.3, ()),
+                                   ("OIL TEMP", "60 200 260", 0.5, ((0.05, 0.9, "g"), (0.9, 1.0, "r"))))),
+}
+# knobs that stick out over a dial: repainted from the photo after the dial
+KNOBS = ((563, 545, 33), (932, 557, 38))
+ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
+
+PAINT = (226, 226, 212)
+FACE = (17, 18, 19)
+GREEN, YELLOW, RED = (30, 128, 60), (222, 176, 24), (196, 36, 30)
+LIME, ORANGE = (214, 232, 40), (236, 92, 24)
+_SS = 2                               # moving parts are drawn at 2x and smoothed down
+
+# airspeed dial, mph -> degrees clockwise from the top, read off the photo
+_ASI = ((0, 0), (40, 20), (60, 47), (80, 88), (100, 135), (120, 185), (140, 241), (160, 289), (180, 340))
+_VSI = ((0, 0), (500, 55), (1000, 105), (1500, 146), (2000, 172))
+KT_TO_MPH = 1.15078
+
+
+def panel_size(desktop: tuple[int, int] | None) -> tuple[int, int]:
+    """The largest window of the panel's shape that fits the desktop."""
+    dw, dh = desktop if desktop and min(desktop) >= 600 else (1720, 1000)
+    w = min(dw - 40, int((dh - 90) * MASTER_W / MASTER_H), MASTER_W)
+    return w, round(w * MASTER_H / MASTER_W)
+
+
+def _interp(table, x: float) -> float:
+    x = max(table[0][0], min(table[-1][0], x))
+    for (x0, y0), (x1, y1) in zip(table, table[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return table[-1][1]
+
+
+def asi_angle(ias_kt: float) -> float:
+    return _interp(_ASI, ias_kt * KT_TO_MPH)
+
+
+def tach_angle(rpm: float) -> float:
+    return 215.6 + max(0.0, min(3500.0, rpm)) * 288.4 / 3500.0
+
+
+def vsi_angle(fpm: float) -> float:
+    return 270.0 + math.copysign(_interp(_VSI, abs(fpm)), fpm)
+
+
+def alt_angles(ft: float) -> tuple[float, float, float]:
+    """(hundreds, thousands, ten-thousands) hand angles."""
+    return ft % 1000 * 0.36, ft % 10000 * 0.036, ft % 100000 * 0.0036
+
+
+def rpm_estimate(ias_kt: float, vs_fpm: float) -> float:
+    """A believable tachometer reading; the trainer has no engine model."""
+    if ias_kt < 5:
+        return 800.0
+    return max(1000.0, min(2650.0, 2430 + (ias_kt - 105) * 11 + max(-600.0, min(600.0, vs_fpm)) * 0.5))
+
+
+def _find_art(stem: str, dirs) -> pygame.Surface | None:
+    for d in dirs:
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            p = Path(d) / (stem + ext)
+            if p.is_file():
+                try:
+                    img = pygame.image.load(str(p))
+                    if img.get_bitsize() in (24, 32):
+                        return img
+                    flat = pygame.Surface(img.get_size(), pygame.SRCALPHA)     # smoothscale needs true colour
+                    flat.blit(img, (0, 0))
+                    return flat
+                except pygame.error as exc:
+                    print(f"note: could not read {p} ({exc})")
+    return None
+
+
+class PhotoPanel:
+    """Everything needed to draw the panel at one window size."""
+
+    def __init__(self, size: tuple[int, int], font_dir: Path, art_dirs=None):
+        pygame.font.init()
+        art_dirs = ART_DIRS if art_dirs is None else art_dirs
+        self.w, self.h = size
+        self.k = self.w / MASTER_W                     # master px -> window px
+        self._font_dir = font_dir
+        self._fonts: dict = {}
+        self._masks: dict = {}
+        self._cards: dict = {}
+        art = _find_art("panel", art_dirs)
+        self.has_art = art is not None
+        self.bg = pygame.Surface(size)
+        if art is not None:
+            self.bg.blit(pygame.transform.smoothscale(art, size), (0, 0))
+        else:
+            self._plain_background()
+        self._statics = {n: self._static(n, art_dirs) for n in DIALS}
+        self._attitude_ball = self._ball()
+        self._paint_strips()
+        self._knobs = [self._cut_knob(*kn) for kn in KNOBS] if self.has_art else []
+
+    # -- helpers ----------------------------------------------------------
+    def rect(self, r) -> pygame.Rect:
+        x, y, w, h = r
+        return pygame.Rect(round(x * self.k), round(y * self.k), round(w * self.k), round(h * self.k))
+
+    def font(self, px: float, name: str = "B612-Bold.ttf"):
+        key = (name, max(5, round(px)))
+        if key not in self._fonts:
+            path = self._font_dir / name
+            self._fonts[key] = (pygame.font.Font(str(path), key[1]) if path.is_file()
+                                else pygame.font.SysFont("arial", key[1], bold=True))
+        return self._fonts[key]
+
+    def text(self, surf, s, x, y, px, color=PAINT, *, rot=0.0, font="B612-Bold.ttf"):
+        img = self.font(px, font).render(str(s), True, color)
+        if rot:
+            img = pygame.transform.rotozoom(img, rot, 1.0)
+        surf.blit(img, img.get_rect(center=(x, y)))
+
+    def _r(self, name) -> int:
+        """Dial radius in supersampled pixels."""
+        return max(8, round(DIALS[name][2] * self.k * _SS))
+
+    @staticmethod
+    def _pt(c, r, deg):
+        a = math.radians(deg)
+        return c + r * math.sin(a), c - r * math.cos(a)
+
+    def _tick(self, s, c, r0, r1, deg, w, color=PAINT):
+        a = math.radians(deg)
+        nx, ny = math.cos(a) * w / 2, math.sin(a) * w / 2
+        (x0, y0), (x1, y1) = self._pt(c, r0, deg), self._pt(c, r1, deg)
+        pygame.draw.polygon(s, color, [(x0 - nx, y0 - ny), (x0 + nx, y0 + ny), (x1 + nx, y1 + ny), (x1 - nx, y1 - ny)])
+
+    def _arc(self, s, c, r0, r1, d0, d1, color):
+        n = max(2, int(abs(d1 - d0) / 2))
+        ds = [d0 + (d1 - d0) * i / n for i in range(n + 1)]
+        pygame.draw.polygon(s, color, [self._pt(c, r1, d) for d in ds] + [self._pt(c, r0, d) for d in reversed(ds)])
+
+    def _hand(self, s, c, deg, length, w, color=PAINT, back=0.2, tip=0.12, cy=None):
+        """A tapered hand with a soft shadow. ``cy`` moves the pivot down the face."""
+        def shape(ox, oy):
+            a = math.radians(deg)
+            ux, uy, vx, vy = math.sin(a), -math.cos(a), math.cos(a), math.sin(a)
+            y0 = c if cy is None else cy
+            return [(c + ox + ux * f + vx * g, y0 + oy + uy * f + vy * g) for f, g in
+                    ((-length * back, -w * .35), (length * (1 - tip), -w / 2), (length, 0),
+                     (length * (1 - tip), w / 2), (-length * back, w * .35))]
+        off = max(1, w * 0.5)
+        sh = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+        pygame.draw.polygon(sh, (0, 0, 0, 110), shape(off, off * 1.4))
+        s.blit(sh, (0, 0))
+        pygame.draw.polygon(s, color, shape(0, 0))
+
+    def _mask(self, r):
+        if r not in self._masks:
+            m = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+            pygame.draw.circle(m, (255, 255, 255, 255), (r, r), r)
+            self._masks[r] = m
+        return self._masks[r]
+
+    def _glass(self, r):
+        """Bezel shadow round the rim and a faint sky reflection."""
+        key = ("glass", r)
+        if key not in self._cards:
+            g = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+            n = max(4, r // 7)
+            for i in range(n):
+                pygame.draw.circle(g, (0, 0, 0, int(165 * (1 - i / n) ** 2)), (r, r), r - i, 2)
+            hi = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+            for i in range(14):
+                q = pygame.Rect(0, 0, int(r * (1.5 - i * .06)), int(r * (.75 - i * .035)))
+                q.center = (int(r * .86), int(r * .46))
+                e = pygame.Surface(q.size, pygame.SRCALPHA)
+                pygame.draw.ellipse(e, (190, 210, 235, 2), e.get_rect())
+                hi.blit(e, q)
+            g.blit(hi, (0, 0))
+            g.blit(self._mask(r), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            self._cards[key] = g
+        return self._cards[key]
+
+    def _put(self, dst, name, s, *, glass=True):
+        """Finish a supersampled dial: glass, round mask, scale down, place."""
+        r = s.get_width() // 2
+        if glass:
+            s.blit(self._glass(r), (0, 0))
+        s.blit(self._mask(r), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        x, y, mr = DIALS[name]
+        d = max(4, round(2 * mr * self.k))
+        dst.blit(pygame.transform.smoothscale(s, (d, d)), (round((x - mr) * self.k), round((y - mr) * self.k)))
+
+    # -- background -------------------------------------------------------
+    def _plain_background(self):
+        k = self.k
+        self.bg.fill((44, 50, 56))
+        pygame.draw.rect(self.bg, (24, 26, 28), (0, 0, self.w, round(70 * k)))
+        pygame.draw.rect(self.bg, (20, 22, 24), self.rect((0, 1096, 1690, 248)))
+        pygame.draw.rect(self.bg, (14, 15, 16), self.rect((1690, 160, 680, 1184)))
+        for name, (x, y, r) in DIALS.items():
+            pygame.draw.circle(self.bg, (10, 11, 12), (round(x * k), round(y * k)), round((r + 22) * k))
+            pygame.draw.circle(self.bg, (70, 76, 82), (round(x * k), round(y * k)), round((r + 22) * k), 1)
+        for label, r in (("GMA 340", (1720, 192, 636, 138)), ("GNS 430", (1720, 344, 636, 270)),
+                         ("SL 40", (1720, 624, 636, 130)), ("GTX 330", (1720, 760, 636, 166))):
+            q = self.rect(r)
+            pygame.draw.rect(self.bg, (30, 32, 34), q, border_radius=4)
+            pygame.draw.rect(self.bg, (72, 76, 80), q, 1, border_radius=4)
+            self.text(self.bg, label, q.right - 40 * k, q.y + 14 * k, 15 * k)
+        for r in (COMPASS, *(s[0] for s in STRIPS.values())):
+            pygame.draw.rect(self.bg, (8, 9, 10), self.rect(r).inflate(8, 8), border_radius=6)
+        plate = self.rect((1090, 192, 144, 56))
+        pygame.draw.rect(self.bg, (14, 14, 14), plate)
+        self.text(self.bg, "N7153W", *plate.center, 34 * k)
+
+    def _cut_knob(self, x, y, r):
+        k, q = self.k, max(3, round(r * self.k))
+        cut = pygame.Surface((2 * q, 2 * q), pygame.SRCALPHA)
+        cut.blit(self.bg, (0, 0), pygame.Rect(round(x * k) - q, round(y * k) - q, 2 * q, 2 * q))
+        cut.blit(self._mask(q), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        return cut, (round(x * k) - q, round(y * k) - q)
+
+    def _paint_strips(self):
+        """The two edge-meter strips. Their pointers never move, so they are
+        painted once into the background."""
+        col = {"g": (38, 140, 110), "r": RED, "y": YELLOW}
+        for (x, y, w, h), gauges in STRIPS.values():
+            K = self.k * _SS
+            s = pygame.Surface((round(w * K), round(h * K)))
+            s.fill((20, 22, 23))
+            cw = s.get_width() / 3
+            for i, (legend, scale, val, arcs) in enumerate(gauges):
+                x0, x1 = cw * (i + .16), cw * (i + .84)
+                if i:
+                    pygame.draw.line(s, (52, 54, 56), (cw * i, 0), (cw * i, s.get_height()), max(1, round(2 * K)))
+                for a, b, c in arcs:
+                    pygame.draw.rect(s, col[c], (x0 + (x1 - x0) * a, 29 * K, (x1 - x0) * (b - a), 9 * K))
+                for j, t in enumerate(scale.split()):
+                    f = j / (len(scale.split()) - 1)
+                    self.text(s, t, x0 + (x1 - x0) * f, 14 * K, 17 * K)
+                    pygame.draw.circle(s, PAINT, (x0 + (x1 - x0) * f, 34 * K), 4 * K)
+                self.text(s, legend, cw * (i + .5), 54 * K, 16 * K)
+                px = x0 + (x1 - x0) * val
+                pygame.draw.line(s, (240, 240, 232), (px + 14 * K, h * K), (px, 27 * K), max(2, round(4 * K)))
+            r = self.rect((x, y, w, h))
+            self.bg.blit(pygame.transform.smoothscale(s, r.size), r)
+
+    # -- faces that never move --------------------------------------------
+    def _static(self, name, art_dirs) -> pygame.Surface:
+        r = self._r(name)
+        s = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        art = _find_art(f"dial-{name}", art_dirs) if name in FACE_ORIGIN else None
+        if art is not None:
+            K = self.k * _SS
+            n = round(FACE_SIZE.get(name, 350) * K)
+            x, y, mr = DIALS[name]
+            ox, oy = FACE_ORIGIN[name]
+            s.blit(pygame.transform.smoothscale(art, (n, n)), (round((ox - x + mr) * K), round((oy - y + mr) * K)))
+            return s
+        s.fill((*FACE, 255))
+        getattr(self, f"_face_{name}", lambda *_: None)(s, r)
+        return s
+
+    def _face_airspeed(self, s, r):
+        ang = lambda mph: _interp(_ASI, mph)
+        self._arc(s, r, r * .93, r * .96, ang(57), ang(115), PAINT)
+        self._arc(s, r, r * .85, r * .92, ang(66), ang(140), GREEN)
+        self._arc(s, r, r * .87, r * .94, ang(140), ang(171), YELLOW)
+        self._tick(s, r, r * .78, r * .97, ang(171), r * .03, RED)
+        for v in range(40, 181, 5):
+            big = v % 20 == 0
+            self._tick(s, r, r * (.80 if v % 10 == 0 else .86), r * .95, ang(v), r * (.026 if big else .016))
+            if big:
+                self.text(s, v, *self._pt(r, r * .66, ang(v)), r * .155)
+        for kt in range(40, 151, 10):
+            a = ang(kt * KT_TO_MPH)
+            self._tick(s, r, r * .46, r * .53, a, r * .016)
+            if kt % 20 == 0:
+                self.text(s, kt, *self._pt(r, r * .37, a), r * .10)
+        self.text(s, "AIRSPEED", r, r * .80, r * .10)
+        self.text(s, "KNOTS", r, r * 1.17, r * .085)
+        self.text(s, "M.P.H.", r * 1.42, r * 1.60, r * .075)
+
+    def _face_altimeter(self, s, r):
+        for i in range(50):
+            big = i % 5 == 0
+            self._tick(s, r, r * (.80 if big else .86), r * .95, i * 7.2, r * (.03 if big else .016))
+        for d in range(10):
+            self.text(s, d, *self._pt(r, r * .66, d * 36), r * .20)
+        self.text(s, "ALT", r * 1.27, r * .80, r * .13)
+        self.text(s, "100 FEET", r, r * .56, r * .065)
+        self.text(s, "CALIBRATED TO 20,000 FT", r * .70, r * .88, r * .042)
+
+    def _face_vsi(self, s, r):
+        for i in range(-20, 21):
+            v = i * 100
+            self._tick(s, r, r * (.78 if v % 500 == 0 else .86), r * .95, vsi_angle(v), r * (.03 if v % 500 == 0 else .016))
+        for v in (500, 1000, 1500):
+            for sgn in (1, -1):
+                self.text(s, v // 100, *self._pt(r, r * .64, vsi_angle(sgn * v)), r * .17)
+        self.text(s, "0", r * .38, r, r * .18)
+        self.text(s, "20", r * 1.66, r, r * .17)
+        self.text(s, "UP", r * .62, r * .72, r * .09)
+        self.text(s, "DN", r * .62, r * 1.28, r * .09)
+        self.text(s, "VERTICAL SPEED", r * 1.12, r * .80, r * .072)
+        self.text(s, "100 FT PER MIN", r * 1.12, r * 1.22, r * .066)
+
+    def _face_turn(self, s, r):
+        for deg in (90, 270, 110, 250):
+            self._tick(s, r, r * .80, r * .95, deg, r * .05)
+        self.text(s, "TURN COORDINATOR", r, r * 1.24, r * .095)
+        self.text(s, "L", r * .28, r * 1.50, r * .12)
+        self.text(s, "R", r * 1.72, r * 1.50, r * .12)
+        self.text(s, "2 MIN.", r, r * 1.68, r * .10)
+        self.text(s, "NO PITCH INFORMATION", r, r * 1.82, r * .055)
+
+    def _face_heading(self, s, r):
+        self._cards["heading"] = self._compass_card(r, r * .72, lambda d: str(d // 10), .155)
+
+    def _face_nav(self, s, r):
+        self._cards["nav"] = self._compass_card(
+            r, r * .84, lambda d: {0: "N", 90: "E", 180: "S", 270: "W"}.get(d, str(d // 10)), .155, inner=True)
+
+    def _compass_card(self, r, text_r, label, size, inner=False):
+        s = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        for d in range(0, 360, 5):
+            big = d % 10 == 0
+            if inner:
+                self._tick(s, r, r * (.62 if big else .66), r * .71, d, r * (.022 if big else .014))
+            else:
+                self._tick(s, r, r * (.84 if big else .88), r * .96, d, r * (.03 if big else .018))
+        for d in range(0, 360, 30):
+            self.text(s, label(d), *self._pt(r, text_r, d), r * size, rot=-d)
+        return s
+
+    def _face_tachometer(self, s, r):
+        self._arc(s, r, r * .86, r * .93, tach_angle(2150), tach_angle(2350), RED)
+        self._arc(s, r, r * .86, r * .93, tach_angle(2350), tach_angle(2700), GREEN)
+        for v in range(0, 3501, 100):
+            big = v % 500 == 0
+            self._tick(s, r, r * (.80 if big else .87), r * .95, tach_angle(v), r * (.035 if big else .018))
+            if big:
+                self.text(s, v // 100, *self._pt(r, r * .64, tach_angle(v)), r * .18)
+        self.text(s, "TACHOMETER", r, r * .72, r * .10)
+        self.text(s, "R.P.M.", r, r * 1.62, r * .07)
+        self.text(s, "HUNDREDS", r, r * 1.73, r * .07)
+        w = r * .11
+        for i, d in enumerate("230622"):               # the hour meter, as in the photo
+            q = pygame.Rect(0, 0, w * .92, r * .17)
+            q.center = (r * .70 + i * w, r * 1.26)
+            pygame.draw.rect(s, (150, 148, 132), q)
+            self.text(s, d, *q.center, r * .13, (22, 22, 20))
+
+    def _face_egt(self, s, r):
+        cy = r * 1.48
+        for i in range(41):
+            a = -48 + i * 96 / 40
+            big = i % 5 == 0
+            x0, y0 = self._off(r, cy, r * (1.02 if big else 1.07), a)
+            x1, y1 = self._off(r, cy, r * 1.15, a)
+            pygame.draw.line(s, PAINT, (x0, y0), (x1, y1), max(1, round(r * (.022 if big else .012))))
+        for i, v in enumerate(("8", "10", "12", "14", "16")):
+            self.text(s, v, *self._off(r, cy, r * 1.25, -48 + i * 24), r * .13)
+        self.text(s, "EXHAUST TEMP", r, r * .86, r * .115)
+        self.text(s, "X100", r, r * 1.02, r * .09)
+
+    @staticmethod
+    def _off(c, cy, rad, deg):
+        a = math.radians(deg)
+        return c + rad * math.sin(a), cy - rad * math.cos(a)
+
+    def _face_clock(self, s, r):
+        for i in range(60):
+            big = i % 5 == 0
+            self._tick(s, r, r * (.78 if big else .87), r * .95, i * 6, r * (.045 if big else .02))
+        for h in (12, 3, 6, 9):
+            self.text(s, h, *self._pt(r, r * .58, h * 30), r * .24)
+
+    # -- attitude ball ----------------------------------------------------
+    def _ball(self):
+        """Sky, ground and pitch ladder, tall enough for +/-30 deg of pitch."""
+        r = self._r("attitude")
+        w, h = round(r * 2.9), round(r * 5.2)
+        s = pygame.Surface((w, h), pygame.SRCALPHA)
+        mid = h // 2
+        for y in range(h):
+            if y < mid:
+                f = min(1.0, (mid - y) / (r * 1.4))
+                c = (round(120 - 78 * f), round(182 - 62 * f), round(226 - 36 * f))
+            else:
+                f = min(1.0, (y - mid) / (r * 1.4))
+                c = (round(150 - 48 * f), round(84 - 30 * f), round(42 - 16 * f))
+            pygame.draw.line(s, c, (0, y), (w, y))
+        lw = max(2, round(r * .022))
+        pygame.draw.line(s, (244, 244, 240), (0, mid), (w, mid), lw)
+        for p in (5, 10, 15, 20):
+            for sgn in (1, -1):
+                y = mid - sgn * p * r * self.PITCH
+                half = r * (.30 if p % 10 == 0 else .15)
+                pygame.draw.line(s, (240, 240, 236), (w / 2 - half, y), (w / 2 + half, y), lw)
+                if p % 10 == 0:
+                    for q in (-1, 1):
+                        self.text(s, p, w / 2 + q * (half + r * .11), y, r * .10)
+        return s
+
+    PITCH = .032                       # dial radii per degree of pitch
+
+    def draw_attitude(self, dst, pitch, bank):
+        r = self._r("attitude")
+        pitch = max(-28.0, min(28.0, pitch))
+        ball = self._attitude_ball
+        # cut the part around the current pitch, then roll it about the dial centre
+        n = ball.get_width()
+        view = pygame.Surface((n, n), pygame.SRCALPHA)
+        view.blit(ball, (0, round(n / 2 - ball.get_height() / 2 + pitch * r * self.PITCH)))
+        rolled = pygame.transform.rotozoom(view, bank, 1.0)
+        s = pygame.Surface((2 * r, 2 * r), pygame.SRCALPHA)
+        s.blit(rolled, rolled.get_rect(center=(r, r)))
+        for m in (-60, -30, -20, -10, 0, 10, 20, 30, 60):       # roll marks turn with the ball
+            self._tick(s, r, r * (.80 if m % 30 == 0 else .85), r * .94, m - bank, r * (.03 if m % 30 == 0 else .018))
+        pygame.draw.polygon(s, LIME, [(r, r * .24), (r * .93, r * .40), (r * 1.07, r * .40)], max(2, round(r * .02)))
+        hw = max(3, round(r * .045))
+        for q in (-1, 1):
+            pygame.draw.lines(s, LIME, False, [(r + q * r * .56, r), (r + q * r * .20, r),
+                                               (r + q * r * .16, r + r * .08)], hw)
+        pygame.draw.circle(s, LIME, (r, r), max(3, round(r * .035)))
+        # the mask plate across the bottom, where the caging knob sits
+        pygame.draw.rect(s, (22, 23, 25), (0, round(r * 1.68), 2 * r, r))
+        self._put(dst, "attitude", s)
+
+    # -- moving dials -----------------------------------------------------
+    def _base(self, name):
+        return self._statics[name].copy(), self._r(name)
+
+    def _hub(self, s, r, size=.07, cy=None):
+        y = r if cy is None else cy
+        pygame.draw.circle(s, (34, 35, 37), (r, y), max(2, r * size))
+        pygame.draw.circle(s, (74, 76, 78), (r - r * size * .25, y - r * size * .25), max(1, r * size * .4))
+
+    def draw_airspeed(self, dst, ias_kt):
+        s, r = self._base("airspeed")
+        self._hand(s, r, asi_angle(max(0.0, ias_kt)), r * .84, r * .075)
+        self._hub(s, r)
+        self._put(dst, "airspeed", s)
+
+    def draw_altimeter(self, dst, alt_ft, baro):
+        s, r = self._base("altimeter")
+        q = pygame.Rect(0, 0, r * .27, r * .14)            # the Kollsman window
+        q.center = (r * 1.50, r)
+        pygame.draw.rect(s, (225, 225, 214), q)
+        self.text(s, f"{baro:.2f}", *q.center, r * .10, (16, 16, 16))
+        if alt_ft < 10000:                                 # the low-altitude flag
+            for i in range(5):
+                x = r * (.80 + i * .08)
+                pygame.draw.line(s, PAINT, (x, r * 1.22), (x + r * .09, r * 1.40), max(2, round(r * .032)))
+        h, th, tt = alt_angles(max(0.0, alt_ft))
+        self._tick(s, r, r * .16, r * .90, tt, r * .02)
+        self._hand(s, r, th, r * .50, r * .13, tip=.35)
+        self._hand(s, r, h, r * .84, r * .075)
+        self._hub(s, r)
+        self._put(dst, "altimeter", s)
+
+    def draw_vsi(self, dst, fpm):
+        s, r = self._base("vsi")
+        self._hand(s, r, vsi_angle(max(-2000.0, min(2000.0, fpm))), r * .80, r * .07)
+        self._hub(s, r)
+        self._put(dst, "vsi", s)
+
+    def draw_turn(self, dst, rate_dps, slip):
+        s, r = self._base("turn")
+        a = max(-1.5, min(1.5, rate_dps / 3.0)) * 20.0       # wingtip meets the mark at 3 deg/s
+        self._tick(s, r, -r * .74, r * .74, 90 + a, r * .06)
+        self._tick(s, r, -r * .05, r * .26, a, r * .05)
+        x, y = self._pt(r, r * .18, a)
+        ux, uy = math.cos(math.radians(a)) * r * .2, math.sin(math.radians(a)) * r * .2
+        pygame.draw.line(s, PAINT, (x - ux, y - uy), (x + ux, y + uy), max(2, round(r * .03)))
+        pygame.draw.circle(s, PAINT, (r, r), r * .09)
+        tube = pygame.Rect(0, 0, r * 1.16, r * .22)
+        tube.center = (r, r * 1.47)
+        pygame.draw.rect(s, (188, 186, 160), tube, border_radius=round(r * .11))
+        slip = max(-1.0, min(1.0, slip))
+        for q in (-1, 1):
+            pygame.draw.line(s, (20, 20, 20), (r + q * r * .13, tube.top), (r + q * r * .13, tube.bottom), max(1, round(r * .02)))
+        pygame.draw.circle(s, (18, 18, 20), (r + slip * r * .45, tube.centery), r * .10)
+        self._put(dst, "turn", s)
+
+    def draw_heading(self, dst, hdg):
+        s, r = self._base("heading")
+        card = pygame.transform.rotozoom(self._cards["heading"], hdg, 1.0)
+        s.blit(card, card.get_rect(center=(r, r)))
+        out = ((0, -.94), (0, -.62), (.07, -.44), (.09, -.18), (.42, .12), (.42, .22), (.10, .10), (.07, .36),
+               (.20, .50), (.20, .58), (0, .52))
+        pts = [(r + x * r, r + y * r) for x, y in out]
+        w = max(2, round(r * .022))
+        pygame.draw.lines(s, PAINT, False, pts, w)
+        pygame.draw.lines(s, PAINT, False, [(2 * r - x, y) for x, y in pts], w)
+        self._put(dst, "heading", s)
+
+    def draw_nav(self, dst, nh):
+        s, r = self._base("nav")
+        loc = getattr(nh, "is_localizer", False)
+        crs = getattr(nh, "obs_deg" if loc else "course_deg", 0.0)      # the card is the OBS knob
+        card = pygame.transform.rotozoom(self._cards["nav"], crs, 1.0)
+        s.blit(card, card.get_rect(center=(r, r)))
+        pygame.draw.circle(s, (27, 28, 29), (r, r), r * .58)
+        pygame.draw.polygon(s, LIME, [(r, r * .29), (r * .94, r * .40), (r * 1.06, r * .40)])
+        pygame.draw.polygon(s, LIME, [(r, r * 1.71), (r * .95, r * 1.62), (r * 1.05, r * 1.62)])
+        for i in range(-5, 6):
+            if i:
+                d = i * r * .10
+                pygame.draw.line(s, PAINT, (r + d, r * .97), (r + d, r * 1.03), max(1, round(r * .012)))
+                pygame.draw.line(s, PAINT, (r * .97, r + d), (r * 1.03, r + d), max(1, round(r * .012)))
+        pygame.draw.circle(s, PAINT, (r, r), r * .07, max(1, round(r * .014)))
+        lim = lambda v: max(-1.0, min(1.0, v))
+        valid, gs = getattr(nh, "valid", False), getattr(nh, "gs_valid", False)
+        w = max(3, round(r * .03))
+        gy = r - lim(getattr(nh, "gs_deflection", 0.0)) * r * .5 if gs else r
+        pygame.draw.line(s, PAINT, (r * .46, gy), (r * 1.54, gy), w)
+        x = r + (lim(getattr(nh, "deflection", 0.0)) * r * .5 if valid else 0)
+        pygame.draw.line(s, PAINT, (x, r * .46), (x, r * 1.54), w)
+        tf = getattr(nh, "to_from", "OFF")
+        if valid and not loc and tf in ("TO", "FROM"):
+            up = -1 if tf == "TO" else 1
+            cx, cy = r * 1.30, r + up * r * .24
+            pygame.draw.polygon(s, PAINT, [(cx, cy + up * r * .09), (cx - r * .08, cy - up * r * .05), (cx + r * .08, cy - up * r * .05)])
+        if not valid:
+            self._flag(s, "NAV", r, r * 1.44, r * .30, r * .14, r)
+        if not gs:
+            self._flag(s, "GS", r * 1.42, r, r * .20, r * .14, r)
+        self._put(dst, "nav", s)
+
+    def _flag(self, s, label, x, y, w, h, r):
+        q = pygame.Rect(0, 0, w, h)
+        q.center = (x, y)
+        pygame.draw.rect(s, ORANGE, q)
+        self.text(s, label, x, y, r * .11, (30, 12, 6))
+
+    def draw_tachometer(self, dst, rpm):
+        s, r = self._base("tachometer")
+        self._hand(s, r, tach_angle(rpm), r * .82, r * .075)
+        self._hub(s, r)
+        self._put(dst, "tachometer", s)
+
+    def draw_egt(self, dst):
+        s, r = self._base("egt")
+        cy = r * 1.48
+        self._hand(s, r, 12, r * 1.08, r * .06, RED, back=0, cy=cy)
+        pygame.draw.circle(s, (30, 31, 33), (r, cy + r * .28), r * .62)
+        self._hub(s, r, .08, cy)
+        self._put(dst, "egt", s)
+
+    def draw_clock(self, dst, now=None):
+        s, r = self._base("clock")
+        t = now or time.localtime()
+        self._hand(s, r, (t.tm_hour % 12 + t.tm_min / 60) * 30, r * .48, r * .13)
+        self._hand(s, r, (t.tm_min + t.tm_sec / 60) * 6, r * .76, r * .09)
+        self._hand(s, r, t.tm_sec * 6, r * .84, r * .035, RED)
+        self._hub(s, r, .13)
+        self._put(dst, "clock", s)
+
+    def draw_compass(self, dst, hdg):
+        """The wet compass: numbers increase to the left, as on the real one."""
+        q = self.rect(COMPASS)
+        s = pygame.Surface((q.w * _SS, q.h * _SS))
+        s.fill((9, 10, 11))
+        W, H = s.get_size()
+        for d in range(0, 360, 5):
+            off = (hdg - d + 180) % 360 - 180
+            if abs(off) > 48:
+                continue
+            x = W / 2 + math.sin(math.radians(off)) * W * .70
+            pygame.draw.line(s, PAINT, (x, H * .50), (x, H * (.62 if d % 10 == 0 else .57)), max(1, round(W * .010)))
+            if d % 30 == 0:
+                lab = {0: "N", 90: "E", 180: "S", 270: "W"}.get(d, str(d // 10))
+                self.text(s, lab, x, H * .33, H * .26)
+        pygame.draw.line(s, PAINT, (W / 2, 0), (W / 2, H), max(2, round(W * .012)))
+        dst.blit(pygame.transform.smoothscale(s, q.size), q)
+
+    # -- radios -----------------------------------------------------------
+    def draw_radios(self, dst, radios, markers, t):
+        q = self.rect(SCREENS["com2"])
+        pygame.draw.rect(dst, (16, 7, 5), q)
+        g = self.rect(SCREENS["xpdr"])
+        pygame.draw.rect(dst, (20, 16, 8), g)
+        amber = (255, 138, 40)
+        if radios is not None:
+            seg = "DSEG7Classic-Bold.ttf"
+            self.text(dst, f"{radios.com2.active_mhz:.3f}", q.x + q.w * .27, q.centery, q.h * .72, amber, font=seg)
+            self.text(dst, f"{radios.com2.standby_mhz:.3f}", q.x + q.w * .75, q.centery, q.h * .72, (176, 88, 26), font=seg)
+            x = radios.xpdr
+            if x.mode != "OFF":
+                self.text(dst, x.mode, g.x + g.w * .16, g.y + g.h * .35, g.h * .28, (240, 190, 90))
+                self.text(dst, x.squawk, g.x + g.w * .60, g.centery, g.h * .62, (250, 196, 90), font=seg)
+                if getattr(x, "identing", False):
+                    self.text(dst, "IDENT", g.x + g.w * .16, g.y + g.h * .72, g.h * .24, (240, 190, 90))
+        blink = {"outer": 1.0, "middle": 0.6, "inner": 0.3}
+        lamp = {"outer": ((60, 110, 255), "O"), "middle": ((255, 170, 30), "M"), "inner": ((255, 255, 255), "A")}
+        for name, period in blink.items():
+            if getattr(markers, name, False) and t % period < period / 2:
+                m, (c, lab) = self.rect(MARKERS[name]), lamp[name]
+                pygame.draw.rect(dst, c, m)
+                self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
+
+    # -- the whole panel --------------------------------------------------
+    def draw(self, dst, *, sixpack, nav_head, radios, markers, baro_inhg, t):
+        dst.blit(self.bg, (0, 0))
+        g = lambda k: getattr(sixpack, k, 0.0)
+        ias, vs = g("airspeed_kt"), g("vsi_fpm")
+        self.draw_airspeed(dst, ias)
+        self.draw_attitude(dst, g("pitch_deg"), g("bank_deg"))
+        self.draw_heading(dst, norm360(g("heading_deg")))
+        self.draw_altimeter(dst, g("altitude_ft") + (baro_inhg - 29.92) * 1000.0, baro_inhg)
+        self.draw_vsi(dst, vs)
+        self.draw_turn(dst, g("turn_rate_dps"), g("slip_skid"))
+        self.draw_nav(dst, nav_head)
+        self.draw_clock(dst)
+        self.draw_compass(dst, g("heading_deg"))
+        self.draw_tachometer(dst, rpm_estimate(ias, vs))
+        self.draw_egt(dst)
+        for cut, pos in self._knobs:
+            dst.blit(cut, pos)
+        self.draw_radios(dst, radios, markers, t)

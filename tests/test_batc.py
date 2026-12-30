@@ -364,6 +364,34 @@ def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypa
     cfg = main.parse_args(started[1][2:])
     assert cfg.xplane_feed and cfg.xplane_drive and cfg.ap_course == "manual"
     assert (cfg.plan[0], cfg.plan[-1]) == ("KAAA", "KBBB")
+    assert cfg.layout == "gps"                           # no dashboard of its own
+
+
+def test_aircraft_dashboard_reaches_the_trainer(db, tmp_path, monkeypatch):
+    app, started = App(tmp_path, db=db, grid={}), []
+
+    class Trainer:
+        def __init__(self, cmd, **kw):
+            started.append(cmd)
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout):
+            raise server.subprocess.TimeoutExpired("main.py", timeout)
+
+    monkeypatch.setattr(server.subprocess, "Popen", Trainer)
+
+    def layout(**ac):
+        app.post("/api/trainer", _form(aircraft=AC | ac))
+        cfg = main.parse_args(started[-1][2:])
+        return cfg.layout, cfg.unit
+    assert layout(panel="n7153w") == ("n7153w", "430")
+    assert layout(reg="N7153W") == ("n7153w", "430")            # the aircraft it was made for
+    assert layout(reg="N7153W", panel="")[0] == "gps"           # turned off by the pilot
+    assert layout(panel="; rm")[0] == "gps"
+    app.post("/api/aircraft/save", AC | {"reg": "N7153W"})
+    assert app.get("/api/aircraft", {})[-1]["panel"] == "n7153w"
 
 
 def test_xplane_answers_needs_a_position():

@@ -45,6 +45,7 @@ details summary{cursor:pointer;color:var(--mut)}
 <label>ICAO type<input class="up" name="type" maxlength="4" required></label><label>Tail number<input class="up" name="reg" maxlength="8"></label><label>Wake<select name="wake"><option>L</option><option>M</option><option>H</option><option>J</option></select></label>
 <label>Cruise (KTAS)<input name="tas" inputmode="numeric" required></label><label>Climb (fpm)<input name="climb" inputmode="numeric" required></label><label>Descent (fpm)<input name="descent" inputmode="numeric" required></label>
 <label class="w3">Climb-out speed, Vy (kt)<input name="vy" inputmode="numeric"></label><label class="w3">Landing speed, Vref (kt)<input name="vref" inputmode="numeric"></label>
+<label class="w6">Dashboard in the IFR trainer<select name="panel"><option value="">Standard</option><option value="n7153w">N7153W photo panel</option></select></label>
 <label>Fuel (lb/hr)<input name="burn" inputmode="numeric" required></label><label>Tanks (lb)<input name="tanks" inputmode="numeric"></label><label>Equipment<input class="up" name="equip"></label>
 <label>Empty (lb)<input name="oew" inputmode="numeric"></label><label>Max takeoff (lb)<input name="mtow" inputmode="numeric"></label><label>Seats<input name="seats" inputmode="numeric"></label></div>
 <div class="row"><button type="submit">Save aircraft</button><button type="button" id="ad">Delete aircraft</button></div><p class="hint">Performance figures are rough starting points. Change them to match your aircraft.</p></form></details></section>

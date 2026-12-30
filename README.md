@@ -22,6 +22,7 @@ python main.py --unit 430                                 # GNS 430 (shorter uni
 python main.py --unit 530w                                # GNS 530W (WAAS): LPV / L/VNAV glidepath, angular scaling
 python main.py --layout steam                             # six-pack + CDIs + autopilot
 python main.py --layout stack                             # one-page IFR panel, mouse-driven (see below)
+python main.py --layout n7153w                            # photo panel of a real Cherokee (see below)
 python main.py --dual                                     # a 530 on FMS1 + a 430 on FMS2, stacked
 python main.py --no-device                                # hand-fly, keyboard only
 python main.py --xplane-feed                              # take ownship position from X-Plane
@@ -61,6 +62,17 @@ click-switchable between airports and, when more than one is cached, charts)
 instead of handing the PDF to the OS viewer; SETTINGS exposes wind and
 time-warp for changing in flight. The window resizes larger while `stack` is
 active and back down when you leave it.
+
+**`--layout n7153w`** is the photorealistic panel of N7153W, a Piper Cherokee: its flight
+instruments, CDI with glideslope, GNS 430, SL 40 (COM2), GTX 330 and marker lamps, each where it
+is in the airplane. It uses a GNS 430 unless `--unit` says otherwise, and the window fits the
+screen. The GNS 430 is as small as the real one, so press `Z` or click its screen to show it
+enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
+The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine and
+fuel gauges are for looks: the trainer has no engine model. There is no NAV2 or DME indicator.
+The photo is not in the repository: put it at `data/panels/n7153w/panel.png` (`photo_panel.py`
+lists the files), and without it the panel is drawn plain. `L` returns to this panel only in a
+session that started on it.
 
 **Starting conditions.** `--altitude FT` (default 5000) and `--tas KT` (default 140) set the
 starting altitude and true airspeed. With the autopilot off, the aircraft follows the GPS
@@ -198,6 +210,8 @@ under a name.
 - **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
   uses one wind profile, from the middle of the route. Close a trainer started this way
   before starting another.
+- **Dashboard in the IFR trainer**, under **Edit aircraft**, picks the panel an aircraft opens in
+  the trainer. An aircraft with tail number N7153W starts with its own.
 - **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can
   follow the flight. Load a flight in X-Plane first. The trainer follows X-Plane until you
   take off and press `F12` in the trainer window (see "Flying X-Plane's aircraft" below).
@@ -311,6 +325,7 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `1` `2` `3` `4` | Time warp: 1x / 5x / 10x / 20x |
 | `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |
 | `L` | Cycle layout: gps → steam → stack → gps (→ `dual` too, with `--dual`) |
+| `Z` | Enlarge the GNS screen (`n7153w` layout) |
 | `H` | NAV1 CDI ↔ HSI face |
 
 **GNS 530 pages & flight plan:**

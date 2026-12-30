@@ -42,10 +42,19 @@ AIRCRAFT = [dict(zip(_FIELDS, row)) for row in (
 )]
 
 
+PANELS = ("n7153w",)       # trainer dashboards made for one aircraft; "" is the standard one
+
+
 def with_speeds(rows: list[dict]) -> list[dict]:
-    """Aircraft saved before the planner had Vy and Vref get their type's starting figures."""
+    """Aircraft saved before the planner had Vy, Vref and a dashboard get starting values."""
     typical = {a["type"]: {k: a[k] for k in ("vy", "vref")} for a in AIRCRAFT}
-    return [typical.get(r.get("type"), {}) | r for r in rows]
+    return [typical.get(r.get("type"), {}) | {"panel": default_panel(r.get("reg"))} | r for r in rows]
+
+
+def default_panel(reg) -> str:
+    """The dashboard made for this tail number, if there is one."""
+    tail = str(reg or "").strip().lower()
+    return tail if tail in PANELS else ""
 
 
 class Store:
@@ -148,6 +157,9 @@ class App:
         form = p.form
         cmd = [sys.executable, str(REPO / "main.py"), "--plan", " ".join(x.ident for x in p.points),
                "--altitude", str(p.cruise_ft), "--tas", str(int(float(form["aircraft"]["tas"])))]
+        panel = form["aircraft"].get("panel", default_panel(form["aircraft"].get("reg")))
+        if panel in PANELS:
+            cmd += ["--layout", panel, "--unit", "430"]
         prof = winds.profile(p.legs[len(p.legs) // 2].point.pos)
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]

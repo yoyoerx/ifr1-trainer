@@ -65,6 +65,7 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     g             GPSS toggle                9 0   AP VS knob -/+
   View / session
     L             layout (gps -> steam -> stack -> gps, or -> dual too with --dual)
+    Z             (--layout n7153w) enlarge the GNS 430 screen, or click it
     1 2 3 4       time warp 1x/5x/10x/20x (see TIME_WARP_LEVELS)
     ESC           quit
 """
@@ -191,7 +192,9 @@ def parse_args(argv=None) -> Config:
                    default=S, help="winds-aloft refresh interval in minutes (default: 60)")
     p.add_argument("--tas", default=S)
     p.add_argument("--altitude", default=S)
-    p.add_argument("--layout", default=S, choices=("gps", "steam", "stack", "dual"))
+    p.add_argument("--layout", default=S, choices=("gps", "steam", "stack", "dual", "n7153w"),
+                   help="panel to start on; n7153w is the photo panel of that Cherokee, with a "
+                        "GNS 430 unless --unit says otherwise")
     p.add_argument("--unit", default=S, choices=("530", "430", "530w"),
                    help="GPS unit to model: GNS 530, GNS 430, or the WAAS GNS 530W (LPV / L/VNAV glidepath, "
                         "angular approach scaling, 2 nm en-route CDI) - the FMS1 unit in --dual")
@@ -237,6 +240,8 @@ def parse_args(argv=None) -> Config:
     merged = config_mod.merge(cli, file_cfg)
     if merged.get("dual") and "layout" not in cli and "layout" not in file_cfg:
         merged["layout"] = "dual"          # --dual's own default, unless --layout overrides it
+    if merged.get("layout") == "n7153w" and "unit" not in cli and "unit" not in file_cfg:
+        merged["unit"] = "430"             # what the aircraft has
     return Config(merged)
 
 
@@ -805,13 +810,23 @@ def _clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
-def _next_layout(current: str, *, dual: bool) -> str:
+def _window_size(layout: str, desktop: tuple[int, int] | None) -> tuple[int, int]:
+    from render import STACK_W, STACK_H, WIN_W, WIN_H
+    if layout == "n7153w":
+        from photo_panel import panel_size
+        return panel_size(desktop)
+    return (STACK_W, STACK_H) if layout == "stack" else (WIN_W, WIN_H)
+
+
+def _next_layout(current: str, *, dual: bool, photo: bool = False) -> str:
     """`L` key: cycle gps -> steam -> stack -> gps, or gps -> steam -> stack
     -> dual -> gps when a second FMS unit (`--dual`) is present. An
     unrecognised starting value (e.g. `--layout dual` without `--dual`, so
     `dual` isn't offered here) resets to the front of the cycle rather than
-    raising."""
+    raising. ``photo`` adds the N7153W panel, only for a session started on it."""
     cycle = ("gps", "steam", "stack", "dual") if dual else ("gps", "steam", "stack")
+    if photo:
+        cycle += ("n7153w",)
     if current not in cycle:
         return cycle[0]
     return cycle[(cycle.index(current) + 1) % len(cycle)]
@@ -1036,17 +1051,17 @@ def run(cfg: Config) -> int:
         except Exception as exc:               # noqa: BLE001 - device is optional
             print(f"IFR-1 not opened ({exc}); keyboard control only.")
 
-    from render import STACK_W, STACK_H, WIN_W, WIN_H
-
     pygame.init()
-    screen = pygame.display.set_mode(
-        (STACK_W, STACK_H) if cfg.layout == "stack" else (WIN_W, WIN_H))
+    desktops = pygame.display.get_desktop_sizes()        # before set_mode: the real screen
+    desktop = desktops[0] if desktops and not cfg.headless else None
+    screen = pygame.display.set_mode(_window_size(cfg.layout, desktop))
     pygame.display.set_caption("Octavi IFR-1 trainer")
     renderer = Renderer(screen)
     clock = pygame.time.Clock()
 
     ui = {"layout": cfg.layout, "map_range": 20.0, "nav1_hsi": False, "running": True,
-          "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL"}
+          "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
+          "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
     frames = 0
     nearby: list = []
     last_pos = None
@@ -1070,14 +1085,15 @@ def run(cfg: Config) -> int:
                 _on_key(e, w, ui)
             elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "stack":
                 _on_stack_click(e, w, ui, renderer)
+            elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "n7153w":
+                _on_photo_click(e, ui, renderer)
 
-        # `stack` is the only layout that needs meaningfully more screen than
-        # the other three comfortably share (1000x640) - resize only on an
+        # `stack` and `n7153w` need meaningfully more screen than the other
+        # three comfortably share (1000x640) - resize only on an
         # actual layout change, not every frame, so a manual window resize by
         # the user isn't fought every tick.
         if ui["layout"] != last_layout:
-            screen = pygame.display.set_mode(
-                (STACK_W, STACK_H) if ui["layout"] == "stack" else (WIN_W, WIN_H))
+            screen = pygame.display.set_mode(_window_size(ui["layout"], desktop))
             renderer.surf = screen
             last_layout = ui["layout"]
 
@@ -1153,7 +1169,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft is not None,
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            ground_status=w.ground_status,
+            ground_status=w.ground_status, gns_zoom=ui["gns_zoom"],
         ))
         pygame.display.flip()
 
@@ -1347,6 +1363,13 @@ def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
             snapped += sgn * _WIND_KT_STEP
         return from_deg, max(0.0, snapped)
     return from_deg, kt
+
+
+def _on_photo_click(e, ui: dict, renderer) -> None:
+    """N7153W panel: a click on the GNS 430's screen, or on its enlarged
+    copy, turns the enlarged copy on or off."""
+    if e.button == 1 and any(r.collidepoint(e.pos) for r in renderer._stack_hit.values()):
+        ui["gns_zoom"] = not ui["gns_zoom"]
 
 
 def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
@@ -1585,7 +1608,10 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_n:
         w.gps_follow = not w.gps_follow
     elif k == pygame.K_l:
-        ui["layout"] = _next_layout(ui["layout"], dual=w.gns2 is not None)
+        ui["layout"] = _next_layout(ui["layout"], dual=w.gns2 is not None,
+                                    photo=ui.get("photo_panel", False))
+    elif k == pygame.K_z:
+        ui["gns_zoom"] = not ui.get("gns_zoom", False)
     elif k == pygame.K_h:
         ui["nav1_hsi"] = not ui["nav1_hsi"]
     elif k == pygame.K_s:

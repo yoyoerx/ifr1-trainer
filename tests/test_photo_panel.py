@@ -1,0 +1,136 @@
+"""The N7153W photo panel (photo_panel.py, --layout n7153w)."""
+
+import dataclasses
+
+import pygame
+import pytest
+
+import instruments as instr
+import main as main_mod
+import navdata
+import photo_panel as pp
+from render import Renderer, _FONT_DIR
+from test_render import _steam_scene as steam_scene, db  # noqa: F401 - fixture
+
+SIZE = (1100, round(1100 * pp.MASTER_H / pp.MASTER_W))
+SP = instr.SixPack(airspeed_kt=104, pitch_deg=3, bank_deg=17, altitude_ft=4380, vsi_fpm=450, heading_deg=247)
+
+
+@pytest.fixture
+def panel():
+    pygame.display.set_mode((64, 64))
+    return pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=())
+
+
+def _dial(p, name, draw):
+    s = pygame.Surface(SIZE)
+    draw(s)
+    x, y, r = pp.DIALS[name]
+    return pygame.image.tobytes(s.subsurface(p.rect((x - r, y - r, 2 * r, 2 * r))), "RGB")
+
+
+def test_scales_match_the_marks_on_the_real_dials():
+    assert pp.asi_angle(100 / pp.KT_TO_MPH) == pytest.approx(135)      # the outer scale is mph
+    assert pp.asi_angle(0) == 0
+    assert pp.asi_angle(999) == 340                                    # stops at the last mark
+    assert pp.vsi_angle(0) == 270
+    assert pp.vsi_angle(500) == 325 and pp.vsi_angle(-500) == 215       # up is clockwise from 9 o'clock
+    assert pp.alt_angles(4380) == pytest.approx((136.8, 157.68, 15.768))
+    assert pp.tach_angle(3500) - pp.tach_angle(0) == pytest.approx(288.4)
+
+
+@pytest.mark.parametrize("desktop,expected_w", [((1920, 1080), 1880), ((1366, 768), 1326), (None, 1680)])
+def test_window_fits_the_desktop_and_keeps_the_photo_shape(desktop, expected_w):
+    w, h = pp.panel_size(desktop)
+    assert w == expected_w
+    assert w / h == pytest.approx(pp.MASTER_W / pp.MASTER_H, rel=0.01)
+
+
+def test_each_dial_follows_its_value(panel):
+    for name, draw in {
+        "airspeed": lambda s, v: panel.draw_airspeed(s, 80 + v), "altimeter": lambda s, v: panel.draw_altimeter(s, 3000 + 20 * v, 29.92),
+        "vsi": lambda s, v: panel.draw_vsi(s, 50 * v), "turn": lambda s, v: panel.draw_turn(s, v / 3, 0),
+        "heading": lambda s, v: panel.draw_heading(s, v), "attitude": lambda s, v: panel.draw_attitude(s, 0, v),
+        "nav": lambda s, v: panel.draw_nav(s, instr.NavHead(valid=True, deflection=v / 10)),
+    }.items():
+        assert _dial(panel, name, lambda s: draw(s, 0)) != _dial(panel, name, lambda s: draw(s, 5)), name
+
+
+def test_a_right_bank_drops_the_horizon_on_the_left(panel):
+    s = pygame.Surface(SIZE)
+    panel.draw_attitude(s, 0, 30)
+    x, y, r = pp.DIALS["attitude"]
+    left, right = (s.get_at((round((x + d * r) * panel.k), round(y * panel.k + 4))) for d in (-.7, .7))
+    assert left.b > left.r and right.r > right.b                       # sky on the left, ground on the right
+
+
+def test_localizer_keeps_the_obs_card_where_the_pilot_set_it(panel):
+    nh = instr.NavHead(valid=True, is_localizer=True, course_deg=40, obs_deg=200)
+    same = dataclasses.replace(nh, course_deg=90)
+    other = dataclasses.replace(nh, obs_deg=210)
+    img = lambda n: _dial(panel, "nav", lambda s: panel.draw_nav(s, n))
+    assert img(nh) == img(same)
+    assert img(nh) != img(other)
+
+
+def test_art_is_used_when_present(tmp_path):
+    pygame.display.set_mode((64, 64))
+    art = pygame.Surface((330, 140))
+    art.fill((200, 10, 10))
+    pygame.image.save(art, str(tmp_path / "panel.png"))
+    face = pygame.Surface((100, 100))
+    face.fill((10, 200, 10))
+    pygame.image.save(face, str(tmp_path / "dial-airspeed.png"))
+    p = pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=(tmp_path,))
+    assert p.has_art and p.bg.get_at((5, SIZE[1] - 5))[:3] == (200, 10, 10)
+    r = p._statics["airspeed"].get_width() // 2
+    assert p._statics["airspeed"].get_at((r, r))[:3] == (10, 200, 10)
+
+
+def test_layout_draws_and_the_gns_screen_enlarges_on_click(db, monkeypatch):
+    monkeypatch.setattr(pp, "ART_DIRS", ())
+    surf = pygame.display.set_mode(SIZE)
+    r = Renderer(surf)
+    sc = dataclasses.replace(steam_scene(db), layout="n7153w", sixpack=SP)
+    r.draw(sc)
+    ui = {"gns_zoom": False}
+    ev = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=r._stack_hit["gns_zoom"].center)
+    main_mod._on_photo_click(ev, ui, r)
+    assert ui["gns_zoom"]
+    small = pygame.image.tobytes(surf, "RGB")
+    r.draw(dataclasses.replace(sc, gns_zoom=True))
+    assert pygame.image.tobytes(surf, "RGB") != small
+    ev.pos = r._stack_hit["gns_zoom:off"].center
+    main_mod._on_photo_click(ev, ui, r)
+    assert not ui["gns_zoom"]
+    assert r.surf is surf
+
+
+def test_layout_survives_missing_data(db, monkeypatch):
+    monkeypatch.setattr(pp, "ART_DIRS", ())
+    r = Renderer(pygame.display.set_mode(SIZE))
+    r.draw(dataclasses.replace(steam_scene(db), layout="n7153w", sixpack=None, nav1_head=None, radios=None, ap=None))
+
+
+def test_command_line_picks_the_430_unless_told_otherwise(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(main_mod.config_mod, "_USER_DIR", tmp_path)
+    assert main_mod.parse_args(["--layout", "n7153w"]).unit == "430"
+    assert main_mod.parse_args(["--layout", "n7153w", "--unit", "530"]).unit == "530"
+    assert main_mod.parse_args(["--layout", "steam"]).unit == "530"
+
+
+def test_l_key_only_offers_the_panel_to_a_session_started_on_it():
+    assert main_mod._next_layout("stack", dual=False) == "gps"
+    assert main_mod._next_layout("stack", dual=False, photo=True) == "n7153w"
+    assert main_mod._next_layout("n7153w", dual=False, photo=True) == "gps"
+
+
+def test_the_trainer_runs_on_the_panel(db, monkeypatch):
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: db)
+    cfg = main_mod.parse_args(["--layout", "n7153w", "--headless", "--no-device", "--plan", "ALFA BRAVO CHAR"])
+    try:
+        assert main_mod.run(cfg) == 0
+    finally:
+        pygame.init()
+        pygame.display.set_mode((1000, 640))
