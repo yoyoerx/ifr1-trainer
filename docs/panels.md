@@ -72,7 +72,8 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL.
 - **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
   count-up timer.
-- **Timers**: STOP/START starts and stops the count. Click MIN or SEC, or hold STOP/START, to reset it.
+- **Timers**: MIN and SEC (click or wheel) set a countdown and STOP/START runs it; with nothing set it counts
+  up from zero. The display flashes when a countdown ends. Hold any of the three buttons to reset.
 - **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
   indicator's sets the autopilot heading. The wheel over the airspeed, altimeter or heading dial itself
   changes the speed, altitude or heading to fly, because the airplane has no control for those.

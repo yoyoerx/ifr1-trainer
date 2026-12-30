@@ -74,7 +74,9 @@ _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1
 _XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
 _VOLUME = {"gns:comvol": "com1", "sl:vol": "com2", "gns:navvol": "nav1"}
 # controls that do something else when held (or right-clicked)
-_HOLD = {"gns:CLR", "gns:comswap", "t0:go", "t1:go", "t2:go"}
+_HOLD = {"gns:CLR", "gns:comswap", *(f"t{i}:{b}" for i in range(3) for b in ("min", "sec", "go"))}
+# STOP/START times things, so it acts at once; keeping it down a full second then resets
+_AT_ONCE_HOLD_S = {f"t{i}:go": 1.0 for i in range(3)}
 _GNS_NAME = {"DCT": "Direct-To", "MNU": "MENU", "CLR": "CLR", "ENT": "ENT", "CDI": "CDI (GPS / VLOC)",
              "OBS": "OBS / SUSP", "MSG": "MSG", "FPL": "FPL", "PROC": "PROC"}
 
@@ -85,24 +87,37 @@ def hms(sec: float) -> str:
 
 
 class Timer:
-    """Counts up from zero, for timing fuel tank changes. Times are session
-    seconds, so time warp applies."""
+    """A MIN / SEC / STOP-START timer: counts down from a set time, or up from
+    zero when none is set. Times are session seconds, so time warp applies."""
 
     def __init__(self):
+        self.set_s = 0
         self.base = 0.0
         self.since: float | None = None
 
     def elapsed(self, t: float) -> float:
         return self.base + (t - self.since if self.since is not None else 0.0)
 
+    def add(self, sec: int) -> None:
+        if self.since is None:
+            self.base, self.set_s = 0.0, max(0, self.set_s + sec) % 6000
+
     def go(self, t: float) -> None:
         if self.since is None:
             self.since = t
         else:
-            self.base, self.since = self.elapsed(t), None
+            self.base = 0.0 if self.ringing(t) else self.elapsed(t)
+            self.since = None
 
     def clear(self) -> None:
         self.__init__()
+
+    def ringing(self, t: float) -> bool:
+        return bool(self.set_s and self.since is not None and self.elapsed(t) >= self.set_s)
+
+    def shown(self, t: float) -> float:
+        # round a countdown up, so a fresh 5:00 reads 5:00 for its first second
+        return max(0, math.ceil(self.set_s - self.elapsed(t) - 1e-6)) if self.set_s else self.elapsed(t)
 
 
 class PhotoControls:
@@ -176,13 +191,15 @@ class PhotoControls:
                     self.hold(name)
             elif name in _HOLD:                # wait to see whether it is held
                 self._down, self._held_since = name, now
+                if name in _AT_ONCE_HOLD_S:
+                    self.click(name, e.pos)
             elif name:
                 self._down, self._held_since = name, None
                 self.click(name, e.pos)
             return True
         if e.type == pygame.MOUSEBUTTONUP and e.button == 1:
             name, self._down = self._down, ""
-            if name and self._held_since is not None:
+            if name and self._held_since is not None and name not in _AT_ONCE_HOLD_S:
                 self.click(name, e.pos)
             return True
         return False
@@ -190,7 +207,8 @@ class PhotoControls:
     def tick(self) -> None:
         """Once a frame: fire a hold, drop an unfinished squawk code."""
         now = self._clock()
-        if self._down and self._held_since is not None and now - self._held_since >= LONG_PRESS_S:
+        if self._down and self._held_since is not None and \
+                now - self._held_since >= _AT_ONCE_HOLD_S.get(self._down, LONG_PRESS_S):
             self.hold(self._down)
             self._held_since = None
             self._active = now
@@ -239,7 +257,7 @@ class PhotoControls:
             self._xpdr(key)
         elif unit in ("t0", "t1", "t2"):
             tm = self.timers[int(unit[1])]
-            tm.go(w.t) if key == "go" else tm.clear()      # MIN and SEC together reset the real one
+            tm.go(w.t) if key == "go" else tm.add(60 if key == "min" else 1)
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
             x = CONTROLS[name][1]
             self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
@@ -271,6 +289,8 @@ class PhotoControls:
         elif name in _VOLUME:
             if self._audio is not None:
                 self._audio.turn_volume(_VOLUME[name], n * (2 if fast else 1))
+        elif name[0] == "t" and name[-3:] in ("min", "sec"):
+            self.timers[int(name[1])].add(n * (60 if name.endswith("min") else 1) * big)
         elif name == "baro":
             w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
         elif name == "obs":
@@ -413,8 +433,9 @@ class PhotoControls:
         if unit in ("t0", "t1", "t2"):
             n = f"Timer {int(unit[1]) + 1}: "
             if key == "go":
-                return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), "hold: reset"
-            return n + "reset to zero", ""
+                return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), \
+                    "counts down from a set time, or up from zero   hold: reset"
+            return n + ("minutes" if key == "min" else "seconds"), "click or wheel: set   hold: reset"
         turn = "wheel or click left/right"
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
@@ -462,9 +483,10 @@ class PhotoControls:
             for n in range(edge):
                 c = tuple(round(v * (.62 + .38 * n / edge)) for v in _LCD)
                 pygame.draw.line(dst, c, (q.x + 1, q.y + n), (q.right - 2, q.y + n))
-            s = hms(tm.elapsed(t))
+            s = hms(tm.shown(t))
+            on = _LCD_OFF if tm.ringing(t) and self._clock() % .6 < .3 else _LCD_ON       # flashes when time is up
             px = q.h * (.34 if len(s) < 6 else .25)
-            for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), _LCD_OFF), (s, _LCD_ON)):
+            for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), _LCD_OFF), (s, on)):
                 pp.text(dst, txt, q.centerx, q.centery, px, c, font="DSEG7Classic-Bold.ttf")
 
     def draw_hover(self, dst, pp) -> None:
