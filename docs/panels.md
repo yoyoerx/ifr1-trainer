@@ -20,7 +20,8 @@ started on it. `H` switches the NAV1 head between a round CDI and an HSI on `ste
 `--unit` picks the GPS:
 
 - `530` (default): GNS 530.
-- `430`: GNS 430. It works the same on a shorter screen.
+- `430`: GNS 430 (not WAAS). Its screen, pages, menus and keys follow the
+  [GNS 430 Pilot's Guide](#the-gns-430) closely, so it differs from the 530 here.
 - `530w`: the WAAS GNS 530W, with LPV, L/VNAV, LNAV+V and LP+V glidepaths, angular scaling on
   approach and a 2 nm enroute CDI. `Y` simulates a loss of WAAS integrity.
 
@@ -32,6 +33,20 @@ FMS2 selector positions drive them. On the keyboard, `U` swaps which one the GNS
 NAV1 follows the GNS's CDI key: GPS course and deviation on GPS, the tuned receiver on VLOC. With
 `--dual`, NAV2 follows the second unit the same way.
 
+### The GNS 430
+
+The screen is drawn at the real unit's 240 x 128 pixels and then enlarged. The page groups are the unit's own: NAV
+(6 pages), WPT (10), AUX (4) and NRST (8) on the large knob, and FPL (2) on the FPL key. What the 530 has and this
+doesn't: the trainer's own Weather, Charts and Nav Data pages. Use the tabs of the `stack` panel for weather and plates.
+
+For [the keys](controls.md#gns-430), see the controls guide. These parts of the real unit are not simulated:
+
+- Lakes, roads, cities and state lines on the map, terrain, traffic and weather overlays
+- User waypoints, and flight plan crossfill
+- The AUX items and menu options shown in grey, such as Fuel Planning and Checklists
+- Real satellites: the Satellite Status page shows made-up ones
+
+Private airfields are left off the map and the nearest list. 
 ## `stack`
 
 The window is larger on this panel (1360 x 860) and goes back when you leave it.

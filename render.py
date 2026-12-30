@@ -210,6 +210,7 @@ RED = (235, 90, 80)
 
 WIN_W, WIN_H = 1000, 640
 GNS_W = 430                    # left column: the 530 unit
+GNS_W_NATIVE = 560             # ... and a 430, whose 240 x 128 screen must not be drawn smaller than it is
 MAP_MARGIN = 12
 
 # "stack" layout: everything relevant to instrument flight on one page (see
@@ -269,6 +270,7 @@ class Scene:
     plate_filter: str = "ALL"         # PLATE tab: "ALL" or one chart_code (IAP/DP/STAR/...)
 
     # -- N7153W photo panel (layout="n7153w") --
+    second_unit: bool = False         # this Scene is FMS2's: its 430 shows COM2 / NAV2
     gns_zoom: bool = False            # show the GNS screen enlarged over the engine gauges
 
 
@@ -297,6 +299,8 @@ class Renderer:
         # after `draw()` to route a click (tab / AP-bug +- / etc.) back into
         # `ui`/`w`. Not populated by any other layout.
         self._stack_hit: dict[str, pygame.Rect] = {}
+        self._bezels430: dict = {}
+        self._screen430 = None              # gns430_screen.Screen430, made when a 430 is first drawn
         # PLATE tab: rasterized approach-plate pages, keyed by pdf path ->
         # pygame.Surface. Populated off-thread by main._open_stack_plate;
         # `_draw_stack_plate` only ever reads this cache, never fetches.
@@ -353,7 +357,7 @@ class Renderer:
         own flight plan / cursor / nav state, reachable only by putting the
         IFR-1's mode selector on FMS2 (or the keyboard's FMS-unit toggle)."""
         import dataclasses
-        x0, y0, w = 8, 32, GNS_W - 16
+        x0, y0, w = 8, 32, self._gns_w(sc) - 16
         gap = 8
         total_h = WIN_H - 44
         h1 = (total_h - gap) // 2
@@ -821,7 +825,7 @@ class Renderer:
         self._stack_hit["gns_zoom"] = slot
         if sc.gns_zoom:
             zoom = pp.rect(photo_panel.ZOOM)
-            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * 0.72)))
+            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * (128 / 240 if getattr(self._variant(sc), "native", False) else 0.72))))
             zoom.bottom = pp.rect(photo_panel.ZOOM).bottom
             pygame.draw.rect(self.surf, (22, 24, 26), zoom.inflate(12, 12), border_radius=8)
             pygame.draw.rect(self.surf, (92, 98, 104), zoom.inflate(12, 12), 1, border_radius=8)
@@ -836,6 +840,9 @@ class Renderer:
     def _gns_into(self, sc: Scene, dst: pygame.Rect, width: int) -> None:
         """Draw the GNS screen at ``width`` px, where its text fits, then
         scale it into ``dst``."""
+        if getattr(self._variant(sc), "native", False):
+            self._native_screen(sc, dst)
+            return
         page = pygame.Surface((width, max(1, round(width * dst.h / dst.w))))
         radios = sc.radios
         main, self.surf = self.surf, page
@@ -910,6 +917,11 @@ class Renderer:
     def _variant(self, sc: Scene):
         return sc.variant or getattr(sc.gns, "variant", None) or VARIANT_530
 
+    def _gns_w(self, sc: Scene) -> int:
+        """Width of the unit's column in the gps and dual layouts."""
+        units = [self._variant(sc), getattr(sc.gns2, "variant", None) if sc.layout == "dual" else None]
+        return GNS_W_NATIVE if any(getattr(v, "native", False) for v in units) else GNS_W
+
     def _nav1_view(self, sc: Scene):
         """What the round NAV1 head should actually display: this trainer's
         NAV1 head is wired like a real GPS-slaved analog CDI, not an
@@ -947,7 +959,7 @@ class Renderer:
         return dataclasses.replace(
             sc, gns=sc.gns2, nav=sc.gns2.nav,
             panel=sc.panel2 if sc.panel2 is not None else sc.panel,
-            variant=getattr(sc.gns2, "variant", None))
+            variant=getattr(sc.gns2, "variant", None), second_unit=True)
 
     def _gns_unit(self, sc: Scene, *, box: tuple | None = None, no_bezel: bool = False,
                   freq: tuple | None = None):
@@ -973,13 +985,13 @@ class Renderer:
         aspect = getattr(var, "bezel_aspect", _BEZEL_ASPECT)
         frac = getattr(var, "screen_frac", _SCREEN_FRAC)
 
-        x0, y0, w, h = box or (8, 32, GNS_W - 16, WIN_H - 44)
+        x0, y0, w, h = box or (8, 32, self._gns_w(sc) - 16, WIN_H - 44)
         bw = w
         bh = int(round(bw / aspect))
         if bh > h:            # box is short (stacked dual layout) - fit by height instead
             bh = h
             bw = int(round(bh * aspect))
-        bezel = None if no_bezel else _load_bezel((bw, bh), _bezel_svg(var))
+        bezel = None if no_bezel else self._bezel430((bw, bh)) if getattr(var, "native", False) else _load_bezel((bw, bh), _bezel_svg(var))
 
         if bezel is not None:
             pygame.draw.rect(self.surf, (12, 14, 17), (x0, y0, w, h))
@@ -991,15 +1003,19 @@ class Renderer:
         else:
             pygame.draw.rect(self.surf, PANEL, (x0, y0, w, h), border_radius=8)
             pygame.draw.rect(self.surf, EDGE, (x0, y0, w, h), width=1, border_radius=8)
-            scr = pygame.Rect(x0 + 12, y0 + 12, w - 24, h - 150)
+            sw, sh = w - 24, h - 150
+            scr = pygame.Rect(x0 + 12, y0 + 12, sw, min(sh, round(sw * 128 / 240)) if getattr(var, "native", False) else sh)
         self._gns_screen(sc, scr, rows, freq)
         if bezel is None:
             self._bezel_labels(sc, x0, scr.bottom + 22, w)
-        else:
+        elif not getattr(var, "native", False):
             self._bezel_key_labels(x0, y0, bw, bh, var)
 
     def _gns_screen(self, sc: Scene, scr: pygame.Rect, rows: int, freq: tuple | None = None):
         """The unit's screen alone, without any faceplate, in ``scr``."""
+        if getattr(self._variant(sc), "native", False):
+            self._native_screen(sc, scr)
+            return
         pygame.draw.rect(self.surf, (4, 8, 6), scr)
         pygame.draw.rect(self.surf, EDGE, scr, width=1)
 
@@ -1060,6 +1076,30 @@ class Renderer:
             self._fpl_menu_page(sc, scr)
         elif getattr(sc.gns, "_airspace_info", None) is not None:
             self._airspace_info_page(sc, scr)
+
+    def _bezel430(self, size: tuple[int, int]) -> pygame.Surface:
+        if size not in self._bezels430:
+            import gns430_bezel
+            self._bezels430[size] = gns430_bezel.draw(size, _FONT_DIR).convert_alpha()
+        return self._bezels430[size]
+
+    def _native_screen(self, sc: Scene, dst: pygame.Rect) -> None:
+        """A 430's own 240 x 128 pixels (`gns430_screen.py`) scaled into ``dst``: whole
+        pixel blocks first, so that they stay sharp, then smoothly to the exact size."""
+        if self._screen430 is None:
+            from gns430_screen import Screen430
+            self._screen430 = Screen430()
+        img = self._screen430.draw(sc)
+        w, h = img.get_size()
+        if not 0.9 < dst.w * h / (dst.h * w) < 1.1:          # another shape of box: keep the screen's own
+            pygame.draw.rect(self.surf, (0, 0, 0), dst)
+            dst = img.get_rect().fit(dst)
+        k = max(1, math.ceil(max(dst.w / w, dst.h / h)))
+        if k > 1:
+            img = pygame.transform.scale(img, (w * k, h * k))
+        if img.get_size() != dst.size:
+            img = pygame.transform.smoothscale(img, dst.size)
+        self.surf.blit(img, dst)
 
     def _activate_leg_page(self, sc: Scene, scr: pygame.Rect):
         """The "Activate Leg?" confirmation (DCT pressed twice on a highlighted
@@ -1240,21 +1280,6 @@ class Renderer:
             for text, fy in zip(("RNG", "D>", "MENU", "CLR", "ENT"),
                                 (0.203, 0.359, 0.450, 0.539, 0.630)):
                 lab(text, 0.915, fy)
-        else:
-            # 430: bottom row is the same 5 keys as the 530 minus VNAV
-            # (CDI/OBS/MSG/FPL/PROC), measured centers at fy ~0.905. The
-            # right-side cluster is RNG (one wide cutout, top) over a 2x2
-            # grid of D>/MENU (row 1) and CLR/ENT (row 2) - a prior pass
-            # mislabeled this cluster CDI/OBS/MSG/FPL/PROC and left the
-            # actual bottom-row cutouts unlabeled.
-            for text, fx in zip(("CDI", "OBS", "MSG", "FPL", "PROC"),
-                                (0.291, 0.403, 0.515, 0.627, 0.739)):
-                lab(text, fx, 0.905)
-            lab("RNG", 0.897, 0.144)
-            lab("D>", 0.842, 0.278)
-            lab("MENU", 0.933, 0.278)
-            lab("CLR", 0.843, 0.426)
-            lab("ENT", 0.933, 0.426)
 
     def _below_bezel(self, sc: Scene, r: pygame.Rect, rows: int = 12):
         """Compact strip under the (landscape) unit - flight plan + nav-data state.
@@ -2135,7 +2160,7 @@ class Renderer:
         in-screen NAV / Map page (`_draw_map_page`) - same drawing, just a
         different rect and a tighter default range."""
         if rect is None:
-            x0 = GNS_W + MAP_MARGIN
+            x0 = self._gns_w(sc) + MAP_MARGIN
             y0 = 32
             w = WIN_W - x0 - MAP_MARGIN
             h = WIN_H - y0 - 210
@@ -2288,7 +2313,7 @@ class Renderer:
 
     # -- HSI + DME + markers (right, bottom) --------------------
     def _hsi(self, sc: Scene):
-        x0 = GNS_W + MAP_MARGIN
+        x0 = self._gns_w(sc) + MAP_MARGIN
         top = WIN_H - 210 + 32 - 24
         rect = pygame.Rect(x0, top, WIN_W - x0 - MAP_MARGIN, WIN_H - top - 12)
         pygame.draw.rect(self.surf, PANEL, rect, border_radius=6)

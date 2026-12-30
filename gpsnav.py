@@ -51,6 +51,7 @@ from navmath import (
     reciprocal,
     turn_anticipation_nm,
 )
+from guide_pages import KNOB_GROUPS_400, MAP_RANGES_NM, PAGES_400, GuidePages, direct_origin, public_use
 from navdata.model import Airspace, LegType, NavDatabase, Point
 
 try:  # ifr1 imports `hid`; keep gpsnav importable (and testable) without it
@@ -440,14 +441,24 @@ class PageCursor:
     # (dataclasses.field, fully qualified: this class's own `field` attribute
     # above shadows the bare name by the time this line executes.)
     _last_page: dict = dataclasses.field(default_factory=dict)
+    pages: dict = dataclasses.field(default_factory=lambda: PAGE_GROUPS)   # the unit's own (`Variant.pages`)
+    knob_groups: int | None = None      # how many of them the big knob reaches; None = all
+    _before_fpl: tuple | None = None    # (group, page) the FPL key was pressed on
 
     @property
     def group_name(self) -> str:
-        return _GROUP_ORDER[self.group]
+        return list(self.pages)[self.group]
 
     @property
     def page_name(self) -> str:
-        return PAGE_GROUPS[self.group_name][self.page]
+        return self.pages[self.group_name][self.page]
+
+    def go_to(self, group: str, page: str | None = None) -> None:
+        """Show ``page`` (default: the first) of page group ``group``, cursor off."""
+        self.group = list(self.pages).index(group)
+        self.page = self.pages[group].index(page) if page else 0
+        self.cursor_on = False
+        self.field = 0
 
     def on_outer(self, delta: int) -> None:
         """Big knob: page group / cursor field. The GNS knobs do NOT wrap -
@@ -457,9 +468,13 @@ class PageCursor:
         if self.cursor_on:
             self.field = max(0, self.field + (1 if delta > 0 else -1))
         else:
-            self._last_page[self.group] = self.page
-            self.group = max(0, min(len(_GROUP_ORDER) - 1, self.group + delta))
-            n = len(PAGE_GROUPS[self.group_name])
+            top = (self.knob_groups or len(self.pages)) - 1
+            if self.group > top:            # a key's own group: the knob goes back among the ordinary ones
+                self.group = (self._before_fpl or (0, 0))[0]
+            else:
+                self._last_page[self.group] = self.page
+            self.group = max(0, min(top, self.group + delta))
+            n = len(self.pages[self.group_name])
             self.page = min(self._last_page.get(self.group, 0), n - 1)
 
     def on_inner(self, delta: int) -> None:
@@ -468,7 +483,7 @@ class PageCursor:
             return
         if self.cursor_on:
             return  # field editing is render-tier; nothing to do yet
-        pages = PAGE_GROUPS[self.group_name]
+        pages = self.pages[self.group_name]
         self.page = max(0, min(len(pages) - 1, self.page + delta))
 
     def toggle_cursor(self) -> None:
@@ -477,24 +492,26 @@ class PageCursor:
 
     def go_to_default_nav(self) -> None:
         """Jump to NAV group / Default NAV page (GNS "hold CLR" shortcut)."""
-        self.group = _GROUP_ORDER.index("NAV")
-        self.page = 0
-        self.cursor_on = False
-        self.field = 0
+        self.go_to("NAV")
 
     def go_to_flight_plan(self) -> None:
-        """Jump to the NAV / Flight Plan page (FPL key)."""
-        self.group = _GROUP_ORDER.index("NAV")
-        self.page = PAGE_GROUPS["NAV"].index("Flight Plan")
-        self.cursor_on = False
-        self.field = 0
+        """Jump to the Flight Plan page (in the FPL group, on a unit that has one)."""
+        if self.page_name not in ("Flight Plan", "Flight Plan Catalog"):
+            self._before_fpl = (self.group, self.page)
+        self.go_to("FPL" if "FPL" in self.pages else "NAV", "Flight Plan")
+
+    def flight_plan_key(self) -> None:
+        """FPL key: the Flight Plan page, and "press the FPL Key again to return to the previous page"
+        (GNS 430 Pilot's Guide sec. 6.2)."""
+        if "FPL" in self.pages and self.group_name == "FPL":
+            self.group, self.page = self._before_fpl or (0, 0)
+            self.cursor_on = False
+        else:
+            self.go_to_flight_plan()
 
     def go_to_vnav(self) -> None:
         """Jump to the NAV / VNAV page (ALT bezel key)."""
-        self.group = _GROUP_ORDER.index("NAV")
-        self.page = PAGE_GROUPS["NAV"].index("VNAV")
-        self.cursor_on = False
-        self.field = 0
+        self.go_to("NAV", "VNAV")
 
 
 # --------------------------------------------------------------------------- #
@@ -515,6 +532,16 @@ class DirectToEntry:
     # set when DCT was pressed with the Flight Plan cursor on a leg's TO waypoint:
     # a second DCT press turns this dialog into the "Activate Leg?" window
     leg_row: int | None = None
+    # the rest is for a `Variant.native` unit's page (guide_pages.GuidePages)
+    field: str = "ident"            # where the cursor is: ident | fpl | nrst | crs | act
+    row: int = 0                    # in the FPL / NRST window
+    course: float | None = None     # pilot-selected course, true
+    target: object = None           # a PlanWaypoint not in the database ("+MAP")
+
+    def set_ident(self, ident: str) -> None:
+        self.chars[:] = list(ident.strip().upper()[:_IDENT_LEN].ljust(_IDENT_LEN))
+        self.cursor = 0
+        self.course = self.target = None
 
     @classmethod
     def seeded(cls, ident: str = "") -> "DirectToEntry":
@@ -548,6 +575,18 @@ _PROC_MENU_KIND = {_PROC_APPROACH: "approach", _PROC_ARRIVAL: "star",
                    _PROC_DEPARTURE: "sid"}
 
 
+def _step_row(sel: int, delta: int, n: int, disabled) -> int:
+    """Move ``delta`` rows down a list of ``n``, over the disabled ones; it stops at the ends."""
+    for _ in range(abs(delta)):
+        i = sel + (1 if delta > 0 else -1)
+        while 0 <= i < n and i in disabled:
+            i += 1 if delta > 0 else -1
+        if not 0 <= i < n:
+            break
+        sel = i
+    return sel
+
+
 @dataclass
 class ProcSelect:
     """Modal state behind the PROC key: a wizard (menu -> pick procedure ->
@@ -571,12 +610,14 @@ class ProcSelect:
     proc_ident: str = ""                  # chosen procedure (step TRANS on)
     transition: str | None = None         # chosen transition (step LOADACT)
     has_trans_step: bool = True           # False if TRANS was skipped (no choices)
+    activate: bool = False                # what was picked at LOADACT, while the CAUTION window asks (native units)
     options: list[str] = field(default_factory=list)
     sel: int = 0
+    disabled: frozenset = frozenset()     # rows shown greyed out, which the cursor skips
 
     def move(self, delta: int) -> None:
         if delta and self.options:
-            self.sel = max(0, min(len(self.options) - 1, self.sel + delta))
+            self.sel = _step_row(self.sel, delta, len(self.options), self.disabled)
 
     @property
     def current(self) -> str:
@@ -610,10 +651,13 @@ class FplMenu:
     options: list[str] = field(default_factory=lambda: list(_FPL_MENU))
     sel: int = 0
     leg_row: int | None = None      # the FPL waypoint the cursor was on (ACTIVATE LEG)
+    disabled: frozenset = frozenset()   # rows shown greyed out, which the cursor skips
+    title: str = "PAGE MENU"
+    dto: bool = False               # opened over the Direct-to page
 
     def move(self, delta: int) -> None:
         if delta and self.options:
-            self.sel = max(0, min(len(self.options) - 1, self.sel + delta))
+            self.sel = _step_row(self.sel, delta, len(self.options), self.disabled)
 
     @property
     def current(self) -> str:
@@ -708,6 +752,19 @@ class Variant:
     # vertical guidance and level-of-service annunciations (500W Series Pilot's Guide 190-00357-00).
     # The state machine reads this as a capability flag, not a fork of its logic.
     waas: bool = False
+    # A unit whose screen is drawn pixel for pixel (gns430_screen.py), with every window of its Pilot's Guide:
+    # its page set, menus, Direct-to page and map keys are those of guide_pages.GuidePages.
+    native: bool = False
+    knob_groups: int | None = None            # page groups the large knob reaches (None = all of ``pages``)
+    map_ranges: tuple[float, ...] = ()        # the RNG key's steps, nm top to bottom (empty = a free zoom)
+
+    def step_range(self, rng: float, step: int) -> float:
+        """The map range after one press of RNG: ``step`` +1 zooms out, -1 zooms in."""
+        if not self.map_ranges:
+            return max(2.0, min(160.0, rng * 1.5 ** step))
+        if step > 0:
+            return next((r for r in self.map_ranges if r > rng * 1.001), self.map_ranges[-1])
+        return next((r for r in reversed(self.map_ranges) if r < rng * 0.999), self.map_ranges[0])
 
 
 # The real GNS 530 faceplate is 165 x 120 mm; the 430 is 165 x 69 mm (same
@@ -738,17 +795,23 @@ VARIANT_430 = Variant(
     short="430",
     screen_rows=5,
     screen_px=(240, 128),
-    bezel_dir="garmin-gns-430",
-    bezel_aspect=165.0 / 69.0,
-    # measured off the faceplate raster: the 430 screen is a big central rect
-    screen_frac=(0.235, 0.048, 0.793, 0.884),
+    bezel_dir="",                    # drawn by gns430_bezel
+    bezel_aspect=610.0 / 268.0,
+    # as gns430_bezel.SCREEN, which draws this front
+    screen_frac=(0.2475, 0.1194, 0.7984, 0.7873),
+    pages=PAGES_400,
+    knob_groups=KNOB_GROUPS_400,
+    native=True,
+    map_ranges=MAP_RANGES_NM,
 )
 
 
 # --------------------------------------------------------------------------- #
 # the state machine
 # --------------------------------------------------------------------------- #
-class GpsNav:
+class GpsNav(GuidePages):
+    _menu_class, _entry_class, _plan_waypoint_class = FplMenu, DirectToEntry, PlanWaypoint
+
     def __init__(self, db: NavDatabase, *, today: date | None = None,
                  variant: Variant = VARIANT_530):
         self.db = db
@@ -760,7 +823,8 @@ class GpsNav:
         self.obs_active = False
         self.obs_course = 0.0           # true deg
         self.cdi_source = "GPS"
-        self.cursor = PageCursor()
+        self.cursor = PageCursor(pages=variant.pages, knob_groups=variant.knob_groups)
+        self._guide_init()
         self.messages: list[str] = []
         self._course_msg: str | None = None     # the live "Set course to ###" message, if posted
         self._steep_key: tuple | None = None    # the leg "Steep turn ahead" was last posted for
@@ -933,6 +997,22 @@ class GpsNav:
             self.approach_freq, self.approach_ref, self.approach_is_localizer = \
                 self._approach_vloc_freq(legs, apt, route_type)
         return added
+
+    def procedure_preview(self, airport: str, ident: str, transition: str | None) -> list[PlanWaypoint]:
+        """The waypoints a procedure would load, without touching the flight plan (the picture on its page)."""
+        proc, apt = self.db.procedure(airport, ident), self.db.airport(airport)
+        out: list[PlanWaypoint] = []
+        anchor, prev = apt.pos if apt is not None else None, None
+        for leg in (proc.assemble(transition) if proc is not None else []):
+            for wp, brg in self._expand_leg(leg, anchor, prev, apt):
+                if wp.synthetic:
+                    continue
+                if not out or out[-1].ident != wp.ident:
+                    out.append(wp)
+                anchor, prev = wp.pos, brg if brg is not None else prev
+            if out and out[-1].is_map:
+                break
+        return out
 
     def remove_procedure(self, kind: str) -> str:
         """Remove every leg of the currently-loaded procedure of ``kind``
@@ -1342,7 +1422,7 @@ class GpsNav:
         """Whether a window over the page owns the keys (every overlay `handle_event` checks first)."""
         return any(x is not None for x in (
             self._proc_dialog, self._leg_confirm, self._remove_confirm, self._restart_confirm,
-            self._dto_menu, self._dto_dialog, self._airspace_info, self._fpl_menu))
+            self._dto_menu, self._dto_dialog, self._airspace_info, self._fpl_menu, self.closest_point))
 
     @property
     def ent_opens_chart(self) -> bool:
@@ -1364,6 +1444,12 @@ class GpsNav:
             return
 
         # the "Activate Leg?" window (DCT twice on a highlighted FPL waypoint)
+        native = self.variant.native
+        if native and (self._remove_confirm or self._restart_confirm):
+            window = self._remove_confirm or self._restart_confirm
+            self._yes_no(window, outer, inner)
+            if window.get("no") and "ENT" in pressed:         # "Yes? or No?"
+                pressed = ("CLR",)
         if self._leg_confirm is not None:
             for btn in pressed:
                 if btn == "ENT":
@@ -1409,7 +1495,14 @@ class GpsNav:
                 self._dto_menu.move(outer)
             return
 
+        if native and self._fpl_menu is not None:
+            self._menu_event(pressed, outer + inner)
+            return
+
         # the Direct-To dialog is a modal overlay - it owns every input
+        if native and self._dto_dialog is not None:
+            self._guide_dto_event(pressed, outer, inner)
+            return
         if self._dto_dialog is not None:
             for btn in pressed:
                 if btn == "ENT":
@@ -1443,13 +1536,10 @@ class GpsNav:
 
         # the MNU pop-up (Flight Plan / Flight Plan Catalog) is a modal overlay
         if self._fpl_menu is not None:
-            for btn in pressed:
-                if btn == "ENT":
-                    self._apply_fpl_menu()
-                elif btn in ("CLR", "MNU"):
-                    self._fpl_menu = None
-            if self._fpl_menu is not None:
-                self._fpl_menu.move(outer)
+            self._menu_event(pressed, outer)
+            return
+
+        if native and self._guide_event(pressed, outer, inner):
             return
 
         page = self.cursor.page_name
@@ -1492,8 +1582,19 @@ class GpsNav:
         if not self.cursor.cursor_on:
             self.cursor.on_outer(outer)
             self.cursor.on_inner(inner)
+            if native and self.cursor.page_name != page:
+                self._guide_page_changed()
         elif outer or inner:
             self._page_edit(page, outer, inner)
+
+    def _menu_event(self, pressed: tuple, turn: int) -> None:
+        for btn in pressed:
+            if btn == "ENT":
+                self._apply_fpl_menu()
+            elif btn in ("CLR", "MNU"):
+                self._fpl_menu = None
+        if self._fpl_menu is not None:
+            self._fpl_menu.move(turn)
 
     # -- page-tier cursor editing ----------------------------------
     def _on_cursor_toggle(self, page: str) -> None:
@@ -1523,9 +1624,11 @@ class GpsNav:
             ed = self._fpl_edit or {"row": 1}
             self._fpl_edit = ed
             buf = ed.get("buf")
+            if buf is None and inner and self.variant.native:
+                buf = ed["buf"] = DirectToEntry.seeded("")    # the small knob starts an identifier (sec. 5.1)
             if buf is not None:
                 buf.move_cursor(outer)
-                buf.scroll_char(inner)
+                self._edit_ident(buf, inner)
             elif outer:
                 n = len(self.fpl.waypoints)
                 ed["row"] = max(0, min(n, ed["row"] + outer))
@@ -1537,7 +1640,7 @@ class GpsNav:
                     self.wpt_field, self.wpt_sel = 1, 0
                 else:
                     self.wpt_entry.move_cursor(outer)
-                    self.wpt_entry.scroll_char(inner)
+                    self._edit_ident(self.wpt_entry, inner, _WPT_PAGE_KIND.get(page))
             elif page == "Airport Runway":
                 # "Rotate the small right knob to display a window listing all runways ... continue rotating to select" (p.93)
                 if inner:
@@ -1628,6 +1731,13 @@ class GpsNav:
         else:                                     # pages with no field editor yet
             self.cursor.on_outer(outer)
 
+    def _edit_ident(self, buf: DirectToEntry, delta: int, kind: str | None = None) -> None:
+        """Small knob on an identifier; a native unit also completes it from the database (Spell'N'Find)."""
+        if self.variant.native:
+            self._spell(buf, delta, kind)
+        else:
+            buf.scroll_char(delta)
+
     def _page_ent(self, page: str) -> None:
         if page == "Flight Plan":
             ed = self._fpl_edit
@@ -1717,7 +1827,7 @@ class GpsNav:
             self.catalog_delete(self.cat_sel)
             return
         if page == "VNAV":
-            self.vnav = VnavProfile()
+            self._clear_vnav()
             return
         if page in _WPT_PAGES and self._wpt_return is not None:
             self.cursor.group, self.cursor.page = self._wpt_return
@@ -1725,6 +1835,9 @@ class GpsNav:
             self.cursor.cursor_on = True
             return
         self._cancel()
+
+    def _clear_vnav(self) -> None:
+        self.vnav = VnavProfile()
 
     def _vnav_edit(self, delta: int) -> None:
         """VNAV page, cursor on: outer picks the field (`vnav_field`), inner
@@ -1762,6 +1875,9 @@ class GpsNav:
             return
         choice = menu.current
         self._fpl_menu = None
+        if self.variant.native:
+            self._guide_menu_apply(menu)
+            return
         page = self.cursor.page_name
         if page == "Flight Plan":
             if choice == "ACTIVATE LEG" and menu.leg_row is not None:
@@ -1772,10 +1888,7 @@ class GpsNav:
                 if not self.catalog_store_first_empty():
                     self.messages.append("FLIGHT PLAN CATALOG FULL")
             elif choice == "DELETE FLT PLAN":
-                self.fpl.clear()
-                self.dto = None
-                self._hold_state = None
-                self.suspended = False
+                self._delete_plan()
             elif choice in ("REMOVE APPROACH", "REMOVE ARRIVAL", "REMOVE DEPARTURE"):
                 # "A confirmation window appears listing the procedure you are
                 # about to remove. With 'Yes?' highlighted, press ENT." (p.58)
@@ -1812,6 +1925,24 @@ class GpsNav:
         if choice == "CANCEL DIRECT-TO NAV?":
             self.cancel_direct_to()
             self._dto_dialog = None
+
+    def _delete_plan(self) -> None:
+        self.fpl.clear()
+        self.dto = None
+        self._hold_state = None
+        self.suspended = False
+
+    def _copy_plan(self, plan: FlightPlan | None) -> None:
+        """Copy a plan (the active or a stored one) to the first empty catalog place."""
+        if plan is None or not plan.waypoints:
+            return
+        for i, slot in enumerate(self.fpl_catalog):
+            if slot is None:
+                wps = plan.waypoints
+                self.fpl_catalog[i] = FlightPlan(list(wps), 1,
+                                                 comment=plan.comment or f"{wps[0].ident}/{wps[-1].ident}")
+                return
+        self.messages.append("FLIGHT PLAN CATALOG FULL")
 
     def invert_flight_plan(self) -> None:
         """MNU > Invert Flight Plan: reverse waypoint order and fly it
@@ -1982,6 +2113,9 @@ class GpsNav:
         if self._pos is None:
             return []
         if page == "Nearest APT":
+            if self.variant.native:
+                near = self.db.nearest_airports(self._pos, 60, max_nm=200.0)
+                return [a for a in near if public_use(a)][:9]
             return list(self.db.nearest_airports(self._pos, 9, max_nm=200.0))
         if page == "Nearest VOR":
             return list(self.db.nearest_navaids(self._pos, 9, max_nm=200.0, ndb=False))
@@ -2073,9 +2207,7 @@ class GpsNav:
         target = {"Nearest APT": "Airport", "Nearest VOR": "VOR", "Nearest NDB": "NDB", "Nearest INT": "Intersection"}[page]
         self._wpt_return = (self.cursor.group, self.cursor.page)
         self.wpt_entry = DirectToEntry.seeded(entry.ident)
-        self.cursor.group = _GROUP_ORDER.index("WPT")
-        self.cursor.page = PAGE_GROUPS["WPT"].index(target)
-        self.cursor.cursor_on = False
+        self.cursor.go_to("WPT", target)
         self.wpt_field = self.wpt_sel = self.nrst_col = 0
 
     def best_approach(self, ident: str) -> str:
@@ -2195,7 +2327,13 @@ class GpsNav:
         self._remove_confirm = None
         if rc is None:
             return
-        if rc["kind"] == "waypoint":
+        if rc["kind"] == "plan":
+            self._delete_plan()
+        elif rc["kind"] == "stored":
+            self.catalog_delete(rc["row"])
+        elif rc["kind"] == "catalog":
+            self.fpl_catalog = [None] * len(self.fpl_catalog)
+        elif rc["kind"] == "waypoint":
             row = rc["row"]
             if 0 <= row < len(self.fpl.waypoints):
                 wp = self.fpl.waypoints[row]
@@ -2237,12 +2375,15 @@ class GpsNav:
         if not ident:
             return                                     # empty buffer: keep editing
         if not dlg.confirming:
-            if self.lookup(ident) is None:
+            if dlg.target is None and self.lookup(ident) is None:
                 self.messages.append(f"NO WAYPOINT: {ident}")
                 return
             dlg.confirming = True                       # -> "Activate?" highlighted
             return
-        if self.direct_to(ident):
+        if self.direct_to(dlg.target or ident):
+            if dlg.course is not None:                  # flown on the course the pilot dialed (sec. 4.1)
+                self.dto = replace(self.dto, course=dlg.course,
+                                   origin=direct_origin(self.dto.target.pos, self._pos, dlg.course))
             self._dto_dialog = None
         else:
             self.messages.append(f"NO WAYPOINT: {ident}")
@@ -2311,6 +2452,15 @@ class GpsNav:
             menu.append(_PROC_ARRIVAL)
         if self.db.sids(apt):
             menu.append(_PROC_DEPARTURE)
+        if self.variant.native:
+            # the page always lists the same five (Figure 6-1); what is not available is greyed out
+            menu = [_PROC_ACT_VTF, _PROC_ACT_APPR, _PROC_APPROACH, _PROC_ARRIVAL, _PROC_DEPARTURE]
+            grey = {i for i, k in ((2, "approach"), (3, "star"), (4, "sid"))
+                    if not self.db.procs(self._proc_airport_for(k), k)}
+            grey |= set() if self._approach_active else {0, 1}
+            sel = 1 if self._approach_active else next((i for i in range(5) if i not in grey), 2)
+            self._proc_dialog = ProcSelect(airport=apt, step="MENU", options=menu, sel=sel, disabled=frozenset(grey))
+            return True
         if self._approach_active:
             # Pilot's Guide sec.5 p.62 lists "Activate Approach?" first,
             # introducing "Activate Vectors-To-Final?" afterward as "another
@@ -2344,7 +2494,9 @@ class GpsNav:
         if dlg is None or dlg.step == "MENU":
             self._proc_dialog = None
             return
-        if dlg.step == "LOADACT":
+        if dlg.step == "CAUTION":
+            self._proc_begin_loadact()
+        elif dlg.step == "LOADACT":
             if dlg.has_trans_step:
                 dlg.step = "TRANS"
                 proc = self.db.procedure(dlg.airport, dlg.proc_ident)
@@ -2368,10 +2520,13 @@ class GpsNav:
 
     def _proc_advance(self) -> None:
         dlg = self._proc_dialog
-        if dlg is None or not dlg.current:
+        if dlg is None or not dlg.current or dlg.sel in dlg.disabled:
             return
         if dlg.step == "MENU":
             choice = dlg.current
+            if self.variant.native and choice in _PROC_MENU_KIND:
+                self._proc_choose_kind(_PROC_MENU_KIND[choice])
+                return
             if choice in _PROC_MENU_KIND:
                 dlg.kind = _PROC_MENU_KIND[choice]
                 dlg.step = "PROC"
@@ -2415,6 +2570,18 @@ class GpsNav:
         # flight plan without activating) or, approaches only, "Activate?"
         # (add it AND immediately fly it - the same as loading, then an
         # Activate Approach/Vectors-to-Final from the PROC menu, in one step).
+        if dlg.step == "CAUTION":
+            if dlg.current == "Yes?":
+                self._proc_load(dlg.transition, activate=dlg.activate)
+            else:
+                self._proc_begin_loadact()
+            return
+        if self.variant.native and dlg.kind == "approach" and dlg.proc_ident[:1] in _APPROACH_ILS_FAMILY:
+            # "a reminder window appears indicating that GPS guidance on such approaches is strictly for
+            # monitoring only" (GNS 430 Pilot's Guide sec. 5.2)
+            dlg.step, dlg.activate = "CAUTION", dlg.current == "Activate?"
+            dlg.options, dlg.sel = ["Yes?", "No?"], 0
+            return
         if dlg.current == "Activate?":
             self._proc_load(dlg.transition, activate=True)
         else:

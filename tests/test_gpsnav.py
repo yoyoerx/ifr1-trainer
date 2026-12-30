@@ -83,9 +83,11 @@ def test_430_screen_is_shorter_than_the_530():
     assert VARIANT_430.short == "430" and VARIANT_530.short == "530"
 
 
-def test_both_faceplate_svgs_are_vendored():
+def test_the_530_faceplate_svg_is_vendored_and_the_430_front_is_drawn():
+    import gns430_bezel
     assert render_mod._bezel_svg(VARIANT_530).is_file()
-    assert render_mod._bezel_svg(VARIANT_430).is_file()
+    assert VARIANT_430.screen_frac == pytest.approx(gns430_bezel.SCREEN, abs=1e-3)
+    assert VARIANT_430.bezel_aspect == pytest.approx(gns430_bezel.ASPECT)
 
 
 def test_visible_fpl_rows_truncates_for_the_430():
@@ -100,7 +102,7 @@ def test_visible_fpl_rows_truncates_for_the_430():
 
 def test_custom_variant_flows_through_unchanged(db):
     tiny = Variant(name="TINY", short="t", screen_rows=2, screen_px=(80, 40),
-                   bezel_dir="garmin-gns-430", bezel_aspect=2.0,
+                   bezel_dir="garmin-gns-530", bezel_aspect=2.0,
                    screen_frac=(0.1, 0.1, 0.6, 0.8))
     g = GpsNav(db, variant=tiny)
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])

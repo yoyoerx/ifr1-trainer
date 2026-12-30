@@ -55,7 +55,7 @@ __all__ = [
 
 CIFP_FILENAME = "FAACIFP18"
 # bump when the model / parser output shape changes so stale pickles are ignored
-_CACHE_SCHEMA = 8   # Airspace gained a `bbox` field (perf fix, F62 follow-up) - stale pickles lack it
+_CACHE_SCHEMA = 9   # airports gained city/use/fuel and navaids a city - stale pickles lack them
 
 
 def _cache_path(cdir: Path, cifp_path: Path, *, areas, comms: bool) -> Path:
@@ -176,11 +176,12 @@ def load(
     db.expires = manifest.expires
 
     if comms:
-        from .nasr import merge_airspace_controlling, merge_comms, merge_fss, merge_runways
+        from .nasr import merge_airspace_controlling, merge_comms, merge_fss, merge_places, merge_runways
 
         comms_ok = False
         try:
             merge_runways(db, cdir)
+            merge_places(db, cdir)
             n = merge_comms(db, cdir)
             comms_ok = True
             if n:

@@ -78,6 +78,9 @@ driving X-Plane.
 | `ifr1.py` | IFR-1 USB HID: frames to `State` and `Event`, long presses, LEDs. See `docs/ifr1-protocol.md`. |
 | `gpsnav.py` | **The core.** Flight plan, Direct-To, sequencing, holds, OBS, procedures, CDI source and scale, VNAV, pages and menus. |
 | `gns530.py`, `gns430.py` | Thin views of `gpsnav.GpsNav` that bind a `Variant` (530, 530W, 430). No logic. |
+| `guide_pages.py` | Mixed into `GpsNav`: the page set, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (`Variant.native`, now the 430). Pure. |
+| `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
+| `gns430_bezel.py` | The 430's front: keys, knobs and case. |
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
 | `ident_audio.py` | Plays the NAV idents `radios.py` keys, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
@@ -202,7 +205,7 @@ Fetched by `datasrc/faa.py` into `data/faa/<cycle>/`, then loaded by `navdata/`.
 | Product | Gives us | Format |
 |---|---|---|
 | **CIFP** `FAACIFP18` | Instrument procedures (APPCH/SID/STAR), enroute airways, VHF/NDB navaids, waypoints, runway coding | one ARINC 424-18 fixed-width file |
-| **28 Day NASR Subscription** | Comm frequencies (`navdata/nasr.py` merges TWR/GND/ATIS/CLNC/APP/DEP/CTAF/UNICOM onto `Airport.comms`); `APT_BASE` FAA↔ICAO crosswalk. | CSV bundle (`FRQ.csv`, `APT_BASE.csv`, `NAV_BASE.csv`, `ILS_BASE.csv`, …) |
+| **28 Day NASR Subscription** | Comm frequencies (`navdata/nasr.py` merges TWR/GND/ATIS/CLNC/APP/DEP/CTAF/UNICOM onto `Airport.comms`); `APT_BASE` FAA↔ICAO crosswalk, city, use and fuel; `NAV_BASE` navaid city. | CSV bundle (`FRQ.csv`, `APT_BASE.csv`, `NAV_BASE.csv`, `ILS_BASE.csv`, …) |
 | **d-TPP** | Approach plate PDFs (`aeronav.faa.gov/d-tpp/<cycle>/<pdf_name>`, fetched individually - no bulk archive) + the chart index `d-TPP_Metafile.xml` (`.../xml_data/`, ~16 MB, per-chart `chart_code`/`chart_name`/`useraction` Added-Changed-Deleted flag/`pdf_name`); see `datasrc/dtpp.py` | PDF + XML |
 
 Both core products are US-Government public domain: we may cache, convert, and
@@ -290,7 +293,7 @@ nothing downloads one.
 | `navmath` / `airac` are pure & dependency-free | Tricky math stays unit-testable in isolation; everything builds on them. |
 | Spherical earth | Sub-knot error at these ranges; keeps the math readable. |
 | IFR-1 byte offsets live only in `ifr1.py` | One place to correct. Confirmed on hardware and pinned by captured frames in `tests/test_ifr1.py`. |
-| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate and the WAAS flag differ. Avoids a fork. |
+| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate, the WAAS flag and the page set (`Variant.native`) differ. Avoids a fork. |
 | **Instrument faces drawn vector-native; only MIT/OFL assets vendored** | Keeps the repo permissive (see sec.7). We already vector-draw the HSI; CDI/AI/AP are the same kind of work. |
 | Autopilot is a pure state machine emitting `SimModel` commands | Same test discipline as the rest; the AP can later drive an X-Plane feed instead. |
 | **X-Plane feed swaps the motion source, doesn't replace it** | `World.tick` picks `feed.state` when the feed is alive, else the sim; the sim is kept synced to the last live position so a UDP dropout is seamless, not a teleport. |
@@ -316,7 +319,7 @@ be replaced cleanly.
 | Cockpit label / data font | **B612** & **B612 Mono** (Airbus + ENAC) | **OFL-1.1** | **bundled** `assets/fonts/`; `render.py` uses it for all text, Consolas fallback |
 | Digital 7-/14-segment readouts (freqs, squawk, altitude, heading) | **DSEG7 / DSEG14 Classic** (keshikan) | **OFL-1.1** | **bundled** `assets/fonts/`; `Renderer.lcd()` — digits / `.` / `:` / `-` only |
 | **GNS 530 faceplate** (bezel outline, button/knob cutouts, engraved labels) | `allanglen/c172-flight-sim-panel` `parts/avionics/garmin-gns-530/faceplate.svg` | **Apache-2.0** | **bundled** `assets/instruments/garmin-gns-530/`; `render._load_bezel` recolours the laser-cut red to grey and draws it as the GPS-layout bezel; hand-drawn panel is the fallback |
-| **GNS 430 faceplate** (shorter unit — same width, ~half height) | `allanglen/c172-flight-sim-panel` `parts/avionics/garmin-gns-430/faceplate.svg` | **Apache-2.0** | **bundled** `assets/instruments/garmin-gns-430/`; used when `--unit 430`, same `_load_bezel` path; `gpsnav.VARIANT_430.screen_frac` measured off a raster |
+| **GNS 430 faceplate** | drawn by `gns430_bezel.py`, to the proportions of Figure 1-1 of its Pilot's Guide | MIT (this repo) | no asset file; `gpsnav.VARIANT_430.screen_frac` is `gns430_bezel.SCREEN` |
 | Six-pack faces (ASI, AI, ALT, TC, HI, VSI) | `sebmatton/jQuery-Flight-Indicators` (+ ports) | **GPL-3.0** *(README says MIT; the LICENSE file is GPLv3 — LICENSE wins)* | **not vendored** — gauges drawn as vectors; provenance noted for a possible later swap |
 | CDI / HSI / RMI faces; S-TEC / King bezels; radio faces | **FlightGear** (`Aircraft/Instruments-3d`) | **GPL-2.0** | visual reference only |
 

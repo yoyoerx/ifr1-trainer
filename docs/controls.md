@@ -36,6 +36,23 @@ Hold **CLR** for the Default NAV page. With the cursor on, the pages work like t
 - On AUX > Weather the outer knob changes airport. On AUX > Charts the outer knob picks the airport,
   the inner knob the chart, and **ENT** opens it.
 
+### GNS 430
+
+With `--unit 430` or `--layout n7153w` the knobs and keys do what the GNS 430 Pilot's Guide says. The differences from
+the table above:
+
+| Key | On the 430 |
+|---|---|
+| FPL | Opens the flight plan; press it again to go back to the page you were on |
+| PROC | Opens Procedures; press it again to close. FPL, PROC and VNAV also close any other window |
+| CLR | Map page: removes detail in four steps. Elsewhere it closes a window or deletes a highlighted waypoint. Only **holding** it goes to Default NAV |
+| CRSR on the Map page | Map pointer: large knob left/right, small knob up/down. ENT opens what is under it, DCT goes there, even to an open spot (`+MAP`). CLR ends it |
+| MENU | Every page has its own menu: change the data fields, measure a distance, map direction, flight plan options |
+| DCT page | The small knob spells and the unit fills in the rest of the identifier. The large knob goes on to FPL (a waypoint of the plan), NRST (a nearby airport), CRS (your own course) and Activate? |
+| ILS, LOC and similar approaches | "NOT APPROVED FOR GPS" asks Yes or No before loading |
+| Yes? or No? windows | Either knob moves between them, ENT answers |
+| RNG | The unit's own ranges, 500 ft to 2000 nm |
+
 ### Radio, transponder and autopilot modes
 
 In the other modes the mode selector routes the knobs and the AP row drives the
@@ -96,7 +113,7 @@ frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `sta
 | `R` | Open PROC (approach/SID/STAR selector) |
 | `X` | MNU: the page menu on Flight Plan and Flight Plan Catalog (invert, copy, sort, delete, activate leg). With the Direct-To page open, it offers "Cancel Direct-To NAV?", which returns to the closest leg of the flight plan. `↑`/`↓`, `Enter` and `Esc` work the menu |
 | `[` / `]` | Map range out / in |
-| `Home` | Jump to Default NAV page |
+| `Home` | Jump to Default NAV page (CLR held) |
 | `S` | Suspend (SUSP) |
 | `V` | CDI source (GPS ↔ VLOC) |
 | `Y` | 530W only: step the simulated WAAS condition through OK, ADV LOST, DEGRADED and LOSS |
@@ -136,6 +153,10 @@ These pages take over the keys above until you close them.
 | `↑` / `↓` | Scroll character at cursor |
 | `Enter` | Confirm ident → "Activate?" → confirm again to activate |
 | `Esc` / `Backspace` | Back out one step (editing → close) |
+
+**On the GNS 430**, whenever a window, the map pointer or the cursor is on, `←`/`→` turn the large knob and
+`↑`/`↓` the small one (in a list, they move up and down). `Enter` is ENT and `Backspace` is CLR. `Esc` is CLR in a
+window and quits otherwise. Turn the cursor off with `Tab` to steer with the arrows again.
 
 **PROC selector** (opened by `R`):
 

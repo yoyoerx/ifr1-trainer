@@ -940,6 +940,8 @@ def _fms_bezel(w: World, key: str, gns=None) -> None:
                 g.ack_messages()
         else:
             g.ack_messages()
+    elif g.variant.native and key in ("FPL", "PROC", "VNAV"):
+        g.page_key(key)
     elif key == "FPL":
         g.cursor.go_to_flight_plan()
     elif key == "PROC":
@@ -967,7 +969,7 @@ def route_event(ev, w: World) -> None:
     # these directly; the keyboard `Home` / `F11` shortcuts remain as a
     # no-hardware fallback.
     if "CLR" in long_press and m in (Mode.FMS1, Mode.FMS2):
-        fms_gns.cursor.go_to_default_nav()
+        fms_gns.hold_clr()
     if "SWAP" in long_press and m in (Mode.COM1, Mode.COM2):
         (w.radios.com1 if m == Mode.COM1 else w.radios.com2).set_emergency()
 
@@ -980,8 +982,9 @@ def route_event(ev, w: World) -> None:
     shift = w.shift_latched
 
     if m in (Mode.FMS1, Mode.FMS2):
-        # while the PROC selector is up it owns every key (like the DTO page)
-        if getattr(fms_gns, "_proc_dialog", None) is None:
+        # while the PROC selector is up it owns every key (like the DTO page);
+        # on a native unit the keys still work and close its window
+        if fms_gns.variant.native or getattr(fms_gns, "_proc_dialog", None) is None:
             for b in pressed & set(_FMS_BEZEL):    # AP row -> bezel keys
                 _fms_bezel(w, _FMS_BEZEL[b], fms_gns)
         # ENT on the Charts page fetches + opens a plate PDF - real file I/O,
@@ -1143,6 +1146,9 @@ def run(cfg: Config) -> int:
     while ui["running"]:
         dt = min(clock.tick(30) / 1000.0, 0.1)
 
+        for unit in (w.gns, w.gns2):
+            if unit is not None:
+                unit.map_range_nm = ui["map_range"]      # what a turn of the knob moves the map pointer by
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 ui["running"] = False
@@ -1555,6 +1561,27 @@ def _nearby(db, pos, rng):
     return out
 
 
+def _native_key(k, g) -> bool:
+    """The keyboard while the unit's knobs are in a window or on a cursor: arrows left/right turn the large knob, up/down
+    the small one (in a list, up is up). False = not a key for the unit."""
+    import pygame
+    from ifr1 import Event, Mode
+
+    lists = g._proc_dialog is not None or g._fpl_menu is not None
+    turns = {pygame.K_LEFT: (-1, 0), pygame.K_RIGHT: (1, 0),
+             pygame.K_UP: (-1, 0) if lists else (0, 1), pygame.K_DOWN: (1, 0) if lists else (0, -1)}
+    keys = {pygame.K_RETURN: "ENT", pygame.K_KP_ENTER: "ENT", pygame.K_BACKSPACE: "CLR"}
+    if g.window_open or g._fpl_edit is not None or g.map_pan is not None:
+        keys[pygame.K_ESCAPE] = "CLR"                       # with only a cursor on, ESC still quits
+    if k in turns:
+        g.handle_event(Event(mode=Mode.FMS1, outer=turns[k][0], inner=turns[k][1]))
+    elif k in keys:
+        g.handle_event(Event(mode=Mode.FMS1, pressed=(keys[k],)))
+    else:
+        return False
+    return True
+
+
 def _on_key(e, w: World, ui: dict) -> None:
     import pygame
     from ifr1 import Event, Mode
@@ -1574,7 +1601,10 @@ def _on_key(e, w: World, ui: dict) -> None:
         return
     g = w.gns2 if (ui.get("kbd_fms2") and w.gns2 is not None) else w.gns
 
-    pdlg = getattr(g, "_proc_dialog", None)
+    if g.variant.native and g.knobs_edit and _native_key(k, g):
+        return
+
+    pdlg = getattr(g, "_proc_dialog", None) if not g.variant.native else None
     if pdlg is not None:                      # PROC selector has the keyboard
         if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
             g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
@@ -1693,9 +1723,9 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_PERIOD:
         w.set_ias_target(w.ias_target + _IAS_STEP_KT)
     elif k == pygame.K_LEFTBRACKET:
-        ui["map_range"] = min(160.0, ui["map_range"] * 1.5)
+        ui["map_range"] = g.variant.step_range(ui["map_range"], 1)
     elif k == pygame.K_RIGHTBRACKET:
-        ui["map_range"] = max(2.0, ui["map_range"] / 1.5)
+        ui["map_range"] = g.variant.step_range(ui["map_range"], -1)
     elif k == pygame.K_n:
         w.gps_follow = not w.gps_follow
     elif k == pygame.K_l:
@@ -1727,7 +1757,7 @@ def _on_key(e, w: World, ui: dict) -> None:
         else:
             g.ack_messages()
     elif k == pygame.K_HOME:
-        g.cursor.go_to_default_nav()
+        g.hold_clr()
     elif k == pygame.K_c:
         # the CLR bezel key - closes whatever modal page/dialog is open
         # (backing "Activate?" out to editing, or the DCT/MNU page out
@@ -1787,7 +1817,7 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_d:
         g.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))   # opens the entry page
     elif k == pygame.K_r:
-        g.begin_proc_select()                                     # PROC key
+        _fms_bezel(w, "PROC", g)
     elif k == pygame.K_x:
         # MNU key - context-sensitive: the Flight Plan / Flight Plan Catalog
         # page menu (Invert/Copy/Sort/Delete), or - with the Select Direct-to

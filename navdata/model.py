@@ -128,6 +128,10 @@ class Airport:
     comms: dict[str, list[float]] = field(default_factory=dict)  # "TWR"/"GND"/"ATIS"/... -> MHz
     # NASR APT_RWY: runway pair ("08/26", "18L/36R") -> (surface, lighting) as the GNS words them
     rwy_info: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # NASR APT_BASE: "FREDERICK MD", "Public" / "Private" / "Military", and the fuel sold as the GNS words it
+    city: str = ""
+    use: str = ""
+    fuel: tuple[str, ...] = ()
 
     def runway_info(self, end_ident: str) -> tuple[str, str]:
         """(surface, lighting) for a runway end ("RW08"); ("Unknown", "Unknown") when NASR has none."""
@@ -448,6 +452,7 @@ class NavDatabase:
     # levels of service the procedure publishes ("LPV", "LNAV/VNAV", "LNAV", "LP")
     path_points: dict[tuple[str, str], PathPoint] = field(default_factory=dict)
     approach_service: dict[tuple[str, str], frozenset] = field(default_factory=dict)
+    navaid_city: dict[tuple[str, str], str] = field(default_factory=dict)   # NASR: (ident, name) -> "WESTMINSTER MD"
 
     # Procedures are parsed lazily: raw CIFP record lines are kept here, keyed by
     # (airport, kind, ident), and turned into `Procedure` objects on first

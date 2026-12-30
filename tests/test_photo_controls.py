@@ -122,9 +122,9 @@ def test_gns_keys_and_knobs_work_the_430(rig, monkeypatch):
     assert g._dto_dialog is not None
     press(c, "gns:CLR")
     press(c, "gns:PROC")
-    press(c, "gns:CDI")                        # ignored if the PROC window is up, as on the IFR-1
+    press(c, "gns:CDI")                        # works with a window up, as on the unit
     press(c, "gns:rng+")
-    assert ui["map_range"] == 30.0
+    assert ui["map_range"] == 35.0             # the 430's own steps
     press(c, "gns:rng-")
     assert ui["map_range"] == 20.0
 
@@ -314,8 +314,10 @@ def test_drawing_with_the_mouse_over_each_control(rig):
 
 
 def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeypatch):
+    from gns530 import Gns530
     from gpsnav import PAGE_GROUPS
     c, w, _ = rig
+    w.gns = Gns530(w.db)                       # the 430 has no Charts page
     opened = []
     monkeypatch.setattr(c, "_open_chart", lambda w_, g: opened.append(g))
     cur = w.gns.cursor

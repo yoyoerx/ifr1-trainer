@@ -20,6 +20,7 @@ into it.
 
 Built and tested by the test suite, but not yet confirmed in use:
 
+- [ ] GNS 430: compare with the unit in the airplane
 - [ ] `stack` and `n7153w`: a playtest round of their own
 - [ ] `--xplane-drive`: a flight with X-Plane 12 itself
 - [ ] NAV Morse idents: listen on real speakers
@@ -33,8 +34,9 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] No key dials a COM or NAV frequency, or sets the transponder
 
 **GNS**
-- [ ] The Position page shows the Default NAV page
-- [ ] Direct-To: no search by facility or city name, no course field
+- [ ] 530: the Position page shows the Default NAV page, and Direct-To has no course field (the 430 has both)
+- [ ] Direct-To: no search by facility or city name
+- [ ] 430: no user waypoints, map basemap or terrain; several AUX items are greyed out
 - [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
 - [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
 
@@ -62,6 +64,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-30** — F85: the GNS 430 follows its own Pilot's Guide: screen at 240 x 128 pixels, page groups, menus, map
+  pointer, Direct-to page, procedure pages and front panel.
 - **2026-12-30** — `n7153w`: the heading indicator drifts, and its knob spins the card to reset it.
 - **2026-12-30** — `n7153w`: the wheel on the VSI sets the vertical speed, and the turn coordinator's L, R and airplane fly
   2-minute turns by hand. F84: VS can be engaged at the selected altitude.

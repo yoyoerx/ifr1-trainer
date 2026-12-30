@@ -1096,7 +1096,7 @@ def test_on_key_f_and_w_swap_standby_and_active(db, key, shift, radio):
 
 
 def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
-    second = gns430_mod.Gns430(db)
+    second = gns530_mod.Gns530(db)
     w = _bare_world(db, gns2=second)
     opened = []
     monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))

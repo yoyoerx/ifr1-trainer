@@ -306,12 +306,11 @@ class PhotoControls:
         elif name == "gns:crsr:in":
             self._gns(press="KNOB")
         elif name in ("gns:rng-", "gns:rng+"):
-            f = 1.5 if name[-1] == "+" else 1 / 1.5
-            self.ui["map_range"] = max(2.0, min(160.0, self.ui["map_range"] * f))
+            self.ui["map_range"] = w.gns.variant.step_range(self.ui["map_range"], 1 if name[-1] == "+" else -1)
         elif unit == "gns" and key in ("DCT", "MNU", "CLR", "ENT"):
             self._gns(press=key)
         elif unit == "gns" and key in ("CDI", "OBS", "MSG", "FPL", "PROC"):
-            if getattr(w.gns, "_proc_dialog", None) is None:       # it owns every key while it is up
+            if w.gns.variant.native or getattr(w.gns, "_proc_dialog", None) is None:   # a 530's owns every key
                 self._bezel(w, key)
         elif unit == "aud" and key == "test":
             self._test_until = self._clock() + LAMP_TEST_S
@@ -333,7 +332,7 @@ class PhotoControls:
 
     def hold(self, name: str) -> None:
         if name == "gns:CLR":
-            self.w.gns.cursor.go_to_default_nav()
+            self.w.gns.hold_clr()
         elif name == "gns:comswap":
             self.w.radios.com1.set_emergency()
         elif name[0] == "t":
@@ -480,7 +479,7 @@ class PhotoControls:
         if name == "gns:crsr:out":
             return "GPS large knob", "wheel: turn"
         if name[:7] == "gns:rng":
-            return f"Map range {self.ui['map_range']:.0f} nm", "zoom out" if name[-1] == "+" else "zoom in"
+            return f"Map range {self.ui['map_range']:.3g} nm", "zoom out" if name[-1] == "+" else "zoom in"
         if unit == "gns":
             return _GNS_NAME[key], "hold: Default NAV" if key == "CLR" else ""
         if name == "aud:test":

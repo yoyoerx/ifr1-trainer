@@ -1869,6 +1869,29 @@ Found 2026-12-30 while putting VS on the `n7153w` vertical speed indicator. The 
 aircraft was within the capture band, so VS pressed at the selected altitude fell back to ALT on the next frame. It now
 captures only while the vertical speed is closing on the selected altitude (`Autopilot.update`).
 
+### F85 - The 430 was a 530 on a shorter screen
+
+Reported by the user 2026-12-30: the 430 did not feel like the unit in the airplane. It had the 530's pages, menus and
+text layout, cut to five rows. It now follows the GNS 430(A) Pilot's Guide and Reference, 190-00140-00 Rev. P.
+
+| Part | Guide | Now |
+|---|---|---|
+| Screen | all figures | 240 x 128 pixels, with the unit's letters, icons, windows and COM/VLOC/annunciator column (`gns430_screen.py`) |
+| Page groups | sec. 3, 5, 7, 8, 10 | NAV 6 pages, WPT 10, AUX 4, NRST 8; FPL is a group of its own on the FPL key, which also returns |
+| CLR | sec. 3.1 | Held: Default NAV. Pressed on a plain page: nothing. On the map: declutter, four steps |
+| Map | sec. 3.4 | Pointer (pan), measure, orientation, data fields, the unit's range steps, Direct-to `+MAP` |
+| Default NAV | sec. 3.3 | Change Fields? and the Select Field Type window |
+| Direct-to | sec. 4 | Spell'N'Find completion, FPL and NRST fields, CRS course field |
+| Procedures | sec. 6.1 | Loads from the airport's approach, arrival or departure page with its map; five fixed menu lines, greyed if not available; caution before an ILS, LOC, LDA, SDF or BC |
+| Confirmations | sec. 5 | "Yes? or No?" |
+
+The 530 keeps its own behavior: everything above hangs on `Variant.native`, `pages`, `knob_groups` and `map_ranges`. CDI scales
+(5.0, 1.0 and 0.3 nm) and sequencing were already the same in both guides and did not change. The airport page now has the
+city, use and fuel, and navaid pages the city, from NASR `APT_BASE` and `NAV_BASE`.
+
+Guesses, since the guide does not give them: the full list of map range steps, the range at which small airports, VORs and
+NDBs leave the map, and the region name of FAA region K5.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
