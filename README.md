@@ -76,8 +76,9 @@ button, and turn a knob with the wheel. On a double knob the cap is the small kn
 the large one (or hold Shift for the large one); click the cap to push it. A single knob also
 turns when you click its left or right half, and Shift turns it ten times as fast.
 
-- **GMA 340**: COM1/COM2 listen buttons, COM1/COM2 MIC, TEST. The other keys have nothing to act on.
-- **GNS 430**: every key, both double knobs and the COM volume. The left knob tunes COM; push it for
+- **GMA 340**: COM1/COM2 listen buttons, NAV1/NAV2 (the Morse ident), COM1/COM2 MIC, TEST. The other keys have nothing to act on.
+- **GNS 430**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
+  on/off). The left knob tunes COM; push it for
   VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
 - **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL.
 - **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
@@ -376,11 +377,19 @@ hardware at all). This is the full list, straight from `main._on_key`.
 | `F11` | COM1 emergency (121.5) |
 | `E` / `T` | Hear COM2 on/off (`Shift+E`: COM1) / transmit on COM1 or COM2 |
 | `I` `J` | COM1 / COM2 volume up; with `Shift` down |
+| `F7` `F8` | Hear the NAV1 / NAV2 Morse ident on/off |
+| `F9` `F10` | NAV1 / NAV2 ident volume up; with `Shift` down |
 | `F12` | With `--xplane-drive --xplane-feed`: take the aircraft from X-Plane / give it back |
 | `A` | AP master |
 | `F1` `F2` `F3` `F4` `F5` `F6` | AP: HDG / NAV / APR / REV / ALT / VS |
 | `G` | GPSS toggle |
 | `9` / `0` | AP VS knob −1 / +1 |
+
+**Identifying a station.** Select NAV1 or NAV2 on the audio panel (`F7` / `F8`, or the GMA 340 keys on
+`--layout n7153w`) to hear the Morse ident of the VOR or localizer that receiver is picking up; both start
+off. It is keyed as FAA navaids are (AC 00-31A): a 1020 Hz tone, 0.125 s dots, sent every 7.5 seconds. Where
+the station has a DME, every fourth one is silent, because that is the DME's turn. Out of range there is no
+ident. Time warp does not speed it up, and the dot beside the ident on screen blinks with it.
 
 **Autopilot and the course knob (`--ap-course`).** The NAV1 CRS knob (`O` / `Shift+O`) changes what the
 autopilot flies **only on a VOR**. On a GPS leg, NAV and APR fly the GPS desired track, and on a localizer they

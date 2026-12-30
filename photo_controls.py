@@ -36,9 +36,10 @@ CONTROLS = {
     # GMA 340 audio panel
     **_row(("aud:com1", "aud:com2"), (1874, 1927), 205, 43, 39),
     **_row(("mic:com1", "mic:com2"), (1874, 1927), 251, 43, 65),
+    **_row(("aud:nav1", "aud:nav2"), (2054, 2107), 206, 43, 38),
     "aud:test": ("r", 2295, 214, 44, 26),
     # GNS 430
-    "gns:comvol": ("c", 1775, 386, 20),
+    "gns:comvol": ("c", 1775, 386, 20), "gns:navvol": ("c", 1774, 452, 20),
     "gns:comswap": ("r", 1831, 386, 26, 42), "gns:navswap": ("r", 1831, 453, 26, 42),
     "gns:cv:in": ("c", 1765, 567, 25), "gns:cv:out": ("c", 1771, 558, 47),
     "gns:crsr:in": ("c", 2322, 577, 27), "gns:crsr:out": ("c", 2311, 567, 47),
@@ -71,6 +72,7 @@ _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1
             "dme": (2172, 214), "adf": (2225, 214), "mic1": (1885, 259), "mic2": (1938, 259), "mic3": (1990, 259),
             "com12": (2065, 259)}
 _XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
+_VOLUME = {"gns:comvol": "com1", "sl:vol": "com2", "gns:navvol": "nav1"}
 # controls that do something else when held (or right-clicked)
 _HOLD = {"gns:CLR", "gns:comswap", "t0:go", "t1:go", "t2:go"}
 _GNS_NAME = {"DCT": "Direct-To", "MNU": "MENU", "CLR": "CLR", "ENT": "ENT", "CDI": "CDI (GPS / VLOC)",
@@ -213,6 +215,9 @@ class PhotoControls:
             r.nav1.swap()
         elif name == "gns:cv:in":
             self._cv, self._cv_at = ("VLOC" if self.cv == "COM" else "COM"), self._clock()
+        elif name == "gns:navvol":             # PUSH ID
+            if self._audio is not None:
+                self._audio.nav1_id = not self._audio.nav1_id
         elif name == "gns:crsr:in":
             self._gns(press="KNOB")
         elif name in ("gns:rng-", "gns:rng+"):
@@ -263,9 +268,9 @@ class PhotoControls:
         elif name in ("gns:rng-", "gns:rng+"):
             for _ in range(abs(n)):
                 self.click("gns:rng+" if n < 0 else "gns:rng-")
-        elif name in ("gns:comvol", "sl:vol"):
+        elif name in _VOLUME:
             if self._audio is not None:
-                self._audio.turn_volume("com1" if name == "gns:comvol" else "com2", n * (2 if fast else 1))
+                self._audio.turn_volume(_VOLUME[name], n * (2 if fast else 1))
         elif name == "baro":
             w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
         elif name == "obs":
@@ -361,8 +366,12 @@ class PhotoControls:
             return f"Swap COM1 {r.com1.active_mhz:.3f} / {r.com1.standby_mhz:.3f}", "hold: 121.500"
         if name == "gns:navswap":
             return f"Swap VLOC {r.nav1.active_mhz:.2f} / {r.nav1.standby_mhz:.2f}", ""
+        if name == "gns:navvol":
+            tone = "on" if a is not None and a.nav1_id else "off"
+            return f"VLOC volume {getattr(a, 'nav1_vol', 0) * 100:.0f}%, ident tone {tone}", \
+                "wheel: volume   push: ident tone on/off"
         if name in ("gns:comvol", "sl:vol"):
-            com = "com1" if name == "gns:comvol" else "com2"
+            com = _VOLUME[name]
             vol = f" {getattr(a, com + '_vol') * 100:.0f}%" if a is not None else ""
             return f"{com.upper()} volume{vol}", "wheel: volume"
         if name == "gns:crsr:in":
@@ -377,7 +386,11 @@ class PhotoControls:
             return "Lamp test", ""
         if unit == "aud":
             on = a is not None and a.hears(key)
-            return f"Listen to {key.upper()}: {'on' if on else 'off'}", ""
+            hint = ""
+            if key in ("nav1", "nav2"):
+                rx = getattr(r, key)
+                hint = f"{rx.active_mhz:.2f}   " + ("Morse ident" if rx.station_ident else "no station received")
+            return f"Listen to {key.upper()}: {'on' if on else 'off'}", hint
         if unit == "mic":
             on = a is not None and a.mic == key
             return f"Transmit on {key.upper()}{': selected' if on else ''}", ""
@@ -436,7 +449,7 @@ class PhotoControls:
         for name, (x, y) in _LAMP_AT.items():
             on = test
             if a is not None and not on:
-                on = a.hears(name) if name in ("com1", "com2") else name in ("mic1", "mic2") and a.mic == "com" + name[3]
+                on = a.hears(name) if name in ("com1", "com2", "nav1", "nav2") else name in ("mic1", "mic2") and a.mic == "com" + name[3]
             if on:
                 q = pp.rect((x, y, 20, 5))
                 q.h = max(2, q.h)

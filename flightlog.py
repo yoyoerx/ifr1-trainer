@@ -17,7 +17,7 @@ __all__ = ["FlightLog", "snapshot"]
 KEEP = 30
 _POSITION_S = 30.0
 _SETTLE_S = 1.0        # a knob is logged once it has stopped turning, not at every click
-_KNOBS = ("course knob", "heading bug", "altitude select", "speed target", "COM audio")
+_KNOBS = ("course knob", "heading bug", "altitude select", "speed target", "COM audio", "NAV audio")
 
 
 def _deg(v) -> str:
@@ -45,6 +45,7 @@ def snapshot(w, fr) -> dict[str, str]:
         "leg": leg,
         "NAV1": f"{w.radios.nav1.active_mhz:.2f} {w.radios.nav1.station_ident or '-'}",
         "COM audio": f"COM1 {w.radios.audio.label('com1')}, COM2 {w.radios.audio.label('com2')}",
+        "NAV audio": f"NAV1 {w.radios.audio.label('nav1')}, NAV2 {w.radios.audio.label('nav2')}",
         "course knob": _deg(w.radios.nav1.obs_deg),
         "heading bug": _deg(ap.heading_bug),
         "altitude select": f"{ap.alt_preselect:.0f}",

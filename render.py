@@ -242,7 +242,8 @@ class Scene:
     selector_mode: str = ""          # IFR-1 mode selector position (COM1 / NAV1 / ...)
     ias_target: float = 0.0          # pseudo speed-manager set-point, kt IAS
     ias_managed: bool = False        # True once the pilot has trimmed it
-    t: float = 0.0                   # elapsed session seconds - drives the VLOC ident blink
+    t: float = 0.0                   # elapsed session seconds
+    ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
 
@@ -442,11 +443,11 @@ class Renderer:
         n1 = pygame.Rect(mid_x, top, mid_w, inst_h)
         n2 = pygame.Rect(mid_x, n1.bottom + gap, mid_w, inst_h)
         hd = pygame.Rect(mid_x, n2.bottom + gap, mid_w, avail - inst_h * 2 - gap * 2)
-        scene_t = getattr(sc, "t", 0.0)
+        ident_t = getattr(sc, "ident_t", 0.0)
         nav1_nh, nav1_kind = self._nav1_view(sc)
-        draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, t=scene_t, source_kind=nav1_kind)
+        draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, t=ident_t, source_kind=nav1_kind)
         nav2_nh, nav2_kind = self._nav2_view(sc)
-        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, t=scene_t, source_kind=nav2_kind)
+        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, t=ident_t, source_kind=nav2_kind)
         draw_hdg_indicator(self.surf, hd, sc.sixpack, self,
                            hdg_bug=getattr(sc.ap, "heading_bug", None) if sc.ap else None)
         # Actual HDG/IAS/ALT, next to the HDG dial - the same placement
@@ -488,11 +489,10 @@ class Renderer:
         for i, (key, label, rx_, fmt, col) in enumerate(rows):
             y = rect.y + 22 + i * row_h
             self._t(label, rect.x + 8, y + 4, font=self.f_sm, color=DIM)
-            if key == "com2":                       # click the name: hear this radio or not
-                heard = radios.audio.hears(key)
-                self._t(radios.audio.label(key), rect.x + 8, y + 18, font=self.f_sm,
-                        color=GPS_GREEN if heard else RED)
-                self._stack_hit["radio:com2:listen"] = pygame.Rect(rect.x + 4, y, 44, 32)
+            heard = radios.audio.hears(key)         # click the name: hear this radio or not
+            self._t(radios.audio.label(key), rect.x + 8, y + 18, font=self.f_sm,
+                    color=GPS_GREEN if heard else RED if key == "com2" else DIM)
+            self._stack_hit[f"radio:{key}:listen"] = pygame.Rect(rect.x + 4, y, 44, 32)
             self.lcd(fmt.format(rx_.active_mhz), rect.x + 50, y, color=col)
             sw = pygame.Rect(rect.x + 138, y, 26, 20)
             self.lcd(fmt.format(rx_.standby_mhz), rect.x + 170, y, color=AMBER)
@@ -776,16 +776,16 @@ class Renderer:
         nav_h = (top_h - gap) // 2
         n1 = pygame.Rect(nav_x, sp_rect.y, nav_w, nav_h)
         n2 = pygame.Rect(nav_x, n1.bottom + gap, nav_w, nav_h)
-        scene_t = getattr(sc, "t", 0.0)
+        ident_t = getattr(sc, "ident_t", 0.0)
         nav1_nh, nav1_kind = self._nav1_view(sc)
         if sc.nav1_hsi:
             draw_hsi_head(self.surf, n1, nav1_nh, sc.panel, "NAV1 / HSI", self,
-                          radius=gauge_rad, t=scene_t)
+                          radius=gauge_rad, t=ident_t)
         else:
-            draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, radius=gauge_rad, t=scene_t,
+            draw_nav_head(self.surf, n1, nav1_nh, "NAV1", self, radius=gauge_rad, t=ident_t,
                           source_kind=nav1_kind)
         nav2_nh, nav2_kind = self._nav2_view(sc)
-        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, radius=gauge_rad, t=scene_t,
+        draw_nav_head(self.surf, n2, nav2_nh, "NAV2", self, radius=gauge_rad, t=ident_t,
                       source_kind=nav2_kind)
 
         # bottom: full-width radio strip, autopilot programmer beneath it.
@@ -796,7 +796,7 @@ class Renderer:
                          selector_mode=getattr(sc, "selector_mode", ""),
                          shift_mode=(getattr(sc, "selector_mode", "")
                                      if getattr(sc, "shift_hint", "") else ""),
-                         t=scene_t)
+                         t=ident_t)
 
         ap_rect = pygame.Rect(8, rad_rect.bottom + gap, WIN_W - 16, ap_h)
         draw_ap_panel(self.surf, ap_rect, sc.ap, sc.magvar, self,
@@ -2726,14 +2726,14 @@ def _card_geometry(rect, radius):
     return rad, cx, cy
 
 
-def _ident_dot(surf, x, y, ident, t, color):
+def _ident_dot(surf, x, y, ident, t, color, has_dme=False):
     """A small dot beside a station ident, blinking in time with its Morse
     ident (FINDINGS D8 remainder) - lets the pilot positively ID the station
     the way the audible ident does on a real receiver."""
     if not ident or ident == "---":
         return
-    from radios import morse_is_keyed
-    keyed = morse_is_keyed(ident, t)
+    from radios import morse_is_keyed, station_clock
+    keyed = morse_is_keyed(ident, station_clock(ident, t), has_dme)
     pygame.draw.circle(surf, color if keyed else DIM, (x, y), 3)
 
 
@@ -2768,7 +2768,8 @@ def draw_nav_head(surf, rect, nh, label, r, radius=None, t=0.0, source_kind=None
     kind = source_kind if source_kind is not None else ("LOC" if is_loc else "VOR")
     r._t(f"{kind} {ident}", ix, cy - rad, font=r.f_sm, color=color)
     if not is_gps:
-        _ident_dot(surf, ix + r.f_sm.size(f"{kind} {ident}")[0] + 8, cy - rad + 4, ident, t, color)
+        _ident_dot(surf, ix + r.f_sm.size(f"{kind} {ident}")[0] + 8, cy - rad + 4, ident, t, color,
+                   getattr(nh, "dme_nm", None) is not None)
     num = f"{(getattr(nh,'obs_deg',0) if not is_loc else course):03.0f}"
     # a GPS head's number is the selected course (the pointer); the 530 shows the DTK itself
     r._t("CRS" if is_gps else ("OBS" if not is_loc else "CRS"), ix, cy - rad + 18,
@@ -2802,7 +2803,8 @@ def draw_hsi_head(surf, rect, nh, panel, label, r, radius=None, t=0.0):
         ident = getattr(nh, "ident", "") or "---"
         label_txt = f"{'LOC' if getattr(nh, 'is_localizer', False) else 'VOR'} {ident}"
         r._t(label_txt, ix, cy - rad, font=r.f_sm, color=CYAN)
-        _ident_dot(surf, ix + r.f_sm.size(label_txt)[0] + 8, cy - rad + 4, ident, t, CYAN)
+        _ident_dot(surf, ix + r.f_sm.size(label_txt)[0] + 8, cy - rad + 4, ident, t, CYAN,
+                   getattr(nh, "dme_nm", None) is not None)
         r._t(f"CRS {course:03.0f}", ix, cy - rad + 18, font=r.f_sm, color=DIM)
 
 
@@ -2935,7 +2937,7 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
     y = rect.y + 22
     lh = 20
 
-    def row(label, active, standby, extra="", extra_col=CYAN, ident=""):
+    def row(label, active, standby, extra="", extra_col=CYAN, nav=None):
         nonlocal y
         active_sel = label == selector_mode        # this mode is on the selector
         shifted = label == shift_mode              # ... and its shift is latched
@@ -2946,16 +2948,18 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
         r.lcd(f"{standby:07.3f}", rect.x + 168, y - 1, color=AMBER if active_sel else DIM)
         if extra:
             r._t(extra, rect.x + 272, y, font=r.f_sm, color=extra_col)
-            if ident:
-                _ident_dot(surf, rect.x + 272 + r.f_sm.size(extra)[0] + 8, y + 4, ident, t,
-                          extra_col)
+            if nav is not None:
+                x = rect.x + 272 + r.f_sm.size(extra)[0] + 8
+                _ident_dot(surf, x, y + 4, nav.station_ident, t, extra_col, nav.has_dme)
+                if radios.audio.ident_level(label.lower()) > 0.0:
+                    r._t(f"ID {radios.audio.label(label.lower())}", x + 10, y, font=r.f_sm, color=GPS_GREEN)
         y += lh
 
     def nav_extra(nv, mode):
         crs = shift_mode == mode
         lbl = "CRS" if crs else "OBS"
         return (f"{nv.station_ident or '---':4}  {lbl} {nv.obs_deg:03.0f}",
-                (AMBER if crs else CYAN), nv.station_ident)
+                (AMBER if crs else CYAN), nv)
 
     def com_extra(which):
         a = radios.audio

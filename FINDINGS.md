@@ -1834,3 +1834,16 @@ HSI pointer as the course datum on GPS legs and localizers (S-TEC POH sec.3.1.2,
   and a localizer (sec.3.3.3, pointer set to the front course) differ from the book.
 * The pointer stays manual and display only; "Set course to ###" is unchanged. `--ap-course auto` only slaves
   the displayed pointer.
+
+### F81 - NAV idents are audible, and keyed to the FAA standard
+
+User request, 2026-12-30: hear the Morse ident on NAV1 or NAV2 through the audio panel, at the FAA tone and speed.
+
+* Source: U.S. National Aviation Standard for the VOR/DME/TACAN System, AC 00-31A (1982), par. 30-32 and 59:
+  1020 Hz (+/-50); dots 0.100-0.125 s, dashes three dots, "approximately 7 words per minute"; 5 s at most; each 30 s
+  in four or five equal periods, one of which belongs to a co-located DME.
+* This replaces the F40 speed. F40 took "7 wpm" as a PARIS-timed 0.171 s dot, slower than the standard allows
+  and over 5 s for some idents. The dot is now 0.125 s, the slow end of the range.
+* The GNS VLOC volume knob sets NAV1's volume and its push turns the ident tone on/off (430 Pilot's Guide,
+  Key and Knob Functions).
+* Not modelled: voice idents and the DME's own 1350 Hz ident.

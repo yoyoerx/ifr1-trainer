@@ -250,6 +250,21 @@ def test_audio_panel_picks_what_is_heard_and_sent(rig, monkeypatch):
     assert a.com1_vol == pytest.approx(v - .05)
 
 
+def test_nav_keys_and_the_vloc_volume_knob(rig, monkeypatch):
+    c, w, _ = rig
+    a = w.radios.audio
+    press(c, "aud:nav1")
+    press(c, "aud:nav2")
+    assert a.ident_level("nav1") and a.ident_level("nav2")
+    press(c, "aud:nav2")
+    assert not a.ident_level("nav2")
+    roll(c, "gns:navvol", 2, monkeypatch)
+    assert a.nav1_vol == pytest.approx(.6)
+    press(c, "gns:navvol")                     # PUSH ID: the tone goes, NAV1 stays selected
+    assert a.hears("nav1") and not a.ident_level("nav1")
+    assert "tone off" in c.describe("gns:navvol")[0]
+
+
 def test_drawing_with_the_mouse_over_each_control(rig):
     c, w, _ = rig
     size = (1400, round(1400 * pp.MASTER_H / pp.MASTER_W))

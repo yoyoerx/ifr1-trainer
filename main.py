@@ -62,6 +62,8 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     E             hear COM2 on/off (Shift+E: COM1)
     T             transmit on COM1/COM2
     I J           COM1 / COM2 volume up (with Shift: down)
+    F7 F8         hear the NAV1 / NAV2 Morse ident on/off
+    F9 F10        NAV1 / NAV2 ident volume up (with Shift: down)
     H             NAV1 CDI<->HSI            F11   COM1 emergency 121.5
     A             AP master
     F1 F2 F3 F4 F5 F6   HDG NAV APR REV ALT VS
@@ -79,6 +81,7 @@ import argparse
 import os
 import sys
 import threading
+import time
 
 from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway
 
@@ -1066,6 +1069,14 @@ def run(cfg: Config) -> int:
           "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
           "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
     photo = _photo_controls(w, ui)
+    ident_audio = None
+    if not cfg.headless:
+        try:
+            from ident_audio import IdentAudio
+            ident_audio = IdentAudio.open()
+        except Exception as exc:               # noqa: BLE001 - sound is optional
+            print(f"no sound for the NAV idents ({exc})")
+    t0 = time.monotonic()
     frames = 0
     nearby: list = []
     last_pos = None
@@ -1121,6 +1132,10 @@ def run(cfg: Config) -> int:
         for _ in range(warp):
             fr = w.tick(dt)
 
+        now = time.monotonic() - t0            # real time: warp must not speed up the Morse
+        if ident_audio is not None:
+            ident_audio.update(now, w.radios)
+
         if flight_log is not None:
             flight_log.sample(w, fr)
 
@@ -1170,7 +1185,7 @@ def run(cfg: Config) -> int:
             baro_inhg=w.baro_inhg, shift_hint=shift_hint, selector_mode=mname,
             layout=ui["layout"], sixpack=fr.sixpack, nav1_head=fr.nav1, nav2_head=fr.nav2,
             nav1_hsi=ui["nav1_hsi"], ap=w.ap, radios=w.radios,
-            ias_target=w.ias_target, ias_managed=w._ias_managed, t=w.t,
+            ias_target=w.ias_target, ias_managed=w._ias_managed, t=w.t, ident_t=now,
             time_warp=warp, gns2=w.gns2,
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft is not None,
@@ -1183,6 +1198,8 @@ def run(cfg: Config) -> int:
         if cfg.headless and frames >= 5:
             ui["running"] = False
 
+    if ident_audio is not None:
+        ident_audio.close()
     if device is not None:
         device.close()
     if flight_log is not None:
@@ -1668,6 +1685,10 @@ def _on_key(e, w: World, ui: dict) -> None:
         w.radios.audio.select_mic("com2" if w.radios.audio.mic == "com1" else "com1")
     elif k in (pygame.K_i, pygame.K_j):
         w.radios.audio.turn_volume("com1" if k == pygame.K_i else "com2", -1 if shift else 1)
+    elif k in (pygame.K_F7, pygame.K_F8):
+        w.radios.audio.toggle("nav1" if k == pygame.K_F7 else "nav2")
+    elif k in (pygame.K_F9, pygame.K_F10):
+        w.radios.audio.turn_volume("nav1" if k == pygame.K_F9 else "nav2", -1 if shift else 1)
     elif k == pygame.K_F12:
         w.toggle_xplane_drive()
     elif k == pygame.K_a:
