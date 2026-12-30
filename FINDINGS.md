@@ -1829,5 +1829,8 @@ HSI pointer as the course datum on GPS legs and localizers (S-TEC POH sec.3.1.2,
   the pointer at all.
 * Localizer: course = `NavReceiver.course_deg`, the beam. VOR: the same property is the OBS card, so the knob
   still selects the radial.
+* Against the S-TEC POH (4th Ed., rechecked 2026-12-29): NAV GPSS (NAV pressed twice, sec.3.1.3) ignores the
+  pointer, so GPSS already matched and is unchanged. Only plain NAV (sec.3.1.2, pointer set to the desired course)
+  and a localizer (sec.3.3.3, pointer set to the front course) differ from the book.
 * The pointer stays manual and display only; "Set course to ###" is unchanged. `--ap-course auto` only slaves
   the displayed pointer.

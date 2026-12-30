@@ -351,8 +351,9 @@ hardware at all). This is the full list, straight from `main._on_key`.
 autopilot flies **only on a VOR**. On a GPS leg, NAV and APR fly the GPS desired track, and on a localizer they
 fly the beam, wherever the knob is set. You still turn the knob yourself so that the HSI reads correctly, and the
 530 posts **"Set course to ###°"** when it is more than 10° off (Pilot's Guide p.175). `--ap-course auto` makes
-the pointer follow the GPS track or beam instead (display only; config key `ap_course`, default `manual`). This
-is a deliberate difference from the S-TEC manual, where NAV uses the HSI course (`FINDINGS.md` F80).
+the pointer follow the GPS track or beam instead (display only; config key `ap_course`, default `manual`). The
+S-TEC manual says the same for GPSS (NAV pressed twice); plain NAV and a localizer use the HSI course there, and
+the trainer deliberately does not (`FINDINGS.md` F80).
 
 **Autopilot states.** Master (`A`) brings up **RDY** and nothing steers; `F1`/`F2`/`F3`/`F4` (HDG/NAV/APR/REV)
 engage a roll mode; ALT/VS (`F5`/`F6`) are ignored until one is engaged (S-TEC POH sec.3.1.4/3.1.5). Pressing
