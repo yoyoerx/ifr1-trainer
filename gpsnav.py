@@ -201,6 +201,7 @@ class PlanWaypoint:
             "Airport": "apt",
             "VhfNavaid": "vor",
             "NdbNavaid": "ndb",
+            "UserWaypoint": "user",
         }.get(type(entry).__name__, "wpt")
         return cls(entry.ident, entry.pos, kind, **flags)
 
@@ -343,10 +344,10 @@ _MAP_FULL_SCALE_NM = 350.0 / 6076.115   # "CDI scaling continues to tighten from
 # each WPT sub-page resolves only its own category (Pilot's Guide sec.4.2:
 # the Airport/Intersection/NDB/VOR pages are separate lookups) - the value
 # matches navdata.NavDatabase.find/nearest_fix's ``kind`` argument.
-_NRST_OPENABLE = frozenset({"Nearest APT", "Nearest VOR", "Nearest NDB", "Nearest INT"})
+_NRST_OPENABLE = frozenset({"Nearest APT", "Nearest VOR", "Nearest NDB", "Nearest INT", "Nearest User"})
 _WPT_PAGES = ("Airport", "Airport Runway", "Airport Freq", "Intersection", "NDB", "VOR")
 _WPT_PAGE_KIND = {"Airport": "airport", "Airport Runway": "airport", "Airport Freq": "airport", "Intersection": "waypoint",
-                  "NDB": "ndb", "VOR": "vhf"}
+                  "NDB": "ndb", "VOR": "vhf", "User Waypoint": "user"}
 
 
 # --------------------------------------------------------------------------- #
@@ -1072,7 +1073,7 @@ class GpsNav(GuidePages):
         for leg in legs:
             seen_faf = seen_faf or leg.is_faf
             if seen_faf and leg.recnav_ident:
-                e = self._resolve(leg.recnav_ident, apt.pos if apt is not None else self._pos)
+                e = self._resolve(leg.recnav_ident, apt.pos if apt is not None else self._pos, kind="db")
                 if e is not None and getattr(e, "freq_mhz", None):
                     return e.freq_mhz, e.ident, False
         return None, "", False
@@ -1096,13 +1097,13 @@ class GpsNav(GuidePages):
         if not leg.recnav_ident:
             return None
         ref = self._pos or (self.fpl.waypoints[-1].pos if self.fpl.waypoints else None)
-        e = self._resolve(leg.recnav_ident, ref)
+        e = self._resolve(leg.recnav_ident, ref, kind="db")
         return e.pos if e is not None else None
 
     def _resolve_proc_fix(self, ident: str, anchor, apt):
         """Resolve a procedure-leg fix ident. A runway fix (``RW08``) isn't in
         the navaid stores - take its threshold from the airport."""
-        entry = self._resolve(ident, anchor)
+        entry = self._resolve(ident, anchor, kind="db")
         if entry is None and apt is not None and ident.strip().upper().startswith("RW"):
             rwy = apt.runways.get(ident.strip().upper())
             if rwy is not None:
@@ -1146,7 +1147,7 @@ class GpsNav(GuidePages):
         # --- holds / manual terminations: keep the fix, flag it ---------
         if lt in (LegType.HM, LegType.HA, LegType.FM, LegType.VM):
             if leg.fix_ident:
-                entry = self._resolve(leg.fix_ident, anchor)
+                entry = self._resolve(leg.fix_ident, anchor, kind="db")
                 if entry is not None:
                     is_hold = lt in (LegType.HM, LegType.HA)
                     yield PlanWaypoint.from_entry(
@@ -1167,7 +1168,7 @@ class GpsNav(GuidePages):
             dist = _clampf(alt / 320.0 if alt else 3.0, 1.5, 10.0)
             start = anchor
             if lt is LegType.FA and leg.fix_ident:
-                e = self._resolve(leg.fix_ident, anchor)
+                e = self._resolve(leg.fix_ident, anchor, kind="db")
                 if e is not None:
                     yield PlanWaypoint.from_entry(e, **flags), None
                     start = e.pos
@@ -1180,7 +1181,7 @@ class GpsNav(GuidePages):
         if lt in (LegType.CD, LegType.VD, LegType.FD, LegType.FC):
             start = anchor
             if lt is LegType.FC and leg.fix_ident:
-                e = self._resolve(leg.fix_ident, anchor)
+                e = self._resolve(leg.fix_ident, anchor, kind="db")
                 if e is not None:
                     yield PlanWaypoint.from_entry(e, **flags), None
                     start = e.pos
@@ -1228,7 +1229,7 @@ class GpsNav(GuidePages):
         if lt is LegType.PI:
             base = anchor
             if leg.fix_ident:
-                e = self._resolve(leg.fix_ident, anchor)
+                e = self._resolve(leg.fix_ident, anchor, kind="db")
                 if e is not None:
                     base = e.pos
             out = leg.course_mag
@@ -1500,7 +1501,7 @@ class GpsNav(GuidePages):
             return
 
         page = self.cursor.page_name
-        if self._wpt_return is not None and page not in _WPT_PAGES:
+        if self._wpt_return is not None and page not in (*_WPT_PAGES, "User Waypoint"):
             self._wpt_return = None
         for btn in pressed:
             if btn == "SWAP":
@@ -1664,6 +1665,8 @@ class GpsNav(GuidePages):
             wp = PlanWaypoint.from_entry(entry)
             self.fpl.insert(row, wp)
             ed["row"] = row + 1     # cursor follows onto the (now shifted-down) old row
+        elif page in (*_WPT_PAGES, "User Waypoint") and self._wpt_return is not None and not self.cursor.cursor_on:
+            self._page_clr(page)                   # "Done?" is highlighted
         elif page in _WPT_PAGES:
             rows = self.wpt_frequencies(page)
             if self.wpt_field == 1 and 0 <= self.wpt_sel < len(rows):
@@ -1726,7 +1729,11 @@ class GpsNav(GuidePages):
         if page == "VNAV":
             self._clear_vnav()
             return
-        if page in _WPT_PAGES and self._wpt_return is not None:
+        if page in (*_WPT_PAGES, "User Waypoint") and self._wpt_return is not None:
+            if self._wpt_return == "user list":
+                self._wpt_return = None
+                self.open_user_list()
+                return
             self.cursor.group, self.cursor.page = self._wpt_return
             self._wpt_return = None
             self.cursor.cursor_on = True
@@ -1969,7 +1976,7 @@ class GpsNav(GuidePages):
         if page == "Nearest INT":
             return list(self.db.nearest_waypoints(self._pos, 9, max_nm=100.0))
         if page == "Nearest User":
-            return []   # no user-waypoint store exists yet (F62) - correctly empty, not a stub
+            return self.nearest_user(self._pos)
         if page == "Nearest ARTCC":
             return list(self.db.nearest_centers(self._pos, 5, max_nm=200.0))
         if page == "Nearest FSS":
@@ -2054,7 +2061,10 @@ class GpsNav(GuidePages):
     def _open_wpt_page(self, page: str, entry) -> None:
         """ENT on a highlighted Nearest identifier "display[s] the Airport Location Page" / the waypoint's database
         page (p.117); CLR returns to the Nearest page ("Done?" ENT or CLR)."""
-        target = {"Nearest APT": "Airport", "Nearest VOR": "VOR", "Nearest NDB": "NDB", "Nearest INT": "Intersection"}[page]
+        target = {"Nearest APT": "Airport", "Nearest VOR": "VOR", "Nearest NDB": "NDB", "Nearest INT": "Intersection",
+                  "Nearest User": "User Waypoint"}[page]
+        if target == "User Waypoint":
+            self.user_select(entry.ident)
         self._wpt_return = (self.cursor.group, self.cursor.page)
         self.wpt_entry = DirectToEntry.seeded(entry.ident)
         self.cursor.go_to("WPT", target)
@@ -2142,6 +2152,8 @@ class GpsNav(GuidePages):
             # a NRST list row highlighted: "press the direct-to key ... ENT to accept the selected waypoint's
             # identifier and ENT a second time to begin navigating" (p.115)
             seed = self._nearest_row().ident
+        elif self._shown_wpt() is not None:
+            seed = self._shown_wpt().ident
         elif self.dto is not None:
             seed = self.dto.target.ident
         elif (self.fpl.has_active_leg and not self.suspended
@@ -2150,11 +2162,19 @@ class GpsNav(GuidePages):
         self._dto_dialog = DirectToEntry.seeded(seed)
         self._dto_dialog.leg_row = leg_row
 
+    def _shown_wpt(self):
+        """The waypoint of a WPT page that is up: "from any page displaying a single airport, navaid or user waypoint"
+        the Direct-to key offers that one (sec. 4.4)."""
+        page = self.cursor.page_name
+        if page == "User Waypoint":
+            return self.user_wpts.get(self.user_page["name"])
+        return self.lookup(self.wpt_entry.ident(), page) if page in _WPT_PAGES else None
+
     def _nearest_row(self):
         page = self.cursor.page_name
         # Direct-To only ever targets a fix (p.115: airport, VOR, NDB, intersection or user waypoint) - not an
         # ARTCC/FSS ground station or an airspace, which aren't waypoints.
-        if not (self.cursor.cursor_on and (page in _NRST_OPENABLE or page == "Nearest User")):
+        if not (self.cursor.cursor_on and page in _NRST_OPENABLE):
             return None
         hits = self.nearest_for_page(page)
         return hits[self.nrst_sel] if 0 <= self.nrst_sel < len(hits) else None
@@ -2183,6 +2203,13 @@ class GpsNav(GuidePages):
             self.catalog_delete(rc["row"])
         elif rc["kind"] == "catalog":
             self.fpl_catalog = [None] * len(self.fpl_catalog)
+        elif rc["kind"] == "user":
+            self.user_delete(rc["row"])
+        elif rc["kind"] == "user_rename":
+            self.user_rename(rc["row"], rc["new"])
+        elif rc["kind"] == "user_all":
+            for ident in [i for i in self.user_wpts if not self.user_active(i)]:
+                self.user_delete(ident)
         elif rc["kind"] == "waypoint":
             row = rc["row"]
             if 0 <= row < len(self.fpl.waypoints):
@@ -3080,7 +3107,16 @@ class GpsNav(GuidePages):
 
     # -- internals -------------------------------------------------
     def _resolve(self, ident: str, ref: Point | None, *, kind: str | None = None):
+        """``kind`` "db": the database only, for a procedure's fixes, which a pilot's own waypoint must not replace."""
         ident = ident.strip().upper()
+        own = self.user_wpts.get(ident) if kind in (None, "user") else None
+        if kind == "user":
+            return own
+        if own is not None:
+            pub = self._resolve(ident, ref, kind="db")
+            nearer = pub is not None and ref is not None and great_circle_nm(ref, pub.pos) < great_circle_nm(ref, own.pos)
+            return pub if nearer else own
+        kind = None if kind == "db" else kind
         if ref is not None:
             return self.db.nearest_fix(ident, ref, kind=kind)
         hits = self.db.find(ident, kind=kind)

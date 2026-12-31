@@ -993,6 +993,7 @@ _FMS_BEZEL = {"AP": "CDI", "HDG": "OBS", "NAV": "MSG",
 _BARO_MIN, _BARO_MAX = 28.00, 31.00
 _METAR_MAX_AGE_MIN = 180.0      # an older METAR says nothing about the pressure now
 _METAR_MAX_NM = 100.0
+_MEMORY_SAVE_S = 20.0          # how often changed user waypoints and stored plans go to disk
 _METAR_REREAD_S = 60.0
 _PRESSURE_SLEW = 0.0005         # inHg per second: 30 ft/min on the altimeter
 # Modes where a latched "shift" (toggled by the knob press) changes what the
@@ -1266,6 +1267,12 @@ def run(cfg: Config) -> int:
     last_driving = None
     last_layout = ui["layout"]
 
+    memory, memory_at = None, 0.0
+    if not cfg.headless:
+        import unit_memory
+        from datasrc.wx import default_data_root
+        memory = unit_memory.UnitMemory(default_data_root() / unit_memory.FILE_NAME, (w.gns, w.gns2), getattr(w.db, "cycle", "") or "")
+
     flight_log = None
     if cfg.flight_log and not cfg.headless:
         import flightlog
@@ -1328,6 +1335,9 @@ def run(cfg: Config) -> int:
 
         if flight_log is not None:
             flight_log.sample(w, fr)
+        if memory is not None and w.t - memory_at >= _MEMORY_SAVE_S:
+            memory_at = w.t
+            memory.save()
 
         if ff_listener is not None:
             ff_listener.poll()
@@ -1398,6 +1408,8 @@ def run(cfg: Config) -> int:
     photo.save_hours()
     if device is not None:
         device.close()
+    if memory is not None:
+        memory.save()
     if flight_log is not None:
         flight_log.close()
     if w.feed is not None:

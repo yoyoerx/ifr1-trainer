@@ -19,7 +19,7 @@ import pygame
 from gns430_font import FONTS
 from gpsnav import airport_frequencies
 from gns430_map import MapPages
-from guide_extras import ALARMS
+from guide_extras_screen import ExtraPages
 from guide_pages import FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
 from navmath import arc_points, great_circle_nm, initial_bearing, norm360, reciprocal
 
@@ -72,7 +72,7 @@ _PROC_ROWS = ("Activate Vector-To-Final?", "Activate Approach?", "Select Approac
 _APPR = {"I": "ILS", "L": "LOC", "B": "BC", "X": "LDA", "U": "SDF", "R": "RNAV", "P": "GPS", "J": "GLS", "V": "VOR",
          "S": "VOR", "D": "VOR", "H": "RNP", "N": "NDB", "Q": "NDB", "T": "TCN"}
 _GROUND_ONLY = frozenset("ILBXU")           # no "gps" mark: not to be flown on GPS guidance
-_WPT_TAG = {"Intersection": "INT", "NDB": "NDB", "VOR": "VOR", "User Waypoint": "USR"}
+_WPT_TAG = {"Intersection": "INT", "NDB": "NDB", "VOR": "VOR"}
 _REGIONS = {"K1": "NW USA", "K2": "SW USA", "K3": "NC USA", "K4": "SC USA", "K5": "NE USA", "K6": "NE USA",
             "K7": "SE USA", "K": "USA", "PA": "ALASKA", "P": "PACIFIC", "C": "CANADA", "M": "MEXICO", "T": "CARIBBEAN"}
 _AIRSPACE_STATUS = {"inside": "Inside of airspace", "near_ahead": "Ahead < 2nm", "near": "Within 2nm",
@@ -109,7 +109,7 @@ def lat_lon(p) -> tuple[str, str]:
     return part(p.lat, "N", "S", 3), part(p.lon, "E", "W", "03").replace(" ", "")
 
 
-class Screen430(MapPages):
+class Screen430(MapPages, ExtraPages):
     # what differs in a screen of another size (gns530_screen.py)
     SIZE = (W, H)
     fonts = FONTS                       # by use: S labels, E map text, B page text, C big values
@@ -505,6 +505,8 @@ class Screen430(MapPages):
             self.menu("SELECT FIELD TYPE", [f"{a}{self.TAB}- {b}" for a, b in FIELD_TYPES], g.field_edit["type"])
 
     def _remove_window(self, g, rc: dict) -> None:
+        if self._user_window(g, rc):
+            return
         kind, wps, no = rc["kind"], g.fpl.waypoints, bool(rc.get("no"))
         if kind == "waypoint":
             wp = wps[rc["row"]] if 0 <= rc["row"] < len(wps) else None
@@ -851,7 +853,7 @@ class Screen430(MapPages):
         """Airports and navaids around ``centre``; looked up again only once the map has moved on. ``fields`` False =
         without the small airports, for the TERRAIN page."""
         g, db = sc.gns, sc.db
-        key = (db, rng, fields, tuple(g.map_values.values()))
+        key = (db, rng, fields, g.user_rev, tuple(g.map_values.values()))
         if self._near is not None:
             k, c, found = self._near
             if k[0] is db and k[1:] == key[1:] and great_circle_nm(c, centre) < rng * 0.1:
@@ -869,6 +871,8 @@ class Screen430(MapPages):
                 found += [(n, "ndb" if hasattr(n, "freq_khz") else "vor") for n in navs]
             if g.map_shows("int", rng) and rng <= 35:
                 found += [(w, "int") for w in db.nearest_waypoints(centre, 15, max_nm=reach)]
+            if g.map_shows("user", rng):
+                found += [(w, "user") for w in g.nearest_user(centre, 30, reach)]
         self._near = (key, centre, found)
         return found
 
@@ -922,6 +926,8 @@ class Screen430(MapPages):
                 if runways:
                     self._runways(ent, proj, taken)
                 self._airport_icon(ent, x, y, up)
+            elif w.kind == "user":
+                self.icon("wpt", x - 2, y - 2, CYAN)
             elif w.kind == "vor":
                 self.icon("vortac", x - 4, y - 3, CYAN)
             else:
@@ -936,6 +942,8 @@ class Screen430(MapPages):
                 self.icon("ndb", x - 4, y - 4, MAGENTA)
             elif kind == "vor":
                 self.icon(self._vor_icon(ent), x - 4, y - 3, CYAN)
+            elif kind == "user":
+                self.icon("wpt", x - 2, y - 2, CYAN)
             elif kind == "int":
                 self.icon("int", x - 4, y - 3, CYAN)
             else:
@@ -1205,7 +1213,7 @@ class Screen430(MapPages):
             self.icon(self._vor_icon(ent), x - 4, y - 3, CYAN)
         elif kind == "NdbNavaid":
             self.icon("ndb", x - 4, y - 4, MAGENTA)
-        elif kind == "PlanWaypoint":
+        elif kind in ("PlanWaypoint", "UserWaypoint"):
             self.icon("wpt", x - 2, y - 2, CYAN)
         else:
             self.icon("int", x - 4, y - 2, CYAN)
@@ -1328,7 +1336,7 @@ class Screen430(MapPages):
 
     def _done(self, g) -> None:
         if g._wpt_return is not None:
-            self.text("B", "Done?", 237, 2, WHITE, "r")
+            self._option("Done?", 237, 2, not g.cursor.cursor_on)
 
     def _airport(self, sc) -> None:
         g, s = sc.gns, self.s
@@ -1360,7 +1368,7 @@ class Screen430(MapPages):
             self.text("B", kind, 219, 72 + 12 * i if len(apt.fuel) > 1 else 78, GREEN, "c")
         self.text("B", g.best_approach(apt.ident), 93, 105, GREEN, "c")
         self.text("B", "Yes" if apt.comms.get("APP") else "No", 160, 106, GREEN, "c")
-        cls = next((a.cls for a in sc.db.airspaces if a.rings and a.near(apt.pos, 1.0) and a.distance_nm(apt.pos) <= 0
+        cls = next((a.cls for a in sc.db.airspaces if len(a.cls) == 1 and a.rings and a.near(apt.pos, 1.0) and a.distance_nm(apt.pos) <= 0
                     and not a.floor_ft), "") if sc.db is not None else ""
         self.text("B", cls, 225, 105, GREEN, "c")
 
@@ -1437,13 +1445,13 @@ class Screen430(MapPages):
         """Intersection, NDB, VOR and User Waypoint pages."""
         g = sc.gns
         page = g.cursor.page_name
-        user = page == "User Waypoint"                 # the trainer stores no user waypoints
-        ent = None if user else g.lookup(g.wpt_entry.ident(), page)
-        self._apt_header(_WPT_TAG.get(page, ""), ent, None if user else self._wpt_ident(g), kind="")
+        if page == "User Waypoint":
+            self._user_waypoint(sc)
+            return
+        ent = g.lookup(g.wpt_entry.ident(), page)
+        self._apt_header(_WPT_TAG.get(page, ""), ent, self._wpt_ident(g), kind="")
         self._done(g)
         s = self.s
-        if user:
-            self.text("B", "_____", 84, 2)
         if page in ("NDB", "VOR"):
             self.label("FACILITY, CITY & REGION", 60, 19)
             self.box(57, 27, 238, 73)
@@ -1466,7 +1474,7 @@ class Screen430(MapPages):
                 v = ent.magvar_deg
                 self.text("B", f"{'E' if v >= 0 else 'W'}{abs(v):03.0f}°", 236, 61, GREEN, "r")
         else:
-            self.label("REF WPT" if user else "NEAREST VOR", 60, 26)
+            self.label("NEAREST VOR", 60, 26)
             self.label("RAD", 126, 26)
             self.label("DIS", 185, 26)
             self.box(57, 34, 227, 51)
@@ -1516,7 +1524,7 @@ class Screen430(MapPages):
         for k, e in enumerate(hits[top:top + 5]):
             y, sel = 26 + 18 * k, on and top + k == g.nrst_sel
             self.field("B", e.ident, 63, y, on=sel and g.nrst_col == 0)
-            self._entry_icon(e, 98, y + 6)
+            self._entry_icon(e, 98 if kind != "User" else 107, y + 6)
             self._bearing(sc, e.pos, 137, 175, y)
             f = f"{e.freq_mhz:.2f}" if kind == "VOR" else (f"{e.freq_khz:.1f}" if kind == "NDB" else "")
             if f:
@@ -1715,33 +1723,6 @@ class Screen430(MapPages):
         self.label("SYSTEM CDI", 150, 16)
         self.box(147, 25, 229, 41)
         self.value(dis(sc.nav.cdi_scale_nm), "nm", 195, 27, font="B")
-
-    def _airspace_alarms(self, sc) -> None:
-        self.title("AIRSPACE ALARMS")
-        self.box(59, 11, 236, 114)
-        self._alarm_lines(sc.gns, 62, 15, 233, 17, 1)
-
-    def _alarm_lines(self, g, x: int, y: int, right: int, pitch: int, name: int) -> None:
-        """The On / Off lines, the altitude buffer under them, and the window that is open (Figures 10-56 and 10-57)."""
-        first = g.alarm_rows()
-        for i, a in enumerate(ALARMS):
-            t = "On" if g.alarm_on[a[0]] else "Off"
-            self.text("B", a[name], x, y + pitch * i)
-            self.field("B", t, right - self.width("B", t), y + pitch * i, on=g.aux_row == first + i)
-        yb = y + pitch * len(ALARMS)
-        self.text("B", "Altitude Buffer" + ("s" if name == 1 else ""), x, yb)
-        hot = g.aux_row == first + len(ALARMS)
-        if g.aux_digits is None:
-            t = str(g.alarm_buffer_ft)
-            self.field("B", t, right - 8 - self.width("B", t), yb, on=hot)
-        else:
-            digits, at = g.aux_digits
-            w = self.width("B", "0") + 1
-            for k, d in enumerate(digits):
-                self.field("B", str(d), right - 8 - w * (4 - k), yb, on=k == at)
-        self.unit("ft", right - 7, yb, GREEN)
-        if g.aux_list is not None:
-            self.menu(ALARMS[g.aux_row - first][3], ["Off", "On"], g.aux_list, x1=right + 4, y0=y + pitch * (g.aux_row - first) - 8)
 
     def _units(self, sc) -> None:
         self.title("UNITS / MAG VAR")

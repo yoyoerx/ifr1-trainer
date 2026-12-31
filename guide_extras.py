@@ -8,6 +8,7 @@ handed over by the caller.
 from __future__ import annotations
 
 from navmath import great_circle_nm
+from user_waypoints import UserWaypoints
 
 # Setup > Airspace Alarms (sec. 10.4; on the 530, part of its CDI/Alarms page): (key, the line on the 430, on the 530, the
 # title of its window, first value). First values and wording are those of Figures 10-55 to 10-57.
@@ -22,10 +23,11 @@ ALARM_BUFFER_FT = 200
 _APPROACH_QUIET_NM = 30.0           # no alerts this close to the destination once an approach is loaded
 
 
-class GuideExtras:
+class GuideExtras(UserWaypoints):
     """Mixed into `guide_pages.GuidePages`."""
 
     def _extras_init(self) -> None:
+        self._user_init()
         self.alarm_on = {a[0]: a[4] for a in ALARMS}
         self.alarm_buffer_ft = ALARM_BUFFER_FT
         self.own_alt_ft: float | None = None     # set by the caller; None = alerts go by position alone

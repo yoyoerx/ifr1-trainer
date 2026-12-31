@@ -77,7 +77,7 @@ MAP_SETUP: dict[str, tuple[tuple, ...]] = {
             ("aviation", ("AVTN", "DATA"), "on", True, None, 9)),
     "Line": (("fpl_line", ("ACTV", "FPL"), "range", 2000.0, None, 9),
              ("lat_lon", ("LAT/", "LON"), "range", 0.0, None, 1)),
-    "Waypoint": (("fpl_wpt", ("FPL", "WPTS"), "range", 2000.0, "Small", 9),),
+    "Waypoint": (("user", ("USER", "WPTS"), "range", 150.0, "Small", 3), ("fpl_wpt", ("FPL", "WPTS"), "range", 2000.0, "Small", 9),),
     "Airport": (("Large", ("LARGE", "APT"), "range", 200.0, "Med", 3), ("Medium", ("MEDUM", "APT"), "range", 50.0, "Small", 3),
                 ("Small", ("SMALL", "APT"), "range", 20.0, "Small", 3)),
     "NAVAID": (("vor", ("VOR", ""), "range", 150.0, "Small", 3), ("ndb", ("NDB", ""), "range", 15.0, "Small", 1),
@@ -241,7 +241,7 @@ class GuidePages(GuideExtras):
             db = self.db
             pools = {"airport": (db.airports,), "ndb": (db.ndb,), "vhf": (db.vhf,), "waypoint": (db.waypoints,)}
             self._idents[kind] = sorted({i for p in pools.get(kind, (db.airports, db.ndb, db.vhf, db.waypoints))
-                                         for i in p})
+                                         for i in p} | (set(self.user_wpts) if kind is None else set()))
         return self._idents[kind]
 
     def complete_ident(self, prefix: str, kind: str | None = None) -> str:
@@ -385,6 +385,9 @@ class GuidePages(GuideExtras):
             self._open_menu(["Activate Flight Plan?", "Invert & Activate FPL?", "Create New Flight Plan?",
                              "Crossfill?", "Copy Flight Plan?", "Delete Flight Plan?", "Delete All Flight Plans?",
                              "Sort List by Comment?"], grey)
+        elif page == "User Waypoint":
+            self._open_menu(["View User Waypoint List?", "Delete User Waypoint?", "Crossfill?"],
+                            [2] if self.user_page["name"] in self.user_wpts else [1, 2])
         elif page in WPT_PROC_KIND:
             self._open_menu(["Load into Active FPL?"])
 
@@ -412,7 +415,7 @@ class GuidePages(GuideExtras):
         elif choice.endswith(" Terrain?"):
             self.terrain.inhibited = choice.startswith("Inhibit")
             self.terrain.alert = None
-        elif choice.startswith("View "):
+        elif choice.endswith("°?"):
             self.terrain.wide = choice.startswith("View 360")
         elif choice.endswith(" Aviation Data?"):
             self.terrain.aviation = choice.startswith("Show")
@@ -420,6 +423,14 @@ class GuidePages(GuideExtras):
             self.map_setup = {"group": "Map", "sel": 0, "col": 0, "list": None}
         elif choice == "Review Airspace?":
             self._review_airspace(self.map_pointer_airspace())
+        elif choice == "Create User Wpt?":
+            self.create_user_at(self.map_pan["at"])
+        elif choice == "View User Waypoint List?":
+            self.open_user_list()
+        elif choice == "Delete User Waypoint?":
+            self._remove_confirm = {"kind": "user", "row": self.user_page["name"]}
+        elif choice == "Delete All User Waypoints?":
+            self._remove_confirm = {"kind": "user_all", "row": None}
         elif choice == "Measure Dist?":
             self._start_pan(measure=True)
         elif choice.startswith("Data Fields"):
@@ -580,6 +591,7 @@ class GuidePages(GuideExtras):
         at, reach = self.map_pan["at"], self.map_range_nm * _PAN_SNAP
         near = [*self.db.nearest_airports(at, 1, max_nm=max(reach, .01)),
                 *self.db.nearest_navaids(at, 1, max_nm=max(reach, .01)),
+                *self.nearest_user(at, 1, max(reach, .01)),
                 *(w for w in self.fpl.waypoints if great_circle_nm(w.pos, at) <= reach)]
         return min(near, key=lambda e: great_circle_nm(e.pos, at), default=None)
 
@@ -607,6 +619,9 @@ class GuidePages(GuideExtras):
         if self.map_setup is not None:
             self._map_setup_event(pressed, outer, inner)
             return True
+        if self.user_list is not None:
+            self._user_list_event(pressed, outer, inner)
+            return True
         if "MNU" in pressed:
             self._guide_menu(page)
             return True
@@ -614,6 +629,8 @@ class GuidePages(GuideExtras):
             return self._map_event(pressed, outer, inner)
         if page == "TERRAIN":
             return self._terrain_event(pressed)
+        if page == "User Waypoint" and self._user_event(pressed, outer, inner):
+            return True
         if page in self.variant.aux_items:
             return self._aux_event(page, pressed, outer, inner)
         if page in WPT_PROC_KIND and self.cursor.cursor_on:
@@ -673,14 +690,17 @@ class GuidePages(GuideExtras):
             elif ent is not None:
                 self._open_entry(ent)
             elif self.map_pointer_airspace() is not None:
-                self._open_menu(["Review Airspace?", "Create User Wpt?"], [1])
+                self._open_menu(["Review Airspace?", "Create User Wpt?"])
+            else:
+                self.create_user_at(self.map_pan["at"])
         else:
             self._move_pointer(outer, inner)
         return True
 
     def _open_entry(self, ent) -> None:
         """ENT on something on the map: its WPT page; CLR comes back."""
-        page = {"Airport": "Nearest APT", "VhfNavaid": "Nearest VOR", "NdbNavaid": "Nearest NDB"}.get(
+        page = {"Airport": "Nearest APT", "VhfNavaid": "Nearest VOR", "NdbNavaid": "Nearest NDB",
+                "UserWaypoint": "Nearest User"}.get(
             type(ent).__name__, "Nearest INT")
         if page == "Nearest INT" and self.db.airport(ent.ident) is not None:
             page = "Nearest APT"
@@ -712,7 +732,8 @@ class GuidePages(GuideExtras):
 
     def _guide_page_changed(self) -> None:
         """After the knobs turned to another page: nothing of the old one stays open."""
-        self.aux_sel, self.aux_open, self.map_setup = 0, "", None
+        self.aux_sel, self.aux_open, self.map_setup, self.user_list = 0, "", None, None
+        self.user_page["edit"] = None
         if self.map_pan is not None:
             self._stop_pan()
         if self.cursor.group_name == "WPT" and not self.wpt_entry.ident():

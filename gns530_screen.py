@@ -762,7 +762,7 @@ class Screen530(Screen430):
             self.value(str(apt.elev_ft), "ft", 218, 131, align="c", font="B")
         for i, kind in enumerate(apt.fuel[:2]):
             self.text("B", kind, 283, 123 + 14 * i if len(apt.fuel) > 1 else 131, GREEN, "c")
-        cls = next((a.cls for a in sc.db.airspaces if a.rings and a.near(apt.pos, 1.0) and a.distance_nm(apt.pos) <= 0
+        cls = next((a.cls for a in sc.db.airspaces if len(a.cls) == 1 and a.rings and a.near(apt.pos, 1.0) and a.distance_nm(apt.pos) <= 0
                     and not a.floor_ft), "") if sc.db is not None else ""
         for t, x in ((g.best_approach(apt.ident), 129), ("Yes" if apt.comms.get("APP") else "No", 218), (cls, 283)):
             self.text("B", t, x, 182, GREEN, "c")
@@ -801,10 +801,12 @@ class Screen530(Screen430):
         """Intersection, NDB, VOR and User Waypoint pages."""
         g = sc.gns
         page = g.cursor.page_name
-        user = page == "User Waypoint"                 # the trainer stores no user waypoints
-        ent = None if user else g.lookup(g.wpt_entry.ident(), page)
-        self._apt_header({"Intersection": "INT", "User Waypoint": "USR"}.get(page, page), ent,
-                         None if user else self._wpt_ident(g), kind="")
+        if page == "User Waypoint":
+            self._user_waypoint(sc)
+            return
+        ent = g.lookup(g.wpt_entry.ident(), page)
+        self._apt_header({"Intersection": "INT"}.get(page, page), ent,
+                         self._wpt_ident(g), kind="")
         self._done(g)
         if page in ("NDB", "VOR"):
             city = sc.db.navaid_city.get((ent.ident, ent.name.upper()), "") if ent is not None and sc.db is not None else ""
@@ -830,21 +832,6 @@ class Screen530(Screen430):
             n = near[0]
             ref, far = n.ident, dis(great_circle_nm(n.pos, ent.pos))
             rad = f"{norm360(initial_bearing(n.pos, ent.pos) - n.magvar_deg):03.0f}"
-        if user:
-            self.text("B", "_____", 101, 4)
-            for t, x in (("REF WPT", 77), ("RAD", 155), ("DIS", 218)):
-                self.label(t, x, 30)
-            self.box(73, 40, 258, 59)
-            self.box(73, 59, 196, 78)
-            self._line(134, 40, 134, 78)
-            self._line(196, 40, 196, 59)
-            for y in (44, 63):
-                self.text("B", ref, 77, y)
-                self.value(rad, "dm", 183, y, font="B")
-            self.value(far, "nm", 249, 44, font="B")
-            self._position_box(None)
-            self.text("B", "Modify?", 216, 139, WHITE, grey=True)
-            return
         self.label("REGION", 81, 30)
         self.box(77, 40, 189, 59)
         self.text("B", self._region(ent), 81, 44)
