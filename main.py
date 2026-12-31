@@ -620,6 +620,11 @@ class World:
         """Indicated minus true altitude: 0 with the altimeter set to the local pressure."""
         return instr.altimeter_error_ft(self.baro_inhg, self.pressure_inhg)
 
+    @property
+    def pressure_alt_ft(self) -> float:
+        """What the altimeter would read at 29.92, whatever it is set to."""
+        return self.sim.altitude + instr.altimeter_error_ft(instr.STD_INHG, self.pressure_inhg)
+
     def _update_pressure(self, pos, dt: float) -> None:
         """Follow the nearest METAR's altimeter setting; 29.92 when there is none."""
         if self.t - self._pressures_t >= _METAR_REREAD_S:

@@ -520,11 +520,11 @@ class PhotoControls:
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
         if name == "tas":
-            st = w.sim.state
-            oat = w.sim.oat_c
-            mark = photo_panel.tas_ring_temp(self.tas_factor, st.altitude_ft)
-            return f"True airspeed ring: {st.altitude_ft / 1000:.1f} thousand ft is at {mark:.0f} C", \
-                f"outside air is {oat:.0f} C: {'set, read TAS under the needle' if abs(mark - oat) < 1.5 else turn}   Shift: x10"
+            pa, oat = w.pressure_alt_ft, w.sim.oat_c       # the two numbers that line up in the top window
+            mark = photo_panel.tas_ring_temp(self.tas_factor, pa)
+            return f"Pressure altitude {round(pa, -1):,.0f} ft, outside air {oat:.0f} C", \
+                ("set: read true airspeed under the needle" if abs(mark - oat) < 1.5 else
+                 f"turn until {pa / 1000:.1f} on the ring is at {oat:.0f} C (now at {mark:.0f} C)   Shift: x10")
         if name == "bar":
             return f"Miniature airplane {self.bar_deg:+.1f} deg", f"{turn}   Shift: x10"
         if name == "obs":
