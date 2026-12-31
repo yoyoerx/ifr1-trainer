@@ -315,25 +315,6 @@ def test_drawing_with_the_mouse_over_each_control(rig):
     assert pygame.image.tobytes(s, "RGB") == before
 
 
-@pytest.mark.usefixtures("plain_unit")
-def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeypatch):
-    from gns530 import Gns530
-    from gpsnav import PAGE_GROUPS
-    c, w, _ = rig
-    w.gns = Gns530(w.db)                       # the 430 has no Charts page
-    opened = []
-    monkeypatch.setattr(c, "_open_chart", lambda w_, g: opened.append(g))
-    cur = w.gns.cursor
-    cur.group, cur.page = list(PAGE_GROUPS).index("AUX"), PAGE_GROUPS["AUX"].index("Charts")
-    press(c, "gns:DCT")
-    assert w.gns.window_open
-    press(c, "gns:ENT")
-    assert opened == []
-    w.gns._dto_dialog = None
-    press(c, "gns:ENT")
-    assert opened == [w.gns]
-
-
 def test_airspeed_and_attitude_knobs(rig, monkeypatch):
     c, w, _ = rig
     f = c.tas_factor
@@ -365,7 +346,7 @@ def test_hour_meters_run_and_are_kept(rig, tmp_path):
     assert c.hobbs_hours == pytest.approx(hobbs + 1)
     c._hours_file = tmp_path / "n7153w" / "hours.json"
     c.save_hours()
-    kw = dict(bezel=None, open_chart=None, turn_obs=None)
+    kw = dict(bezel=None, turn_obs=None)
     again = pc.PhotoControls(w, ui, hours_file=c._hours_file, **kw)
     assert (again.tach_hours, again.hobbs_hours) == pytest.approx((c.tach_hours, c.hobbs_hours), abs=1e-3)
     c._hours_file.write_text("not json")
@@ -383,7 +364,7 @@ def test_hours_are_saved_during_the_flight(rig, tmp_path):
     now[0] += pc.HOURS_SAVE_S
     w.t += 360.0
     c.tick()                                                # and then the trainer is killed: no save_hours()
-    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, open_chart=None, turn_obs=None)
+    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, turn_obs=None)
     assert again.hobbs_hours == pytest.approx(pp.HOBBS_HOURS + .2, abs=1e-3)
     assert [f.name for f in tmp_path.iterdir()] == ["hours.json"]
 

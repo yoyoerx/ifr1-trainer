@@ -6,8 +6,8 @@ and wheel notches there into the same calls the keyboard and the IFR-1 make, and
 draws the hover outline, the tooltip and the lit parts that belong to controls
 (audio-panel lamps, the three timers).
 
-The GNS bezel actions that open files live in ``main.py``; it passes them in as
-``bezel`` and ``open_chart`` so this module never imports it.
+The GNS bezel actions live in ``main.py``; it passes them in as
+``bezel``, so this module never imports it.
 """
 from __future__ import annotations
 
@@ -137,10 +137,10 @@ class Timer:
 
 
 class PhotoControls:
-    def __init__(self, w, ui: dict, *, bezel, open_chart, turn_obs, ias_step: float = 5.0, clock=time.monotonic,
+    def __init__(self, w, ui: dict, *, bezel, turn_obs, ias_step: float = 5.0, clock=time.monotonic,
                  hours_file=None):
         self.w, self.ui = w, ui
-        self._bezel, self._open_chart, self._turn_obs, self._ias_step = bezel, open_chart, turn_obs, ias_step
+        self._bezel, self._turn_obs, self._ias_step = bezel, turn_obs, ias_step
         self._clock = clock
         self.hover = ""
         self.pos = (0, 0)
@@ -293,8 +293,6 @@ class PhotoControls:
     # -- actions ----------------------------------------------------------
     def _gns(self, *, outer=0, inner=0, press="") -> None:
         g = self.w.gns
-        if press == "ENT" and g.ent_opens_chart:
-            self._open_chart(self.w, g)
         g.handle_event(Event(mode=Mode.FMS1, outer=outer, inner=inner, pressed=(press,) if press else ()))
 
     def click(self, name: str, pos=None) -> None:
@@ -318,8 +316,7 @@ class PhotoControls:
         elif unit == "gns" and key in ("DCT", "MNU", "CLR", "ENT"):
             self._gns(press=key)
         elif unit == "gns" and key in ("CDI", "OBS", "MSG", "FPL", "PROC"):
-            if w.gns.variant.native or getattr(w.gns, "_proc_dialog", None) is None:   # a 530's owns every key
-                self._bezel(w, key)
+            self._bezel(w, key)
         elif unit == "aud" and key == "test":
             self._test_until = self._clock() + LAMP_TEST_S
         elif unit in ("aud", "mic"):

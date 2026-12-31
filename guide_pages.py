@@ -1,8 +1,7 @@
 """guide_pages.py - the page set, menus and cursor work of a 400 or 500 series unit.
 
-The parts of the avionics state machine that only a unit with ``Variant.native``
-set needs: its screen (``gns430_screen.py``) has a place for every window of the
-GNS 430 Pilot's Guide (190-00140-00 Rev P; section numbers below are that
+The parts of the avionics state machine that belong to the pages: the 430's
+screen (``gns430_screen.py``) has a place for every window of the GNS 430 Pilot's Guide (190-00140-00 Rev P; section numbers below are that
 guide's), and so has the 530's (``gns530_screen.py``, 190-00181-00 Rev H, "530
 guide" below). Where the two differ, the page sets and lists here are per unit
 and `gpsnav.Variant` names the ones a unit has. `GpsNav` inherits :class:`GuidePages`, so this is the same state
@@ -529,7 +528,7 @@ class GuidePages:
     def auto_range(self) -> float | None:
         """Auto Zoom: the range that just shows the active waypoint, never under 1 nm; None = leave the range alone."""
         nav = self._nav
-        if not (self.variant.native and self.map_values["autozoom"] and nav.valid and nav.dist_nm is not None) \
+        if not (self.map_values["autozoom"] and nav.valid and nav.dist_nm is not None) \
                 or self.map_pan is not None or self._zoom_hold == nav.to_ident:
             return None
         self._zoom_hold = None
@@ -729,9 +728,8 @@ class GuidePages:
 
     def hold_clr(self) -> None:
         """CLR held down: the Default NAV page, from anywhere."""
-        if self.variant.native:
-            self._close_windows()
-            self._guide_page_changed()
+        self._close_windows()
+        self._guide_page_changed()
         self.cursor.go_to_default_nav()
 
     @property
@@ -741,7 +739,7 @@ class GuidePages:
 
     def _close_windows(self) -> None:
         self._proc_dialog = self._leg_confirm = self._remove_confirm = self._restart_confirm = None
-        self._dto_menu = self._dto_dialog = self._airspace_info = self._fpl_menu = self.closest_point = None
+        self._dto_dialog = self._airspace_info = self._fpl_menu = self.closest_point = None
         self.field_edit = self._fpl_edit = None
         self.cursor.cursor_on = False
 

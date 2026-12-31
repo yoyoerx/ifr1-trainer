@@ -242,11 +242,11 @@ def test_the_arrows_turn_the_knobs_only_in_a_window_or_with_the_cursor_on(g):
     assert g.knobs_edit
     g._dto_dialog.set_ident("ALFA")
     g._dto_dialog.cursor = 0
-    assert main_mod._native_key(pygame.K_RIGHT, g) and g._dto_dialog.cursor == 1
-    assert main_mod._native_key(pygame.K_ESCAPE, g) and g._dto_dialog is None
+    assert main_mod._knob_key(pygame.K_RIGHT, g) and g._dto_dialog.cursor == 1
+    assert main_mod._knob_key(pygame.K_ESCAPE, g) and g._dto_dialog is None
     to(g, "NAV/COM")
     key(g, "KNOB")
-    assert g.knobs_edit and not main_mod._native_key(pygame.K_ESCAPE, g)      # ESC quits, as on every page
+    assert g.knobs_edit and not main_mod._knob_key(pygame.K_ESCAPE, g)      # ESC quits, as on every page
 
 
 # -- data ------------------------------------------------------------------------

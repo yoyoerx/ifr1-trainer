@@ -21,7 +21,6 @@ from gpsnav import (
     PlanWaypoint,
     VARIANT_430,
     Variant,
-    PAGE_GROUPS,
 )
 
 __all__ = [
@@ -32,7 +31,6 @@ __all__ = [
     "PageCursor",
     "Variant",
     "Gns430",
-    "PAGE_GROUPS",
 ]
 
 

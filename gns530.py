@@ -23,7 +23,6 @@ from gpsnav import (
     VARIANT_530,
     VARIANT_530W,
     Variant,
-    PAGE_GROUPS,
 )
 
 __all__ = [
@@ -35,7 +34,6 @@ __all__ = [
     "Variant",
     "Gns530",
     "Gns530W",
-    "PAGE_GROUPS",
 ]
 
 

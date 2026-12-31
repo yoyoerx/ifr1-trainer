@@ -1074,14 +1074,8 @@ def _fms_bezel(w: World, key: str, gns=None) -> None:
                 g.ack_messages()
         else:
             g.ack_messages()
-    elif g.variant.native and key in ("FPL", "PROC", "VNAV"):
-        g.page_key(key)
-    elif key == "FPL":
-        g.cursor.go_to_flight_plan()
-    elif key == "PROC":
-        g.begin_proc_select()
-    elif key == "VNAV":
-        g.cursor.go_to_vnav()
+    else:
+        g.page_key(key)                    # FPL, PROC, VNAV
 
 
 def route_event(ev, w: World) -> None:
@@ -1116,16 +1110,8 @@ def route_event(ev, w: World) -> None:
     shift = w.shift_latched
 
     if m in (Mode.FMS1, Mode.FMS2):
-        # while the PROC selector is up it owns every key (like the DTO page);
-        # on a native unit the keys still work and close its window
-        if fms_gns.variant.native or getattr(fms_gns, "_proc_dialog", None) is None:
-            for b in pressed & set(_FMS_BEZEL):    # AP row -> bezel keys
-                _fms_bezel(w, _FMS_BEZEL[b], fms_gns)
-        # ENT on the Charts page fetches + opens a plate PDF - real file I/O,
-        # so it's intercepted here rather than in gpsnav.py's pure state
-        # machine (same split as the Weather page's data living in render.py).
-        if "ENT" in pressed and fms_gns.ent_opens_chart:
-            _open_selected_chart(w, fms_gns)
+        for b in pressed & set(_FMS_BEZEL):        # AP row -> bezel keys
+            _fms_bezel(w, _FMS_BEZEL[b], fms_gns)
         fms_gns.handle_event(ev)
         return
 
@@ -1462,53 +1448,10 @@ def _chart_index(root, cycle, g):
     return records
 
 
-def _open_selected_chart(w: World, gns=None) -> None:
-    """ENT on the AUX Charts page: fetch (if not already cached) the
-    currently-selected plate and hand it to the OS's default PDF viewer.
-    Runs the actual fetch off the main thread - a slow download must not
-    stall the ~30 Hz loop, same reasoning as `wx_auto.py`. Progress/errors
-    surface as GNS messages rather than a return value since nothing is
-    waiting on this synchronously. ``gns`` is the unit whose Charts page is
-    open (FMS1's `w.gns` by default; the routed FMS2 unit in --dual)."""
-    g = gns if gns is not None else w.gns
-    idents = g.wx_station_idents()
-    if not idents:
-        return
-    ai = max(0, min(len(idents) - 1, g.chart_airport_sel))
-    ident = idents[ai]
-    chart_sel = g.chart_sel
-
-    def worker() -> None:
-        try:
-            from datasrc import dtpp
-            from datasrc.airac import current_cycle
-            root = dtpp.default_data_root()
-            cycle = current_cycle()
-            records = _chart_index(root, cycle, g)
-            if records is None:
-                return
-            charts = dtpp.charts_for_airport(records, ident)
-            if not charts:
-                g.messages.append(f"NO CHARTS FOR {ident}")
-                return
-            chart = charts[max(0, min(len(charts) - 1, chart_sel))]
-            path = dtpp.fetch_and_cache_chart(root, cycle, chart.pdf_name)
-            dtpp.open_with_os_default(path)
-            g.messages.append(f"OPENED {chart.chart_name}")
-        except Exception as exc:                  # noqa: BLE001 - background, must not die
-            g.messages.append(f"CHART OPEN FAILED: {exc}")
-
-    g.messages.append(f"OPENING CHART for {ident}...")
-    threading.Thread(target=worker, daemon=True).start()
-
-
 def _open_stack_plate(w: World, renderer, gns=None) -> None:
     """PLATE tab (``stack`` layout only): fetch (if not already cached) the
-    same AUX>Charts selection and rasterize page 1 inline with `pypdfium2`,
-    instead of `_open_selected_chart`'s hand-off to the OS's PDF viewer -
-    the "stack" layout's one real PDF behavior change (see WORKING.md).
-    Runs off the main thread, same reasoning as `_open_selected_chart`;
-    writes into ``renderer._plate_cache``/``_plate_loading``/``_plate_error``,
+    selected chart and rasterize page 1 inline with `pypdfium2`. Runs off the
+    main thread: a slow download must not stall the ~30 Hz loop. It writes into ``renderer._plate_cache``/``_plate_loading``/``_plate_error``,
     which `Renderer._draw_stack_plate` only ever reads."""
     g = gns if gns is not None else w.gns
     idents = g.wx_station_idents()
@@ -1594,7 +1537,7 @@ def _photo_controls(w: World, ui: dict, *, keep_hours: bool = False):
     """The N7153W panel's mouse, wired to the actions that live in this file."""
     import photo_panel
     from photo_controls import PhotoControls
-    return PhotoControls(w, ui, bezel=_fms_bezel, open_chart=_open_selected_chart, turn_obs=_turn_nav1_obs,
+    return PhotoControls(w, ui, bezel=_fms_bezel, turn_obs=_turn_nav1_obs,
                          ias_step=_IAS_STEP_KT, hours_file=photo_panel.ART_DIRS[0] / "hours.json" if keep_hours else None)
 
 
@@ -1634,9 +1577,12 @@ def _turn_set_point(w: World, key: str, steps: int) -> None:
 
 
 def _on_stack_wheel(pos, notches: int, w: World, renderer) -> None:
-    """The mouse wheel over a set point turns it, one button step a notch."""
+    """The mouse wheel over a set point turns it, one button step a notch; over the WX tab it scrolls the report."""
     for name, rect in renderer._stack_wheel.items():
         if rect.collidepoint(pos):
+            if name == "wx":
+                w.gns.wx_scroll = max(0, w.gns.wx_scroll - notches)      # the renderer holds it to the text's length
+                return
             _turn_set_point(w, name, notches)
             return
 
@@ -1738,7 +1684,7 @@ def _nearby(db, pos, rng):
     return out
 
 
-def _native_key(k, g) -> bool:
+def _knob_key(k, g) -> bool:
     """The keyboard while the unit's knobs are in a window or on a cursor: arrows left/right turn the large knob, up/down
     the small one (in a list, up is up). False = not a key for the unit."""
     import pygame
@@ -1807,114 +1753,14 @@ def _on_key(e, w: World, ui: dict) -> None:
         return
     g = w.gns2 if (ui.get("kbd_fms2") and w.gns2 is not None) else w.gns
 
-    if g.variant.native and g.knobs_edit and _native_key(k, g):
+    if g.knobs_edit and _knob_key(k, g):
         return
-
-    pdlg = getattr(g, "_proc_dialog", None) if not g.variant.native else None
-    if pdlg is not None:                      # PROC selector has the keyboard
-        if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        elif k in (pygame.K_UP, pygame.K_LEFT):
-            pdlg.move(-1)
-        elif k in (pygame.K_DOWN, pygame.K_RIGHT):
-            pdlg.move(1)
-        return
-
-    mdlg = getattr(g, "_fpl_menu", None)
-    if mdlg is not None:                      # MNU pop-up has the keyboard
-        if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        elif k in (pygame.K_UP, pygame.K_LEFT):
-            g.handle_event(Event(mode=Mode.FMS1, outer=-1))
-        elif k in (pygame.K_DOWN, pygame.K_RIGHT):
-            g.handle_event(Event(mode=Mode.FMS1, outer=1))
-        return
-
-    # Direct-to Options pop-up ("Cancel Direct-To NAV?" - DCT > MENU) has the
-    # keyboard, same pattern as the Flight Plan menu above; it sits on top of
-    # the Direct-To dialog itself, so this check comes first.
-    ddlg = getattr(g, "_dto_menu", None)
-    if ddlg is not None:
-        if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        elif k in (pygame.K_UP, pygame.K_LEFT):
-            g.handle_event(Event(mode=Mode.FMS1, outer=-1))
-        elif k in (pygame.K_DOWN, pygame.K_RIGHT):
-            g.handle_event(Event(mode=Mode.FMS1, outer=1))
-        return
-
-    if getattr(g, "_leg_confirm", None) is not None:     # "Activate Leg?" window
-        if k in (pygame.K_ESCAPE, pygame.K_BACKSPACE, pygame.K_d):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        return
-
-    dlg = getattr(g, "_dto_dialog", None)
-    if dlg is not None:                       # Direct-To page has the keyboard
-        if k == pygame.K_d and dlg.leg_row is not None and not dlg.confirming:
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))   # 2nd DCT -> Activate Leg?
-        elif k == pygame.K_x:
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))   # -> Direct-to Options
-        elif k == pygame.K_ESCAPE or k == pygame.K_BACKSPACE:
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        elif k == pygame.K_LEFT:
-            dlg.move_cursor(-1)
-        elif k == pygame.K_RIGHT:
-            dlg.move_cursor(1)
-        elif k == pygame.K_UP:
-            dlg.scroll_char(1)
-        elif k == pygame.K_DOWN:
-            dlg.scroll_char(-1)
-        return
-
-    fed = getattr(g, "_fpl_edit", None)
-    fbuf = fed.get("buf") if fed else None
-    if fbuf is not None:                      # editing a waypoint identifier on the FPL page
-        if k == pygame.K_ESCAPE or k == pygame.K_BACKSPACE:
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-        elif k == pygame.K_LEFT:
-            fbuf.move_cursor(-1)
-        elif k == pygame.K_RIGHT:
-            fbuf.move_cursor(1)
-        elif k == pygame.K_UP:
-            fbuf.scroll_char(1)
-        elif k == pygame.K_DOWN:
-            fbuf.scroll_char(-1)
-        return
-    if fed is not None:                       # FPL page, CRSR on, no row open yet: Up/Down pick the row
-        if k == pygame.K_UP:
-            g.handle_event(Event(mode=Mode.FMS1, outer=-1))
-            return
-        elif k == pygame.K_DOWN:
-            g.handle_event(Event(mode=Mode.FMS1, outer=1))
-            return
-        elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
-            return
-        elif k == pygame.K_BACKSPACE:
-            g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-            return
-        # anything else (TAB to drop CRSR, ESC to quit, ...) falls through
-        # to the normal keymap below
 
     if k == pygame.K_ESCAPE:
         ui["running"] = False
     elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
         # ENT on every other page (Nearest, WPT, NAV/COM, Charts, VNAV,
         # Catalog) and in the confirmation windows (F82)
-        if g.ent_opens_chart:
-            _open_selected_chart(w, g)          # file I/O, so not in gpsnav (as in route_event)
         g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     elif k == pygame.K_LEFT:
         w.steer_by(-5)
