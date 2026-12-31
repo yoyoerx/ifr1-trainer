@@ -35,6 +35,7 @@ __all__ = [
     "cross_track_nm",
     "along_track_nm",
     "point_on_runway",
+    "runway_distance_nm",
     "radial_dme",
     "intersect_radials",
     "wind_triangle",
@@ -174,6 +175,14 @@ def point_on_runway(threshold: Point, bearing_deg: float, length_ft: float, widt
         return False
     xtk = cross_track_nm(threshold, far, pos)
     return abs(xtk) <= width_ft / 2.0 / 6076.115 + margin_nm
+
+
+def runway_distance_nm(threshold: Point, bearing_deg: float, length_ft: float, pos: Point) -> float:
+    """How far ``pos`` is from the nearest point of a runway's centreline (``bearing_deg`` true)."""
+    d = great_circle_nm(threshold, pos)
+    a = math.radians(initial_bearing(threshold, pos) - bearing_deg)
+    along, length = d * math.cos(a), length_ft / 6076.115
+    return math.hypot(d * math.sin(a), along - min(max(along, 0.0), length))
 
 
 # --------------------------------------------------------------------------- #

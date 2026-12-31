@@ -1,6 +1,6 @@
 # Land map and terrain - sources
 
-Both files are used by the GNS 430's map and TERRAIN pages. All sources are in the public domain; no credit is required, and it is given
+The first two files are used by the GNS 430's map and TERRAIN pages, the third for hitting the ground. All sources are in the public domain; no credit is required, and it is given
 here. Nothing in them comes from Garmin or Jeppesen. For training only, not for navigation.
 
 ## land.bin
@@ -18,3 +18,8 @@ Road numbers and town populations are of about 2010 to 2014, the date of the USG
 
 Made by `python -m datasrc.terrain_build`, read by `terrain.py`. Pulled 2026-12-30. The highest value of the USGS 100-meter elevation grids (contiguous
 US, Alaska, Hawaii, Puerto Rico; 2012) in each 30 arc-second cell, rounded up to 20 ft.
+
+## ground.bin
+
+Made with terrain.bin, from the same grids, read by `terrain.GroundGrid`. The average of each 15 arc-second cell in steps of 40 ft, or of
+each 30 arc-second cell in steps of 20 ft in one-degree tiles where that comes to nearly the same.

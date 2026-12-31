@@ -888,6 +888,51 @@ def test_ground_contact_no_effect_while_still_above_field_elevation(db):
     assert not w.paused and w.ground_status == ""
 
 
+def test_ground_contact_uses_the_true_runway_direction(db):
+    """F91: the runway's bearing is magnetic, so half way down the runway counted as beside it."""
+    thr = Point(40.0, -76.0)
+    w, apt = _ground_test_world(db, pos=destination(thr, 79.0, 3000.0 / 6076.115), altitude_ft=490.0)
+    apt.magvar_deg = -11.0
+    w._check_ground_contact()
+    assert w.ground_status == "LANDED"
+
+
+def _hill(height):
+    from types import SimpleNamespace
+    return SimpleNamespace(elevation_ft=lambda p: height)
+
+
+def test_terrain_is_solid_away_from_any_airport(db):
+    w, apt = _ground_test_world(db, pos=Point(41.0, -76.0), altitude_ft=1900.0)
+    w.ground = _hill(1800.0)
+    w._check_ground_contact()
+    assert not w.paused
+    w.sim.altitude = 1790.0
+    w._check_ground_contact()
+    assert w.paused and w.ground_status == "CRASHED" and w.sim.altitude == 1800.0
+
+
+def test_the_terrain_gives_way_to_the_field_elevation_at_a_runway(db):
+    thr = Point(40.0, -76.0)                              # 500 ft; the data says 600
+    w, apt = _ground_test_world(db, pos=thr, altitude_ft=550.0)
+    w.ground = _hill(600.0)
+    assert w._ground_ft(thr)[0] == 500.0
+    assert w._ground_ft(destination(thr, 0.0, 3.0))[0] == 600.0
+    assert 500.0 < w._ground_ft(destination(thr, 0.0, 0.6))[0] < 600.0
+    w._check_ground_contact()
+    assert not w.paused
+
+
+def test_a_takeover_below_the_data_waits_until_clear_of_the_ground(db):
+    w, apt = _ground_test_world(db, pos=Point(41.0, -76.0), altitude_ft=1790.0)
+    w.ground, w._above_ground = _hill(1800.0), False
+    w._check_ground_contact()
+    assert not w.paused
+    for w.sim.altitude in (1810.0, 1795.0):
+        w._check_ground_contact()
+    assert w.ground_status == "CRASHED"
+
+
 def test_ground_contact_no_effect_far_from_any_airport(db):
     w, apt = _ground_test_world(db, pos=Point(41.0, -76.0), altitude_ft=100.0)  # ~60nm away, well below any real field
     w._check_ground_contact()

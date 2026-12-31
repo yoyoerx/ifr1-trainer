@@ -55,8 +55,10 @@ python -m batc                                     # flight planner for BeyondAT
 With the autopilot off, the aircraft follows the GPS flight plan by itself. `N` turns that off so that you steer
 with `←`/`→`; `--manual` starts that way. `A` turns the autopilot on and `F1`-`F6` pick its modes.
 
-**Touching the ground ends the flight.** Within 8 nm of an airport, reaching field elevation freezes the trainer
-and shows **LANDED** (on a runway) or **CRASHED** (anywhere else). Restart it to fly again. This does not apply
+**Touching the ground ends the flight.** The ground is solid everywhere in the US, hills and mountains included: the trainer
+freezes and shows **LANDED** (on a runway) or **CRASHED** (anywhere else). Restart it to fly again. The heights are averages over
+about a quarter mile, so sharp peaks are lower than in reality. Towers and buildings are not solid. A flight that would start
+below the ground starts 1,500 to 2,000 ft above it instead. This does not apply
 while X-Plane is flying the aircraft. When the trainer is flying X-Plane's aircraft, a runway touchdown
 [hands it back to X-Plane](docs/beyondatc.md#flying-x-planes-aircraft).
 

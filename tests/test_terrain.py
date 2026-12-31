@@ -241,3 +241,22 @@ def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
     for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"]):
         assert pages(*argv)[2] == "TERRAIN"
     assert "TERRAIN" not in pages("--layout", "n7153w")
+
+
+def test_ground_data_round_trips_and_blends(tmp_path):
+    n = 120
+    rows = [[25 + (c >= 60) for c in range(n)] for _ in range(n)]            # 100 ft, 120 ft east of 0.5
+    tr.write(tmp_path / "g.bin", {(39, -78): tr.pack_ground(rows)}, tr.GroundGrid.magic)
+    g = tr.GroundGrid(tmp_path / "g.bin")
+    assert g.elevation_ft(Point(39.5, -77.8)) == pytest.approx(100.0)
+    assert g.elevation_ft(Point(39.5, -77.5)) == pytest.approx(110.0)        # half way between the two
+    assert g.elevation_ft(Point(39.999, -77.001)) == pytest.approx(120.0)    # the edge of the data
+    assert g.elevation_ft(Point(45.0, -77.5)) is None
+    assert not tr.TerrainGrid(tmp_path / "g.bin")                            # the other file's reader refuses it
+
+
+def test_the_bundled_ground_matches_known_places():
+    g = tr.GroundGrid()
+    assert g.elevation_ft(Point(39.417, -77.374)) == pytest.approx(290, abs=40)       # Frederick
+    assert g.elevation_ft(Point(46.853, -121.760)) > 13500                             # Mount Rainier
+    assert g.elevation_ft(Point(36.25, -116.83)) < -200                                # Death Valley

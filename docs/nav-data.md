@@ -30,8 +30,9 @@ These alerts cannot be turned off.
 
 ## Land map and terrain
 
-These come with the trainer, in `assets/basemap/`, and do not expire: `land.bin` (water, borders, roads, railroads, towns) and
-`terrain.bin` (the highest ground in each 30 arc-second cell). Their sources are listed in
+These come with the trainer, in `assets/basemap/`, and do not expire: `land.bin` (water, borders, roads, railroads, towns),
+`terrain.bin` (the highest ground in each 30 arc-second cell, for TERRAIN) and `ground.bin` (the average ground, which the aircraft
+can hit). Their sources are listed in
 [PROVENANCE.md](../assets/basemap/PROVENANCE.md). `python -m datasrc.landmap_build` and `python -m datasrc.terrain_build` remake
 them; there is normally no reason to.
 

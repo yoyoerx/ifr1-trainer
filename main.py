@@ -77,6 +77,7 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
 
 from __future__ import annotations
 
+import math
 import argparse
 import os
 import sys
@@ -84,7 +85,8 @@ import threading
 import time
 from dataclasses import replace
 
-from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway
+from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway, \
+    runway_distance_nm
 
 import navdata
 import config as config_mod
@@ -95,17 +97,13 @@ import sim_model as simmod
 import windsaloft
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot
 from radios import RadioStack
-from terrain import Obstacles, TerrainUnit
+from terrain import GroundGrid, Obstacles, TerrainUnit
 import radios as radios_mod
 
 
 TIME_WARP_LEVELS = (1, 5, 10, 20)   # keyboard 1/2/3/4; see _on_key and run()'s sub-tick loop
-# `_check_ground_contact`: how far from an airport its published field
-# elevation is still trusted as "ground level" here. The trainer has no
-# general terrain database (CIFP/NASR carry none - ARCHITECTURE.md sec.5),
-# so ground contact is only ever checked near a known airport; well away
-# from one there's nothing to check against.
-_GROUND_CHECK_NM = 8.0
+_GROUND_CHECK_NM = 8.0           # an airport this close gives the ground level where the terrain data has none
+_RUNWAY_FLAT_NM, _RUNWAY_BLEND_NM = 0.25, 1.0     # see World._ground_ft
 _XP_TAKEOVER_MIN_KT = 50.0       # F12: below this X-Plane is still on the ground
 
 
@@ -422,6 +420,11 @@ class World:
             print(f"approach {apt} {ident}: {n} legs loaded"
                   if n else f"approach {apt} {ident}: not found")
         start, hdg = _initial_position(self.db, self.gns)
+        self.ground = GroundGrid()
+        floor = self._ground_ft(start)[0] or 0.0
+        if cfg.altitude <= floor:
+            cfg.altitude = 500.0 * math.ceil((floor + 1500.0) / 500.0)
+            print(f"note: the ground is at {floor:.0f} ft here, so the flight starts at {cfg.altitude:.0f} ft")
         winds_aloft = cfg.winds_aloft
         # only re-apply a fresher winds-aloft profile automatically (see
         # wx_auto below) when it came from the station cache in the first
@@ -561,6 +564,8 @@ class World:
         # hold what X-Plane was flying; an engaged autopilot re-commands next tick
         self.sim.command(altitude=st.altitude_ft, tas=self.sim.tas, clear_vs=True)
         self._ias_managed = False
+        land = self.ground.elevation_ft(st.pos) if self.ground else None
+        self._above_ground = land is None or st.altitude_ft > land     # X-Plane's ground can be a little lower than the data
         self.xp_drive.engage()
         print("X-Plane drive: the trainer has the aircraft")
 
@@ -742,26 +747,49 @@ class World:
         sp = instr.six_pack(st, self.magvar, self.baro_inhg, self.pressure_inhg)
         return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
 
+    ground = None                             # terrain.GroundGrid, the ground to hit
+    _above_ground = True                      # False from a start or a takeover below the data's ground until clear of it
+
+    def _ground_ft(self, pos) -> tuple[float | None, object, bool]:
+        """The ground below ``pos``, the airport whose runways are close, and whether ``pos`` is on one of them. The terrain
+        data is good to about 50 ft at a runway (F91), so near one the field elevation counts, and it takes over within
+        `_RUNWAY_BLEND_NM`."""
+        land = self.ground.elevation_ft(pos) if self.ground else None
+        best, field, on = _GROUND_CHECK_NM, None, False
+        airports = [a for a in self.db.nearest_airports(pos, 4, max_nm=_GROUND_CHECK_NM) if a.elev_ft is not None]
+        for apt in airports:
+            for rwy in apt.runways.values():
+                if rwy.length_ft:
+                    true = rwy.bearing_deg + apt.magvar_deg
+                    d = runway_distance_nm(rwy.threshold, true, rwy.length_ft, pos)
+                    if d < best:
+                        best, field = d, apt
+                    on = on or (d < 0.1 and point_on_runway(rwy.threshold, true, rwy.length_ft, rwy.width_ft or 100.0, pos))
+        if land is None:
+            field = field or (airports[0] if airports else None)
+            return (None if field is None else float(field.elev_ft)), field, on
+        if field is None or best >= _RUNWAY_BLEND_NM:
+            return land, None, on
+        share = _clamp((best - _RUNWAY_FLAT_NM) / (_RUNWAY_BLEND_NM - _RUNWAY_FLAT_NM), 0.0, 1.0)
+        return field.elev_ft + (land - field.elev_ft) * share, field, on
+
     def _check_ground_contact(self) -> None:
-        """Freeze the sim the instant altitude reaches the ground: LANDED if
-        ownship is on a runway, CRASHED otherwise. Scoped to the built-in
-        flight model only - an X-Plane feed already knows its own terrain
-        and ground state, this trainer's own model has none, so "ground
-        level" is only ever checked near a known airport (its published
-        field elevation is real ground truth there; nothing is known well
-        away from one - see `_GROUND_CHECK_NM`)."""
+        """Freeze the sim the instant altitude reaches the ground: LANDED on a runway, CRASHED anywhere else. Only for the
+        built-in flight model: an X-Plane feed knows its own terrain."""
         st = self.sim.state
-        near = self.db.nearest_airports(st.pos, 1, max_nm=_GROUND_CHECK_NM)
-        if not near:
+        land = self.ground.elevation_ft(st.pos) if self.ground else None
+        if land is not None and st.altitude_ft > land + 3000.0:
+            self._above_ground = True
+            return                               # high up: nothing more to work out
+        ground, apt, on_runway = self._ground_ft(st.pos)
+        if ground is None:
             return
-        apt = near[0]
-        if apt.elev_ft is None or st.altitude_ft > apt.elev_ft:
+        if st.altitude_ft > ground:
+            self._above_ground = True
             return
-        self.sim.altitude = float(apt.elev_ft)   # don't show altitude below the ground that stopped it
-        on_runway = any(
-            point_on_runway(rwy.threshold, rwy.bearing_deg, rwy.length_ft, rwy.width_ft, st.pos)
-            for rwy in apt.runways.values() if rwy.length_ft
-        )
+        if not self._above_ground and not on_runway:
+            return
+        self.sim.altitude = ground               # don't show altitude below the ground that stopped it
         if on_runway and self.driving_xplane and self.feed is not None:
             # the trainer has no ground handling: X-Plane rolls out and taxis
             self.xp_drive.release()
@@ -769,8 +797,8 @@ class World:
             return
         self.ground_status = "LANDED" if on_runway else "CRASHED"
         self.paused = True
-        print(f"{self.ground_status} at {apt.ident} ({st.pos.lat:.4f}, {st.pos.lon:.4f}, "
-              f"{apt.elev_ft} ft) - simulation paused")
+        print(f"{self.ground_status}{f' at {apt.ident}' if apt else ''} ({st.pos.lat:.4f}, {st.pos.lon:.4f}, "
+              f"{ground:.0f} ft) - simulation paused")
 
     def _apply_tunes(self) -> None:
         """A frequency picked on a GNS page (NRST / WPT / NAV/COM: ENT on a highlighted frequency) goes to the STANDBY

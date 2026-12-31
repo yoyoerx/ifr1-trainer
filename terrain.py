@@ -1,13 +1,14 @@
 """Terrain and obstacles for the GNS 430's TERRAIN option: the elevation grid, the colors and the alerts (Pilot's Guide
-sec. 3.5 and 11).
+sec. 3.5 and 11). Also the ground the aircraft can hit (`GroundGrid`), on every panel.
 
 ``assets/basemap/terrain.bin``, made by ``datasrc/terrain_build.py`` from the USGS 100 m elevation grids, holds the highest
-ground in each 30 arc-second cell of the United States. The obstacles come from the FAA's Digital Obstacle File
+ground in each 30 arc-second cell of the United States, and ``ground.bin`` the average ground, finer. The obstacles come from the FAA's Digital Obstacle File
 (``python -m datasrc.faa update --kinds obstacles``). For training only: never use it to stay clear of anything.
 """
 from __future__ import annotations
 
 import csv
+import lzma
 import math
 import struct
 import zlib
@@ -21,6 +22,7 @@ from pathlib import Path
 from navmath import Point, destination, great_circle_nm
 
 PATH = Path(__file__).resolve().parent / "assets" / "basemap" / "terrain.bin"
+GROUND_PATH = PATH.with_name("ground.bin")
 MAGIC = b"TERR1\n"
 CELLS = 120                         # cells along each side of a one-degree tile
 STEP_FT = 20                        # elevations are kept rounded up to this
@@ -52,23 +54,26 @@ def unpack_tile(blob: bytes) -> array:
     return array("H", [v & 0xFFFF for v in accumulate(h << 8 | lo for h, lo in zip(raw[:n], raw[n:]))])
 
 
-def write(path: Path, tiles: dict[tuple[int, int], bytes]) -> None:
+def write(path: Path, tiles: dict[tuple[int, int], bytes], magic: bytes = MAGIC) -> None:
     index, at = [], 0
     for (lat, lon), blob in sorted(tiles.items()):
         index.append(struct.pack("<hhII", lat, lon, at, len(blob)))
         at += len(blob)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(MAGIC + struct.pack("<I", len(index)) + b"".join(index) + b"".join(b for _, b in sorted(tiles.items())))
+    path.write_bytes(magic + struct.pack("<I", len(index)) + b"".join(index) + b"".join(b for _, b in sorted(tiles.items())))
 
 
 class TerrainGrid:
+    magic = MAGIC
+    unpack = staticmethod(unpack_tile)
+
     def __init__(self, path: Path = PATH, keep: int = 40):
         self.path, self.keep = Path(path), keep
         self._index: dict[tuple[int, int], tuple[int, int]] = {}
         self._tiles: OrderedDict[tuple[int, int], array | None] = OrderedDict()
         try:
             with open(self.path, "rb") as f:
-                if f.read(len(MAGIC)) != MAGIC:
+                if f.read(len(self.magic)) != self.magic:
                     return
                 rows = f.read(12 * struct.unpack("<I", f.read(4))[0])
                 base = f.tell()
@@ -92,8 +97,8 @@ class TerrainGrid:
             try:
                 with open(self.path, "rb") as f:
                     f.seek(at)
-                    cells = unpack_tile(f.read(size))
-            except (OSError, zlib.error):
+                    cells = self.unpack(f.read(size))
+            except (OSError, zlib.error, lzma.LZMAError):
                 cells = None
         self._tiles[key] = cells
         while len(self._tiles) > self.keep:
@@ -109,6 +114,64 @@ class TerrainGrid:
             return None
         v = cells[min(CELLS - 1, int((lat - i) * CELLS)) * CELLS + min(CELLS - 1, int((lon - j) * CELLS))]
         return None if v == NO_DATA else BASE_FT + STEP_FT * v
+
+
+# ground.bin: 15 arc-second cells in steps of 40 ft where the ground is rough, else 30 and 20
+GROUND_STEP_FT = {240: 40, 120: 20}
+_LZMA = {"format": lzma.FORMAT_RAW, "filters": [{"id": lzma.FILTER_LZMA2, "preset": 9}]}
+
+
+def pack_ground(rows) -> bytes:
+    """Encode a square list of rows of stored values, south first; each is kept as its step from its western neighbor."""
+    d = [(b - a) & 0xFFFF for row in rows for a, b in zip([0, *row], row)]
+    return lzma.compress(bytes(v >> 8 for v in d) + bytes(v & 255 for v in d), **_LZMA)
+
+
+def unpack_ground(blob: bytes) -> array:
+    raw = lzma.decompress(blob, **_LZMA)
+    size = len(raw) // 2
+    d = [h << 8 | lo for h, lo in zip(raw[:size], raw[size:])]
+    n = math.isqrt(size)
+    out = array("H")
+    for i in range(0, size, n):
+        out.extend(v & 0xFFFF for v in accumulate(d[i:i + n]))
+    return out
+
+
+class GroundGrid(TerrainGrid):
+    """The average height of the ground, for what the aircraft can hit: `TerrainGrid` has only the highest point of a cell,
+    which in the mountains is far above the valley next to it."""
+    magic = b"GRND1\n"
+    unpack = staticmethod(unpack_ground)
+
+    def __init__(self, path: Path = GROUND_PATH, keep: int = 9):
+        super().__init__(path, keep)
+
+    def _cell_ft(self, lat: float, lon: float) -> float | None:
+        i, j = math.floor(lat), math.floor(lon)
+        cells = self.tile(i, j)
+        if cells is None:
+            return None
+        n = math.isqrt(len(cells))
+        v = cells[min(n - 1, int((lat - i) * n)) * n + min(n - 1, int((lon - j) * n))]
+        return None if v == NO_DATA else BASE_FT + GROUND_STEP_FT[n] * v
+
+    def elevation_ft(self, pos) -> float | None:
+        """The ground at ``pos``, blended from the four cells around it; None where there is no data."""
+        cells = self.tile(math.floor(pos.lat), math.floor(pos.lon))
+        if cells is None:
+            return None
+        n = math.isqrt(len(cells))
+        y, x = pos.lat * n - 0.5, pos.lon * n - 0.5
+        r, c = math.floor(y), math.floor(x)
+        total = 0.0
+        for dr, wr in ((0, 1.0 - (y - r)), (1, y - r)):
+            for dc, wc in ((0, 1.0 - (x - c)), (1, x - c)):
+                e = self._cell_ft((r + dr + 0.5) / n, (c + dc + 0.5) / n)
+                if e is None:                                  # at the edge of the data: this cell alone
+                    return self._cell_ft(pos.lat, pos.lon)
+                total += wr * wc * e
+        return total
 
 
 def color_table(alt_ft: float) -> list[int]:
@@ -315,5 +378,5 @@ class TerrainUnit:
     _zoomed = ""
 
 
-__all__ = ["TerrainGrid", "Obstacles", "Obstacle", "Alert", "look_ahead", "color_table", "severity", "pda_floor_ft",
+__all__ = ["TerrainGrid", "GroundGrid", "Obstacles", "Obstacle", "Alert", "look_ahead", "color_table", "severity", "pda_floor_ft",
            "TerrainUnit", "RANGES_NM", "OBSTACLE_RANGE_NM", "CELLS", "NO_DATA", "pack_tile", "unpack_tile", "write"]

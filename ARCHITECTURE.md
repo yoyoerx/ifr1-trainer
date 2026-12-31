@@ -90,7 +90,7 @@ driving X-Plane.
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
 | `landmap.py` | Reads the land map, `assets/basemap/land.bin`: tiles in three levels of detail, loaded as needed. |
-| `terrain.py` | The 430's TERRAIN option: elevation grid, obstacles, colors, look-ahead and too-low alerts (`TerrainUnit`). |
+| `terrain.py` | The 430's TERRAIN option: elevation grid, obstacles, colors, look-ahead and too-low alerts (`TerrainUnit`). Also `GroundGrid`, the ground to hit. |
 | `wmm.py` | World Magnetic Model 2025, for variation and dip at the aircraft. |
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
@@ -115,7 +115,7 @@ driving X-Plane.
 | `datasrc/airac.py` | AIRAC cycle and date math. The only place it lives. |
 | `datasrc/faa.py` | Downloads CIFP, NASR and the optional `artcc`, `airspace` and `obstacles` data, with a manifest. |
 | `datasrc/aff.py`, `datasrc/shp.py` | Parsers for the ARTCC site file and the Class Airspace shapefile. |
-| `datasrc/landmap_build.py`, `datasrc/terrain_build.py` | Make the two files in `assets/basemap/` from USGS and Natural Earth data. Run by hand, need shapely and numpy. |
+| `datasrc/landmap_build.py`, `datasrc/terrain_build.py` | Make the files in `assets/basemap/` from USGS and Natural Earth data. Run by hand, need shapely and numpy. |
 | `datasrc/wx.py` | METAR, TAF and winds aloft. |
 | `datasrc/dtpp.py` | Approach plate index and PDFs. |
 | `faa2xp/` | Installs the FAA cycle into X-Plane 12 (§5.4). |
@@ -149,8 +149,8 @@ driving X-Plane.
 - **`main.py` approaches.** `_auto_vloc` switches the CDI from GPS to VLOC near the FAF once the right station is
   received. It tunes the frequency itself only when nobody is flying (GPS-follow on, autopilot off); otherwise it
   posts a "TUNE VLOC" reminder.
-- **`main.py` ground contact** does not use the terrain grid of `terrain.py`, which is too coarse to land on. Near an airport, its field elevation is the ground
-  (F71). While driving X-Plane, a touchdown on a runway hands the aircraft back.
+- **`main.py` ground contact.** The ground is `terrain.GroundGrid` (averages, not the highest points the TERRAIN alerts use). Within
+  1 nm of a runway it blends into the field elevation, and where there is no data the nearest airport's elevation counts (F71, F91). While driving X-Plane, a touchdown on a runway hands the aircraft back.
 - **`radios.py` reception.** A VOR is limited by its service volume and line of sight, and a localizer to 25 nm and
   35° of the centreline. The locked station has hysteresis. The GNS passes the approach's own ident as a hint,
   because the two ends of a runway can share a frequency; the other end then counts as off the air (F75, F89).

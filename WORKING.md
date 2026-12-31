@@ -64,6 +64,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F91: terrain is solid everywhere in the US, and a landing beyond the first part of a runway no longer counts as a crash.
 - **2026-12-31** — TERRAIN keeps alerting in a dive or a fast low pass near an airport, and the flight log records its alerts.
 - **2026-12-31** — F90: airport frequency pages list ASOS and AWOS.
 - **2026-12-31** — F89: far out on an ILS, the receiver no longer locks onto the localizer of the opposite runway end.

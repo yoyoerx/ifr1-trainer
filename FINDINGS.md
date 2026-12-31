@@ -32,7 +32,7 @@ reuse or renumber them.
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
 | Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90 |
 | `stack` layout | F29-F32, F35, F37, F72 |
-| Winds, ground contact, performance | F37, F39, F68, F71 |
+| Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
 
@@ -1955,6 +1955,22 @@ and the receiver shows nothing until the right one is in range.
 Reported by the user 2026-12-30 for KHGR. The FAA's `FRQ.csv` has them ("HGR ASOS", 126.375), but the loader kept only the uses it
 knew and dropped these. They are now on the Airport Frequency, NAV/COM and nearest pages of every unit, receive only like ATIS (the
 GNS 430 guide, sec. 7.4, lists ATIS, ASOS and AWOS). An airport without a station of its own, such as 2W2, still shows none.
+
+### F91 - Terrain is solid everywhere, and a long landing was a crash
+
+Requested by the user 2026-12-30, after flying into the ground near KTHV. Until now only the elevation of an airport within 8 nm counted (F71),
+so away from airports the aircraft could fly through a mountain.
+
+- **The ground** is `assets/basemap/ground.bin`, the average height of cells of 15 or 30 arc-seconds, blended between cells. The file of the
+  TERRAIN page has the highest point of each cell and would put walls in valleys. Against 2,289 runway thresholds the new one is within
+  about 50 ft for nine in ten. Sharp peaks come out low (Rainier 14,206 ft, Denali 19,385).
+- **Near a runway** the field elevation counts, up to a quarter mile from it, and the terrain takes over by 1 nm.
+- **Starting below the ground** (the default 5,000 ft in the Rockies) raises the start and says so.
+- **The runway test used the magnetic bearing as a true one.** Where the variation is large, touching down past the first part of
+  the runway was off to its side: the middle of 8,948 of 14,835 runways counted as CRASHED. It now uses the true bearing.
+
+Checked with the real data: 191 published approaches at 30 airports, half of them in the mountains (KASE, KEGE, KTEX, KJAC), clear the ground all
+the way at their published altitudes. Obstacles are not solid.
 
 ## Deferred in the first audit
 
