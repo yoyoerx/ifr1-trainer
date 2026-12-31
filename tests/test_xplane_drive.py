@@ -194,7 +194,7 @@ def test_f12_takes_over_where_x_plane_was_and_hands_back(xp):
     assert w.driving_xplane
     assert w.sim.pos == OWN.pos and w.sim.altitude == 3200.0
     own = w.sim.step(0.1)
-    assert own.altitude_ft == pytest.approx(3200.0) and own.tas_kt == pytest.approx(125.0)
+    assert own.altitude_ft == pytest.approx(3200.8, abs=0.1) and own.vs_fpm == pytest.approx(480) and own.tas_kt == pytest.approx(125.0)
     w.paused, w.ground_status = True, "LANDED"
     w.toggle_xplane_drive()
     assert not w.driving_xplane and not w.paused and w.ground_status == ""

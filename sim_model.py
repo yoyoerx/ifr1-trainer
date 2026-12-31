@@ -25,6 +25,8 @@ _MAX_BANK_DEG = 30.0
 _ROLL_DPS_S = 1.0         # how fast the turn rate builds and dies: 3 s to standard rate, about 5 deg of bank a second
 _ROLL_OUT_GAIN = 1.0      # deg/s of turn per deg to go, over the last degree
 _ROLL_STEP_S = 0.1
+_PITCH_FPM_S = 200.0      # how fast the climb builds and dies: 2.5 s to 500 fpm, about 0.1 g and 1 deg of pitch a second
+_LEVEL_OFF_GAIN = 6.0     # fpm per ft to go
 _KT_FPS = 6076.115 / 3600.0
 _G_FPS2 = 32.174
 _ACCEL_KT_S = 2.0
@@ -190,6 +192,15 @@ class SimModel:
         """Start from a turn already under way (taking over from X-Plane)."""
         self._turn_rate = _clamp(float(dps), -2 * _STD_RATE_DEG_S, 2 * _STD_RATE_DEG_S)
 
+    def set_climbing(self, fpm: float) -> None:
+        """The same for a climb or descent already under way."""
+        self._vs_fpm = _clamp(float(fpm), -3000.0, 3000.0)
+
+    @property
+    def level_altitude(self) -> float:
+        """The altitude it levels at if the level-off starts now."""
+        return self.altitude + self._vs_fpm * abs(self._vs_fpm) / (120.0 * _PITCH_FPM_S)
+
     @property
     def level_heading(self) -> float:
         """The heading it comes out on if the roll-out starts now."""
@@ -273,26 +284,25 @@ class SimModel:
         self.tas = max(0.0, self.tas + d)
 
     def _step_altitude(self, dt: float) -> None:
-        self._vs_fpm = 0.0
-        # explicit vertical-speed hold (autopilot VS / GS mode) wins
-        if self.target_vs is not None:
-            self._vs_fpm = _clamp(self.target_vs, -3000.0, 3000.0)
-            self.altitude += self._vs_fpm * dt / 60.0
-            return
-        if self.target_altitude is None:
-            return
-        err_ft = self.target_altitude - self.altitude
-        if abs(err_ft) < 0.5:
-            self.altitude = self.target_altitude
-            self._vs_fpm = 0.0
-            return
-        # ease in over the last ~1000 ft
-        vs = _clamp(err_ft * 6.0, -_MAX_VS_FPM, _MAX_VS_FPM)
-        self._vs_fpm = vs
-        self.altitude += vs * dt / 60.0
-        if (err_ft >= 0) != (self.target_altitude - self.altitude >= 0):
-            self.altitude = self.target_altitude
-            self._vs_fpm = 0.0
+        """Pitch into the climb or descent, hold it, and ease out of it onto the altitude."""
+        n = max(1, math.ceil(dt / _ROLL_STEP_S - 1e-9))
+        h = dt / n
+        for _ in range(n if dt > 0 else 0):
+            err = None
+            if self.target_vs is not None:              # vertical-speed hold (autopilot VS / GS mode) wins
+                want = _clamp(self.target_vs, -3000.0, 3000.0)
+            elif self.target_altitude is None:
+                want = 0.0
+            else:
+                err = self.target_altitude - self.altitude
+                # eases out over the last 170 ft or so, and never faster than the pitch can take out
+                want = math.copysign(min(_MAX_VS_FPM, abs(err) * _LEVEL_OFF_GAIN,
+                                         math.sqrt(120.0 * _PITCH_FPM_S * abs(err))), err)
+            vs = self._vs_fpm + _clamp(want - self._vs_fpm, -_PITCH_FPM_S * h, _PITCH_FPM_S * h)
+            self.altitude += (self._vs_fpm + vs) / 2.0 * h / 60.0
+            self._vs_fpm = vs
+            if err is not None and abs(self.target_altitude - self.altitude) < 0.5 and abs(vs) < 20.0:
+                self.altitude, self._vs_fpm = self.target_altitude, 0.0
 
     def _wind_solve(self, heading: float) -> tuple[float, float]:
         """Ground track & speed for an air vector flown at ``heading``, using

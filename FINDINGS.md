@@ -2105,6 +2105,14 @@ What was left out of the first audit, and its state now. Gaps that are still ope
 | D8 | **VLOC auto-tune** + **GPS→VLOC CDI auto-switch** on an active LOC/ILS approach are **DONE**: `--approach` stages the frequency to VLOC standby (`GpsNav._approach_vloc_freq`); `World._auto_vloc` auto-*activates* it near the FAF only when nobody is at the controls (GPS-follow, autopilot off) — with the AP flying APR/GS (the normal case) the pilot presses SWAP themselves and a one-shot `TUNE VLOC` message reminds them — and always auto-switches the CDI GPS→VLOC once the correct frequency is received. **Morse ident is DONE (2026-09-11)** as a visual blink beside the station ident, and audible since F81. | mostly done | archive/WORKING-2026-09-11.md |
 | D9 | **IFR-1 long-press events** — **DONE (2026-09-11)**: `ifr1.IFR1.poll()` times a held button off the wall clock (the device only pushes a report on a state change, so a sustained hold produces no further frames) and fires `Event.long_press` past `LONG_PRESS_S`; `route_event` binds `CLR`-hold → Default NAV (F8) and COM `SWAP`-hold → 121.5 (F9) directly to the device, with the keyboard `Home`/`F11` kept as a no-hardware fallback. | **DONE** | archive/WORKING-2026-09-11.md |
 
+### F107 - Climbs and descents snapped to their full rate
+
+Requested by the user 2026-12-31, after flying F94. `SimModel` went from level to the full vertical speed, and back, in one frame, and
+the pitch with it. The vertical speed now builds and dies at 200 fpm per second (2.5 s to 500 fpm, about 1 deg of pitch a second at
+110 kt), for every climb: by hand, on the autopilot, and on a glideslope. The level-off at a selected altitude begins early enough to
+stop there. Leveling by hand, or taking the airplane over from X-Plane in a climb, ends a little past the altitude where it began. ALT
+pressed in a climb still holds the altitude at the press, so the airplane goes past it and comes back.
+
 ---
 
 ## Not applicable to this trainer

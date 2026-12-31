@@ -64,6 +64,25 @@ def test_reaches_far_target_heading_at_standard_rate():
     assert sim.state.bank_deg == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("vs", [500.0, -1500.0])
+@pytest.mark.parametrize("dt", [1 / 30, 1.0])
+def test_a_climb_builds_and_dies_instead_of_snapping(vs, dt):
+    sim = SimModel(pos=ORIGIN, heading_deg=0.0, altitude_ft=5000.0, tas_kt=110.0)
+    sim.command(vs=vs)
+    seen = [abs(_run(sim, 1.0, dt).vs_fpm) for _ in range(10)]
+    assert seen[:3] == pytest.approx([200, 400, min(600, abs(vs))]) and seen[-1] == pytest.approx(abs(vs))
+    level = sim.level_altitude
+    sim.command(altitude=level, clear_vs=True)
+    way = 1 if vs > 0 else -1
+    past = 0.0
+    for _ in range(int(60 / dt)):
+        before = sim.state.vs_fpm
+        st = sim.step(dt)
+        assert abs(st.vs_fpm - before) <= 200 * dt + 20
+        past = max(past, way * (st.altitude_ft - level))
+    assert past < 2 and st.altitude_ft == pytest.approx(level, abs=1) and abs(st.vs_fpm) < 10
+
+
 def test_climbs_to_target_altitude_and_levels_off():
     sim = SimModel(pos=ORIGIN, heading_deg=90.0, altitude_ft=3000.0, tas_kt=120.0)
     sim.command(altitude=5000.0)

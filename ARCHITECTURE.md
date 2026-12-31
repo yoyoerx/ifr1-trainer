@@ -90,7 +90,7 @@ driving X-Plane.
 | `ident_audio.py` | Plays the NAV idents `radios.py` keys and the autopilot's alert tone, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
 | `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, and the wet compass (`WetCompass`). Pure. |
-| `sim_model.py` | Point-mass aircraft: turns (rolled into and out of), climb, wind, IAS hold. |
+| `sim_model.py` | Point-mass aircraft: turns and climbs (eased into and out of), wind, IAS hold. |
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
 | `landmap.py` | Reads the land map, `assets/basemap/land.bin`: tiles in three levels of detail, loaded as needed. |

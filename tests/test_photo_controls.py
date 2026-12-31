@@ -408,8 +408,10 @@ def test_vsi_by_hand_and_the_altitude_dial_ends_it(rig, monkeypatch):
     assert not w.ap.engaged and w.sim.altitude == pytest.approx(alt - 500, abs=20)
     roll(c, "vs", 5, monkeypatch)                          # back to zero: level here
     here = w.sim.altitude
-    fly(w, 30)
-    assert w.sim.altitude == pytest.approx(here, abs=1)
+    fly(w, 1)
+    assert -400 < w.sim.state.vs_fpm < -200                # easing out, not snapped level
+    fly(w, 29)
+    assert w.sim.altitude == pytest.approx(here - 10.4, abs=1)
     roll(c, "vs", 5, monkeypatch)
     roll(c, "alt", 1, monkeypatch)
     fly(w, 60)

@@ -564,8 +564,8 @@ class World:
             print("X-Plane drive: the trainer cannot taxi - take off in X-Plane first")
             return
         self._sync_sim_from(st)
-        # hold what X-Plane was flying; an engaged autopilot re-commands next tick
-        self.sim.command(altitude=st.altitude_ft, tas=self.sim.tas, clear_vs=True)
+        # level off from what X-Plane was flying; an engaged autopilot re-commands next tick
+        self.sim.command(altitude=self.sim.level_altitude, tas=self.sim.tas, clear_vs=True)
         self._ias_managed = False
         land = self.ground.elevation_ft(st.pos) if self.ground else None
         self._above_ground = land is None or st.altitude_ft > land     # X-Plane's ground can be a little lower than the data
@@ -592,6 +592,7 @@ class World:
         self.manual_heading = st.heading_deg
         self.hand_turn = None
         self.sim.set_turning(st.turn_rate_dps)
+        self.sim.set_climbing(st.vs_fpm)
         # track the live speed so the set-point does not jump on a feed dropout
         self.ias_target = round(simmod.ias_from_tas(self.sim.tas, self.sim.altitude))
         if self._ias_managed:                  # keep the sim's IAS hold in step
@@ -627,7 +628,7 @@ class World:
         if fpm:
             self.sim.command(vs=fpm)
         else:
-            self.sim.command(altitude=self.sim.altitude, clear_vs=True)
+            self.sim.command(altitude=self.sim.level_altitude, clear_vs=True)
 
     # -- air pressure and the altimeter ------------------------------
     pressure_inhg = instr.STD_INHG            # actual sea-level pressure here

@@ -152,7 +152,8 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   changes the speed, altitude or heading to fly, because the airplane has no control for those.
 - **Vertical speed indicator**: the wheel sets the autopilot's vertical speed, 100 fpm a notch (500 with Shift). If the
   autopilot is steering but not in VS, the first notch engages VS from the rate being flown. With the autopilot off it
-  sets the rate you fly by hand; back to zero, or a new altitude on the altimeter, ends it.
+  sets the rate you fly by hand; back to zero, or a new altitude on the altimeter, ends it. The rate builds and
+  dies at 200 fpm a second, so level off a little before the altitude you want: about 10 ft at 500 fpm, 40 ft at 1000.
 - **Turn coordinator**: click **L** or **R** for a standard-rate (2-minute, 3° a second) turn, and between
   the level mark and the mark below it, on either side, for half that rate. Click the airplane in the middle to level
   the wings. The turn goes on until you stop it, for practicing timed turns. It takes 3 seconds to roll into or out of a

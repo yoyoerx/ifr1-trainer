@@ -21,9 +21,10 @@ into it.
 Built and tested by the test suite, but not yet confirmed in use:
 
 - [ ] GNS 430: compare with the unit in the airplane: the land map, how far out each kind shows, and whether it has TERRAIN
-- [ ] `stack` and `n7153w`: a playtest round of their own
+- [x] `n7153w`: flown by the user, 2026-12-31
+- [ ] `stack`: a playtest round of its own
 - [ ] `--xplane-drive`: a flight with X-Plane 12 itself
-- [ ] NAV Morse idents: listen on real speakers
+- [x] NAV Morse idents: EMI and LRP heard with the right code, 2026-12-31
 - [ ] `faa2xp`: in X-Plane, that the FAA procedures win (HADCI hold at 0G7 should read 7.4° and 3900 ft; the old data
       says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
 - [ ] The autopilot's alert tone and power-up test (`--ap-test`): pitch, timing and the order of the test are guesses to compare with
@@ -53,6 +54,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F107: climbs and descents ease in and out, by hand and on the autopilot.
 - **2026-12-31** — The open items of this file:
   - F95: `Q` tunes the radios and transponder from the keyboard; the `stack` panel sets wind by altitude and takes the mouse wheel.
   - F96: autopilot alert tone, and a power-up test with `--ap-test`.
