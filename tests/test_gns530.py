@@ -795,7 +795,7 @@ def test_wpt_alert_and_turn_anticipation_before_a_turn(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
     g.fpl.activate_leg(3)                              # CHAR -> DELT, turn at DELT? no
     g.fpl.activate_leg(2)                              # BRAVO -> CHAR, then turn to DELT
-    ns = g.update(Point(40.989, -74.0), 0.0, 120.0)    # ~0.65 nm short of CHAR
+    ns = g.update(Point(40.987, -74.0), 0.0, 120.0)    # ~0.78 nm short of CHAR
     assert ns.to_ident == "CHAR"
     assert ns.wpt_alert
     assert ns.turn_anticipation
@@ -1619,7 +1619,7 @@ def test_turn_now_flag_at_the_turn_point(g):
     g.fpl.activate_leg(2)                                   # BRAVO -> CHAR, turn at CHAR
     far = g.update(Point(40.7, -74.0), 0.0, 120.0)          # well before CHAR
     assert far.wpt_alert is False and not far.turn_now
-    near = g.update(Point(40.9915, -74.0), 0.0, 120.0)      # inside turn anticipation
+    near = g.update(Point(40.987, -74.0), 0.0, 120.0)       # just short of the turn
     assert near.turn_now and near.next_dtk is not None
     assert g.fpl.to_wp.ident == "CHAR"                      # not sequenced yet
 

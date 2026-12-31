@@ -43,6 +43,7 @@ __all__ = [
     "turn_radius_nm",
     "standard_rate_turn_radius_nm",
     "turn_anticipation_nm",
+    "standard_rate_lead_nm",
     "hold_entry",
     "point_in_polygon",
     "distance_to_polygon_nm",
@@ -391,6 +392,15 @@ def turn_anticipation_nm(gs_kt: float, course_change_deg: float, bank_deg: float
     if change < 1e-6:
         return 0.0
     return turn_radius_nm(gs_kt, bank_deg) * math.tan(math.radians(change / 2.0))
+
+
+def standard_rate_lead_nm(gs_kt: float, course_change_deg: float, roll_dps_s: float = 1.0) -> float:
+    """The same for a standard-rate turn that is rolled into and out of, the turn
+    rate building at ``roll_dps_s`` (deg/s per second)."""
+    change = abs(norm180(course_change_deg))
+    half_roll_s = min(3.0 / roll_dps_s, math.sqrt(change / roll_dps_s)) / 2.0
+    return (standard_rate_turn_radius_nm(gs_kt) * math.tan(math.radians(change / 2.0))
+            + max(gs_kt, 0.0) / 3600.0 * half_roll_s)
 
 
 # --------------------------------------------------------------------------- #

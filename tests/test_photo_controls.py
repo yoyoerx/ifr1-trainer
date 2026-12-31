@@ -11,6 +11,7 @@ import main as main_mod
 import navdata
 import photo_controls as pc
 import photo_panel as pp
+from navmath import Point
 from render import _FONT_DIR
 from test_render import db  # noqa: F401  (fixture)
 
@@ -439,21 +440,43 @@ def test_turn_coordinator_flies_two_minute_turns(rig):
     h = w.sim.heading
     press(c, "turn:r")
     fly(w, 30)
-    assert not w.gps_follow and (w.sim.heading - h) % 360 == pytest.approx(90, abs=1)
+    assert not w.gps_follow and (w.sim.heading - h) % 360 == pytest.approx(90 - 4.5, abs=1)        # rolling in cost 4.5
     assert w.sim.state.turn_rate_dps == pytest.approx(3)
     fly(w, 150)                                            # goes on past a full circle
     assert w.sim.state.turn_rate_dps == pytest.approx(3)
     press(c, "turn:level")
     h = w.sim.heading
+    fly(w, 1.5)
+    assert 1 < w.sim.state.turn_rate_dps < 2               # rolling out, not snapped level
     fly(w, 10)
-    assert w.sim.heading == pytest.approx(h) and w.sim.state.turn_rate_dps == 0
-    press(c, "turn:l")
-    fly(w, 60)
-    assert (h - w.sim.heading) % 360 == pytest.approx(180, abs=1)
-    w.steer_by(5)                                          # steering ends it, 5 deg right of here
+    assert (w.sim.heading - h) % 360 == pytest.approx(4.5, abs=.5) and w.sim.state.turn_rate_dps == 0
+    assert w.hand_turn is None
     h = w.sim.heading
+    press(c, "turn:l")
+    fly(w, 60)                                             # timed: a minute, then level, is 180 degrees
+    press(c, "turn:level")
     fly(w, 10)
-    assert (w.sim.heading - h) % 360 == pytest.approx(5, abs=.5)
+    assert (h - w.sim.heading) % 360 == pytest.approx(180, abs=1)
+
+
+def test_half_standard_rate_turns(rig):
+    c, w, ui = rig
+    fly(w, 1)
+    for name, way in (("turn:half-r", 1), ("turn:half-l", -1)):
+        h = w.sim.heading
+        press(c, name)
+        fly(w, 60)
+        assert w.sim.state.turn_rate_dps == pytest.approx(1.5 * way)
+        assert "Half standard rate" in c.describe(name)[0]
+        press(c, "turn:level")
+        fly(w, 10)
+        assert (w.sim.heading - h) * way % 360 == pytest.approx(90, abs=1)
+    press(c, "turn:r")
+    fly(w, 10)
+    w.steer_by(5)                                          # steering ends the turn, 5 deg past where it rolls out
+    h = w.sim.heading
+    fly(w, 15)
+    assert (w.sim.heading - h) % 360 == pytest.approx(9.5, abs=.5)
 
 
 def test_turning_by_hand_disconnects_the_autopilot_but_keeps_the_climb(rig, monkeypatch):
@@ -491,3 +514,17 @@ def test_heading_indicator_drifts_until_it_is_reset(rig, monkeypatch):
     p.draw(pygame.Surface((1584, 672)), sixpack=fr.sixpack, nav_head=fr.nav1, radios=w.radios, markers=None,
            baro_inhg=29.92, t=0.0, controls=c)
     assert (seen["dg"] - fr.sixpack.heading_deg) % 360 == pytest.approx(5)
+
+
+def test_a_flight_plan_turn_rolls_out_on_the_next_leg(monkeypatch):
+    d = navdata.NavDatabase(source="test")
+    for ident, lat, lon in (("ALFA", 40.0, -74.0), ("BRAVO", 40.1, -74.0), ("CHAR", 40.1, -73.7)):
+        d.add_waypoint(navdata.Waypoint(ident, Point(lat, lon)))
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: d)
+    w = main_mod.World(main_mod.parse_args(["--no-device", "--plan", "ALFA BRAVO CHAR"]))
+    right = left = 0.0
+    for _ in range(3000):
+        r = w.tick(0.1).own.turn_rate_dps * 0.1
+        right, left = right + max(r, 0.0), left - min(r, 0.0)
+    assert w.gns.fpl.active == 2 and right == pytest.approx(90, abs=3) and left < 2       # no swing past and back
+    assert abs(w.gns.nav.xtk_nm) < 0.05

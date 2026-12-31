@@ -49,6 +49,7 @@ from navmath import (
     intersect_radials,
     norm360,
     reciprocal,
+    standard_rate_lead_nm,
     turn_anticipation_nm,
 )
 from guide_pages import (AUX_ITEMS, AUX_ITEMS_500, KNOB_GROUPS_400, MAP_FIELDS, MAP_FIELDS_500, MAP_RANGES_NM, MAP_SETUP,
@@ -2805,8 +2806,9 @@ class GpsNav(GuidePages):
         # CURRENT leg's own length - an unusually short leg (e.g. two waypoints
         # under a mile apart) must not anticipate a turn before ownship has had
         # any chance to actually get established on the leg in the first place.
-        anticip = min(turn_anticipation_nm(self._gs, course_change), 5.0, leg_len * 0.5) \
-            if nxt else 0.0
+        # The airplane turns at standard rate, wider than 25 deg of bank below about 170 kt.
+        lead = max(turn_anticipation_nm(self._gs, course_change), standard_rate_lead_nm(self._gs, course_change))
+        anticip = min(lead, 5.0, leg_len * 0.5) if nxt else 0.0
         alert_dist = anticip + self._gs / 3600.0 * _WPT_ALERT_SEC
         self._check_steep_turn(bool(nxt), course_change, anticip, dtg, arc is not None,
                                is_dto, to_id)
