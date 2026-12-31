@@ -375,6 +375,74 @@ class Transponder:
         return f"{self.code:04d}"
 
 
+@dataclass
+class KeyTuner:
+    """Dials a frequency or a squawk on the keyboard: digits in, `accept` puts them in the radio.
+    A frequency goes to standby, like the knobs' (swap it in as usual); a squawk is on the air at once."""
+    radios: "RadioStack"
+    which: str = "com1"
+    digits: str = ""
+    open: bool = False
+    bad: bool = False               # what was typed is not a channel of this radio
+
+    ORDER = ("com1", "com2", "nav1", "nav2", "xpdr")
+
+    def cycle(self, step: int = 1) -> None:
+        """Open on the radio used last, or go on to the next one."""
+        if self.open:
+            self.which = self.ORDER[(self.ORDER.index(self.which) + step) % len(self.ORDER)]
+        self.open, self.digits, self.bad = True, "", False
+
+    def close(self) -> None:
+        self.open, self.digits, self.bad = False, "", False
+
+    def type(self, digit: str) -> None:
+        room = 4 if self.which == "xpdr" else 6
+        if len(self.digits) < room and digit.isdigit() and not (self.which == "xpdr" and digit in "89"):
+            self.digits += digit
+        self.bad = False
+
+    def backspace(self) -> None:
+        self.digits, self.bad = self.digits[:-1], False
+
+    def mhz(self) -> float | None:
+        """The channel typed so far, zeros filled in, or None. The third decimal of a COM channel can be left out,
+        as on a radio's display: 121.72 is 121.725."""
+        if len(self.digits) < 3:
+            return None
+        lo, hi, step = (COM_MIN, COM_MAX, COM_STEP_KHZ) if self.which.startswith("com") else (NAV_MIN, NAV_MAX, NAV_STEP_KHZ)
+        khz = int(self.digits.ljust(6, "0"))
+        if len(self.digits) == 5 and khz % step and (khz + 5) % step == 0:
+            khz += 5
+        return khz / 1000.0 if khz % step == 0 and round(lo * 1000) <= khz <= round(hi * 1000) else None
+
+    def accept(self) -> bool:
+        """Enter: tune and close. False leaves the entry open, marked `bad`."""
+        if self.which == "xpdr":
+            self.bad = len(self.digits) != 4
+            if not self.bad:
+                self.radios.xpdr.code = int(self.digits)
+        else:
+            mhz = self.mhz()
+            self.bad = mhz is None
+            if not self.bad:
+                getattr(self.radios, self.which).standby_mhz = mhz
+        if self.bad:
+            return False
+        self.close()
+        return True
+
+    @property
+    def text(self) -> str:
+        """What the top bar shows, e.g. ``COM1 STBY 121.7__``."""
+        if self.which == "xpdr":
+            entry = f"XPDR {self.digits:_<4}"
+        else:
+            d = f"{self.digits:_<6}"
+            entry = f"{self.which.upper()} STBY {d[:3]}.{d[3:]}"
+        return entry + (" ?" if self.bad else "")
+
+
 _VOL_STEP = 0.05
 
 
@@ -433,6 +501,9 @@ class RadioStack:
     nav2: NavReceiver = field(default_factory=lambda: NavReceiver(108.00, 113.20))
     xpdr: Transponder = field(default_factory=Transponder)
     audio: AudioPanel = field(default_factory=AudioPanel)
+
+    def __post_init__(self) -> None:
+        self.keys = KeyTuner(self)              # the keyboard's way to dial these radios
 
     def resolve(self, db, ac_pos: Point, ac_alt_ft: float = 1500.0, *,
                 nav1_prefer_ident: str = "", nav2_prefer_ident: str = "",

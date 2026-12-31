@@ -53,6 +53,7 @@ DEFAULTS: dict[str, object] = {
     "layout": "gps",
     "unit": "530",
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2
+    "ap_test": False,      # the autopilot runs its power-up test when switched on
     "terrain": False,      # the GPS units have the TERRAIN option installed (terrain.py)
     "no_device": False,
     "manual": False,

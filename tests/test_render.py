@@ -1067,6 +1067,7 @@ class _KeyWorld:
     """Just enough of `World` for a GNS key."""
 
     def __init__(self, g):
+        self.radios = RadioStack()
         self.gns, self.gns2 = g, None
 
 
@@ -1973,6 +1974,58 @@ def test_stack_click_adjusts_wind_and_time_warp(db):
     assert w.sim.wind_kt == wind0 + 5
     main_mod._on_stack_click(_click(*r._stack_hit["warp:10"].center), w, ui, r)
     assert ui["time_warp"] == 10
+
+
+def test_stack_edits_the_wind_at_one_altitude(db):
+    from render import STACK_W, STACK_H
+    w, r = _bare_world(db), Renderer(pygame.Surface((STACK_W, STACK_H)))
+    ui = {"layout": "stack", "stack_tab": "SETTINGS", "time_warp": 1}
+    w.sim.set_wind(270, 10)
+
+    def click(name):
+        sc = _stack_scene(w, db, stack_tab="SETTINGS")
+        sc.wind_aloft, sc.wind_level = w.sim.winds_aloft, ui.get("wind_level")
+        r.draw(sc)
+        main_mod._on_stack_click(_click(*r._stack_hit[name].center), w, ui, r)
+
+    click("wind_level:+")
+    click("wind_level:+")
+    click("wind_kt:+")
+    click("wind_dir:+")
+    p = w.sim.winds_aloft
+    assert ui["wind_level"] == 6000 and p.wind_at(6000) == (280, 15) and p.wind_at(3000) == p.wind_at(9000) == (270, 10)
+    assert w.winds_by_hand
+    for _ in range(3):
+        click("wind_level:-")
+    click("wind_kt:+")                                     # at all altitudes: one wind again
+    assert ui["wind_level"] is None and w.sim.winds_aloft is None
+
+
+def test_the_wheel_turns_the_stack_set_points(db):
+    from render import STACK_W, STACK_H
+    w, r = _bare_world(db), Renderer(pygame.Surface((STACK_W, STACK_H)))
+    r.draw(_stack_scene(w, db))
+    hdg, alt = w.ap.heading_bug, w.ap.alt_preselect
+    main_mod._on_stack_wheel(r._stack_wheel["hdg"].center, 2, w, r)
+    main_mod._on_stack_wheel(r._stack_wheel["alt"].center, -1, w, r)
+    main_mod._on_stack_wheel((1, 1), 5, w, r)
+    assert w.ap.heading_bug == (hdg + 10) % 360 and w.ap.alt_preselect == alt - 100
+
+
+def test_q_dials_a_radio_before_the_digits_reach_the_time_warp(db):
+    w = _bare_world(db)
+    ui = {"layout": "steam", "running": True, "time_warp": 1, "map_range": 20.0}
+
+    def press(*keys):
+        for k in keys:
+            main_mod._on_key(pygame.event.Event(pygame.KEYDOWN, key=k, mod=0), w, ui)
+
+    press(pygame.K_q, pygame.K_1, pygame.K_2, pygame.K_KP1, pygame.K_PERIOD, pygame.K_9, pygame.K_RETURN)
+    assert w.radios.com1.standby_mhz == 121.9 and ui["time_warp"] == 1
+    press(pygame.K_q, pygame.K_RIGHT, pygame.K_4, pygame.K_ESCAPE)
+    assert ui["running"] and not w.radios.keys.open
+    press(pygame.K_2)
+    assert ui["time_warp"] == 5
 
 
 def _two_airport_world():

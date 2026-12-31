@@ -685,7 +685,7 @@ def test_ap_key_disconnects_to_a_flashing_rdy_then_master_off_then_on():
     assert ap.engaged and ap.lateral is Lat.RDY and ap.vertical is Vert.OFF
     assert "RDY" in ap.flashing
     for _ in range(5):
-        ap.update(Nav(), Own(), 0.0)
+        ap.tick(1.0)
     assert ap.ready and "RDY" not in ap.flashing        # steady RDY after 5 s
     ap.press_ap()
     assert not ap.engaged
@@ -757,3 +757,49 @@ def test_fail_shows_with_a_nav_flag_or_gpss_with_no_course():
     gp = Autopilot(); gp.press_nav(); gp.press_nav()
     gp.update(Nav(cdi_source="GPS", dtk=None), Own(), 0.0)
     assert gp.fail and {"NAV", "GPSS"} <= gp.flashing
+
+
+# -- alerts and the power-up test (F95) ------------------------------------------
+def test_the_ready_light_stops_flashing_and_the_alert_stops_after_five_seconds():
+    ap = Autopilot()
+    ap.press_hdg()
+    ap.press_ap()
+    assert "RDY" in ap.flashing and ap.alert
+    ap.tick(4.9)
+    assert ap.alert
+    ap.tick(0.2)
+    assert ap.ready and "RDY" not in ap.flashing and not ap.alert
+
+
+def test_trim_sounds_until_it_flashes():
+    ap = Autopilot()
+    seen = []
+    for _ in range(9):
+        ap._track_trim(500.0, 1.0)
+        seen.append((ap.trim, ap.alert, ap.trim_flash))
+    assert seen[1] == (0, False, False)
+    assert seen[2] == seen[5] == (1, True, False)
+    assert seen[6] == seen[8] == (1, False, True)
+
+
+def test_the_power_up_test_comes_before_ready():
+    ap = Autopilot(power_up_test=True)
+    ap.press_ap()
+    assert ap.testing == "ALL" and not ap.engaged and ap.led_bitmask() == 0x3F
+    ap.press_hdg()                                          # nothing engages during the test
+    ap.tick(13.0)
+    assert ap.testing == "REVISION" and not ap.roll_engaged
+    ap.tick(7.0)
+    assert ap.testing == "BLANK"
+    ap.tick(10.0)
+    assert ap.ready and not ap.testing
+    ap.press_hdg()
+    assert ap.roll_engaged
+
+
+def test_switching_off_ends_the_power_up_test():
+    ap = Autopilot(power_up_test=True)
+    ap.press_ap()
+    ap.press_ap()
+    ap.tick(60.0)
+    assert not ap.engaged and not ap.testing

@@ -11,6 +11,7 @@ from navmath import Point, destination, initial_bearing, norm360, reciprocal  # 
 from navdata.model import Airport, NavDatabase, Runway, VhfNavaid  # noqa: E402
 from radios import (  # noqa: E402
     ComRadio,
+    KeyTuner,
     NavReceiver,
     RadioStack,
     Transponder,
@@ -556,3 +557,47 @@ def test_nav_audio_selection_volume_and_ident_tone():
     assert a.ident_level("nav2") == .5
     a.turn_volume("nav2", -20)
     assert a.ident_level("nav2") == 0.0
+
+
+# --------------------------------------------------------------------------- #
+# the keyboard's frequency entry (F94)
+# --------------------------------------------------------------------------- #
+def _dial(which, digits):
+    r = RadioStack()
+    t = KeyTuner(r, which=which, open=True)
+    for d in digits:
+        t.type(d)
+    return r, t
+
+
+@pytest.mark.parametrize("which, digits, mhz", [
+    ("com1", "1219", 121.9), ("com2", "12172", 121.725), ("com1", "121725", 121.725), ("com1", "118", 118.0),
+    ("nav1", "1103", 110.3), ("nav2", "11035", 110.35)])
+def test_a_typed_frequency_goes_to_standby(which, digits, mhz):
+    r, t = _dial(which, digits)
+    active = getattr(r, which).active_mhz
+    assert t.accept() and not t.open
+    assert (getattr(r, which).standby_mhz, getattr(r, which).active_mhz) == (mhz, active)
+
+
+@pytest.mark.parametrize("which, digits", [("com1", "12"), ("com1", "137"), ("com1", "121730"), ("nav1", "1219"),
+                                           ("nav1", "11033"), ("xpdr", "120")])
+def test_a_wrong_entry_stays_open_and_says_so(which, digits):
+    r, t = _dial(which, digits)
+    before = (r.com1.standby_mhz, r.nav1.standby_mhz, r.xpdr.code)
+    assert not t.accept() and t.open and t.text.endswith("?")
+    assert before == (r.com1.standby_mhz, r.nav1.standby_mhz, r.xpdr.code)
+
+
+def test_a_squawk_takes_four_octal_digits():
+    r, t = _dial("xpdr", "49271")
+    assert t.text == "XPDR 4271"                            # there is no 9 on a transponder
+    assert t.accept() and r.xpdr.squawk == "4271"
+
+
+def test_the_entry_shows_what_is_typed():
+    _, t = _dial("com1", "1217")
+    assert t.text == "COM1 STBY 121.7__"
+    t.backspace()
+    t.cycle()
+    assert t.text == "COM2 STBY ___.___"

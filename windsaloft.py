@@ -111,6 +111,11 @@ class WindsAloftProfile:
         t = self.temp_at(alt_ft)
         return None if t is None else t - isa_temp_c(alt_ft)
 
+    def with_level(self, alt_ft: float, from_deg: float, kt: float) -> "WindsAloftProfile":
+        """The same profile with the wind at one altitude changed (or that level added)."""
+        rest = tuple(w for w in self.levels if w.alt_ft != alt_ft)
+        return WindsAloftProfile(rest + (WindLevel(alt_ft, norm360(from_deg), max(0.0, float(kt)), self.temp_at(alt_ft)),))
+
     @classmethod
     def uniform(cls, from_deg: float, kt: float, temp_c: float | None = None) -> "WindsAloftProfile":
         """A degenerate one-level profile - the old single DIR/SPD behaviour."""
@@ -125,6 +130,9 @@ class WindsAloftProfile:
         out = [WindLevel(float(alt), norm360(d), float(k), t)
                for alt, d, k, t in levels if d is not None and k is not None]
         return cls(tuple(out)) if out else None
+
+
+FD_LEVELS_FT = (3000.0, 6000.0, 9000.0, 12000.0, 18000.0, 24000.0)      # a printed forecast's lower altitudes
 
 
 _ENTRY_RE = re.compile(

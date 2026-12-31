@@ -59,6 +59,8 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     o O           NAV1 OBS -/+              k p   NAV2 OBS -/+
                   (also sets the GPS's OBS course when CDI source=GPS and
                    OBS mode is on - see the NAV1 shift note above)
+    Q             dial a radio: digits, ENTER puts it in standby; Q again or
+                   left/right: COM1 COM2 NAV1 NAV2 XPDR (see _tuner_key)
     E             hear COM2 on/off (Shift+E: COM1)
     T             transmit on COM1/COM2
     I J           COM1 / COM2 volume up (with Shift: down)
@@ -140,6 +142,7 @@ class Config:
         self.unit = str(c["unit"])
         self.dual = bool(c.get("dual", False))
         self.terrain = bool(c.get("terrain", False))
+        self.ap_test = bool(c.get("ap_test", False))
         self.headless = bool(c["headless"])
         self.flight_log = bool(c.get("flight_log", True))
         self.time_warp = int(c.get("time_warp", 1)) if int(c.get("time_warp", 1)) in TIME_WARP_LEVELS else 1
@@ -209,6 +212,8 @@ def parse_args(argv=None) -> Config:
                    help="run a second GNS unit (the other of 530/430) as FMS2, e.g. a real "
                         "530/430 stack: --unit 530 --dual puts a 530 on FMS1, a 430 on FMS2. "
                         "Implies --layout dual unless --layout is also given.")
+    p.add_argument("--ap-test", dest="ap_test", action="store_true", default=S,
+                   help="the autopilot runs its power-up test (30 s) each time it is switched on, as the real one does")
     p.add_argument("--terrain", action="store_true", default=S,
                    help="the GPS units have the TERRAIN option: its page, colors and alerts (not every unit has it)")
     p.add_argument("--no-device", dest="no_device", action="store_true", default=S)
@@ -446,7 +451,7 @@ class World:
             self.radios.nav1.standby_mhz = self.gns.approach_freq
             print(f"VLOC standby -> {self.gns.approach_freq:07.3f} "
                   f"({self.gns.approach_ref or 'approach'})")
-        self.ap = Autopilot()
+        self.ap = Autopilot(power_up_test=getattr(cfg, "ap_test", False))
         self.ap.alt_preselect = cfg.altitude
         self.ap.heading_bug = round(hdg)
         self.magvar = _local_magvar(self.db, start)
@@ -527,7 +532,7 @@ class World:
         `SimModel.winds_aloft` is a single attribute set, safe enough under
         the GIL for a hobby trainer with no other writer of that field."""
         profile = _load_cached_winds_aloft(self._wx_station)
-        if profile is not None:
+        if profile is not None and not self.winds_by_hand:
             self.sim.set_winds_aloft(profile)
 
     @property
@@ -654,6 +659,7 @@ class World:
 
     def tick(self, dt: float) -> Frame:
         self.t += dt
+        self.ap.tick(dt)
         if self.ident_timer > 0.0:
             self.ident_timer = max(0.0, self.ident_timer - dt)
             self.radios.xpdr.identing = self.ident_timer > 0.0
@@ -752,6 +758,7 @@ class World:
         sp = instr.six_pack(st, self.magvar, self.baro_inhg, self.pressure_inhg)
         return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
 
+    winds_by_hand = False                     # changed in SETTINGS: a new forecast no longer replaces them
     ground = None                             # terrain.GroundGrid, the ground to hit
     _above_ground = True                      # False from a start or a takeover below the data's ground until clear of it
 
@@ -1249,13 +1256,14 @@ def run(cfg: Config) -> int:
           "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
           "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
     photo = _photo_controls(w, ui, keep_hours=ui["photo_panel"] and not cfg.headless)
-    ident_audio = None
+    ident_audio = ap_audio = None
     if not cfg.headless:
         try:
-            from ident_audio import IdentAudio
+            from ident_audio import AlertAudio, IdentAudio
             ident_audio = IdentAudio.open()
+            ap_audio = AlertAudio(pygame.mixer)
         except Exception as exc:               # noqa: BLE001 - sound is optional
-            print(f"no sound for the NAV idents ({exc})")
+            print(f"no sound for the NAV idents and the autopilot alert ({exc})")
     t0 = time.monotonic()
     frames = 0
     nearby: list = []
@@ -1283,6 +1291,8 @@ def run(cfg: Config) -> int:
                 _on_key(e, w, ui)
             elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "stack":
                 _on_stack_click(e, w, ui, renderer)
+            elif e.type == pygame.MOUSEWHEEL and ui["layout"] == "stack":
+                _on_stack_wheel(pygame.mouse.get_pos(), e.y, w, renderer)
             elif ui["layout"] == "n7153w":
                 photo.handle(e)
 
@@ -1319,6 +1329,8 @@ def run(cfg: Config) -> int:
         now = time.monotonic() - t0            # real time: warp must not speed up the Morse
         if ident_audio is not None:
             ident_audio.update(now, w.radios)
+        if ap_audio is not None:
+            ap_audio.update(w.ap.alert and not w.paused)
 
         if flight_log is not None:
             flight_log.sample(w, fr)
@@ -1361,6 +1373,8 @@ def run(cfg: Config) -> int:
         # free via its physical FMS1/FMS2 selector position - see `mname`).
         if ui.get("kbd_fms2") and w.gns2 is not None and not shift_hint:
             shift_hint = "KBD FMS2"
+        if w.radios.keys.open:
+            shift_hint = w.radios.keys.text
         renderer.draw(Scene(
             own=fr.own, nav=fr.nav, panel=fr.panel, gns=w.gns, db=w.db, magvar=w.magvar,
             variant=w.gns.variant,
@@ -1373,7 +1387,7 @@ def run(cfg: Config) -> int:
             ias_target=w.ias_target, ias_managed=w._ias_managed, t=w.t, ident_t=now,
             time_warp=warp, gns2=w.gns2,
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
-            wind_aloft=w.sim.winds_aloft is not None,
+            wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
             ground_status=w.ground_status, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
@@ -1385,6 +1399,8 @@ def run(cfg: Config) -> int:
 
     if ident_audio is not None:
         ident_audio.close()
+    if ap_audio is not None:
+        ap_audio.close()
     photo.save_hours()
     if device is not None:
         device.close()
@@ -1588,6 +1604,43 @@ def _turn_nav1_obs(w: World, delta: float) -> None:
     _sync_gps_obs_from_nav1(w)
 
 
+def _wind_levels(w: World) -> tuple[float, ...]:
+    """The altitudes the winds-aloft editor offers: the profile's own, or a forecast's usual ones."""
+    p = w.sim.winds_aloft
+    return tuple(lv.alt_ft for lv in p.levels) if p is not None and len(p.levels) > 1 else windsaloft.FD_LEVELS_FT
+
+
+def _edit_wind(w: World, level: float | None, key: str) -> None:
+    """SETTINGS wind +/-: at one altitude, or (level None) the same wind at every altitude."""
+    w.winds_by_hand = True
+    if level is None:
+        w.sim.set_wind(*_stepped_wind(*w.sim.current_wind(), key))
+        return
+    p = w.sim.winds_aloft
+    if p is None or len(p.levels) < 2:                     # start from today's one wind at each level
+        now = w.sim.current_wind()
+        p = windsaloft.WindsAloftProfile(tuple(windsaloft.WindLevel(a, *now) for a in windsaloft.FD_LEVELS_FT))
+    w.sim.set_winds_aloft(p.with_level(level, *_stepped_wind(*p.wind_at(level), key)))
+
+
+def _turn_set_point(w: World, key: str, steps: int) -> None:
+    """The `stack` panel's HDG, IAS and ALT set points, by button or wheel."""
+    if key == "hdg":
+        w.ap.turn_heading_bug(5 * steps)
+    elif key == "ias":
+        w.set_ias_target(w.ias_target + _IAS_STEP_KT * steps)
+    elif key == "alt":
+        w.ap.set_preselect(max(0.0, w.ap.alt_preselect + 100.0 * steps))
+
+
+def _on_stack_wheel(pos, notches: int, w: World, renderer) -> None:
+    """The mouse wheel over a set point turns it, one button step a notch."""
+    for name, rect in renderer._stack_wheel.items():
+        if rect.collidepoint(pos):
+            _turn_set_point(w, name, notches)
+            return
+
+
 def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
     """MOUSEBUTTONDOWN routing for the `stack` layout - the only layout with
     any mouse surface. `Renderer._stack_layout` rebuilds `renderer._stack_hit`
@@ -1603,20 +1656,16 @@ def _on_stack_click(e, w: World, ui: dict, renderer) -> None:
             ui["stack_tab"] = name.split(":", 1)[1]
         elif name.startswith("warp:"):
             ui["time_warp"] = int(name.split(":", 1)[1])
+        elif name.startswith("wind_level:"):
+            step = 1 if name.endswith("+") else -1
+            levels = [None, *_wind_levels(w)]
+            at = levels.index(ui.get("wind_level")) if ui.get("wind_level") in levels else 0
+            ui["wind_level"] = levels[max(0, min(len(levels) - 1, at + step))]
         elif name.startswith("wind_"):
-            w.sim.set_wind(*_stepped_wind(*w.sim.current_wind(), name))
-        elif name == "bug:hdg:+":
-            w.ap.turn_heading_bug(5)
-        elif name == "bug:hdg:-":
-            w.ap.turn_heading_bug(-5)
-        elif name == "bug:ias:+":
-            w.set_ias_target(w.ias_target + _IAS_STEP_KT)
-        elif name == "bug:ias:-":
-            w.set_ias_target(w.ias_target - _IAS_STEP_KT)
-        elif name == "bug:alt:+":
-            w.ap.set_preselect(w.ap.alt_preselect + 100.0)
-        elif name == "bug:alt:-":
-            w.ap.set_preselect(w.ap.alt_preselect - 100.0)
+            _edit_wind(w, ui.get("wind_level"), name)
+        elif name.startswith("bug:"):
+            _, key, sign = name.split(":")
+            _turn_set_point(w, key, 1 if sign == "+" else -1)
         elif name.startswith("wx:airport:"):
             i = int(name.rsplit(":", 1)[1])
             idents = w.gns.wx_station_idents()
@@ -1711,6 +1760,32 @@ def _native_key(k, g) -> bool:
     return True
 
 
+def _tuner_key(e, tuner) -> bool:
+    """Q opens the frequency entry, which then takes the digits and the keys that finish it. False = not its key."""
+    import pygame
+    k = e.key
+    if k == pygame.K_q:
+        tuner.cycle(-1 if e.mod & pygame.KMOD_SHIFT else 1)
+        return True
+    if not tuner.open:
+        return False
+    if pygame.K_0 <= k <= pygame.K_9:
+        tuner.type(str(k - pygame.K_0))
+    elif pygame.K_KP1 <= k <= pygame.K_KP0:               # KP1..KP9, then KP0
+        tuner.type(str((k - pygame.K_KP1 + 1) % 10))
+    elif k in (pygame.K_RETURN, pygame.K_KP_ENTER):
+        tuner.accept()
+    elif k == pygame.K_BACKSPACE:
+        tuner.backspace()
+    elif k == pygame.K_ESCAPE:
+        tuner.close()
+    elif k in (pygame.K_LEFT, pygame.K_RIGHT):
+        tuner.cycle(-1 if k == pygame.K_LEFT else 1)
+    else:                                                 # the point between MHz and kHz is optional
+        return k in (pygame.K_PERIOD, pygame.K_KP_PERIOD, pygame.K_COMMA)
+    return True
+
+
 def _on_key(e, w: World, ui: dict) -> None:
     import pygame
     from ifr1 import Event, Mode
@@ -1725,6 +1800,8 @@ def _on_key(e, w: World, ui: dict) -> None:
     # `handle_event` requires be "some FMS mode"; it does not mean unit 1
     # specifically - `g` is what actually selects the unit (see
     # gpsnav.GpsNav.handle_event, which only checks FMS-vs-not).
+    if _tuner_key(e, w.radios.keys):
+        return
     if k == pygame.K_u and w.gns2 is not None:
         ui["kbd_fms2"] = not ui.get("kbd_fms2", False)
         return

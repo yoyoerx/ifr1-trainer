@@ -266,7 +266,8 @@ class Scene:
     stack_tab: str = "WX"             # which left-column tab is showing
     wind_from_deg: float = 0.0        # World.wind_from, for the SETTINGS tab
     wind_kt: float = 0.0              # World.wind_kt, for the SETTINGS tab
-    wind_aloft: bool = False          # wind shown is from a winds-aloft profile
+    wind_aloft: object = None         # the windsaloft profile, or None for one wind everywhere
+    wind_level: float | None = None   # the altitude whose wind SETTINGS edits, None = all
     plate_filter: str = "ALL"         # PLATE tab: "ALL" or one chart_code (IAP/DP/STAR/...)
 
     # -- N7153W photo panel (layout="n7153w") --
@@ -299,6 +300,7 @@ class Renderer:
         # after `draw()` to route a click (tab / AP-bug +- / etc.) back into
         # `ui`/`w`. Not populated by any other layout.
         self._stack_hit: dict[str, pygame.Rect] = {}
+        self._stack_wheel: dict[str, pygame.Rect] = {}       # where the mouse wheel turns a set point
         self._fronts: dict = {}                # the drawn fronts, by unit and size
         self._screens: dict = {}               # gns430_screen.Screen430 / gns530_screen.Screen530, made when first drawn
         # PLATE tab: rasterized approach-plate pages, keyed by pdf path ->
@@ -662,10 +664,15 @@ class Renderer:
         of these going forward. Not the GNS's own CDI/Alarms Setup page,
         which stays on the GNS (AUX>Setup) where it already works."""
         y = rect.y
-        self._t("WIND (winds aloft at current altitude; +/- sets a uniform wind)"
-                if sc.wind_aloft else "WIND", rect.x, y, font=self.f_sm, color=DIM)
+        level, profile = sc.wind_level, sc.wind_aloft
+        self._t("WIND", rect.x, y, font=self.f_sm, color=DIM)
         y += 16
-        dir_txt, spd_txt = wind_readout(sc.wind_from_deg, sc.wind_kt)
+        row = pygame.Rect(rect.x, y, rect.w, 22)
+        self._t("AT " + ("ALL ALTITUDES" if level is None else f"{level:.0f} FT"), row.x, row.y, font=self.f_md, color=TEXT)
+        self._stack_step_buttons(row, "wind_level", y)
+        y += 26
+        wind = (sc.wind_from_deg, sc.wind_kt) if level is None or not profile else profile.wind_at(level)
+        dir_txt, spd_txt = wind_readout(*wind)
         row = pygame.Rect(rect.x, y, rect.w, 22)
         self._t(f"FROM {dir_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_dir", y)
@@ -673,7 +680,16 @@ class Renderer:
         row = pygame.Rect(rect.x, y, rect.w, 22)
         self._t(f"SPEED {spd_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_kt", y)
-        y += 34
+        y += 26
+        if profile and len(profile.levels) > 1:            # ALL shows the wind here, and +/- makes it the only one
+            x = rect.x
+            for lv in profile.levels:
+                cell = f"{lv.alt_ft / 1000:g}: {lv.from_deg:03.0f}/{lv.kt:.0f}"
+                if x > rect.x and x + self.f_sm.size(cell)[0] > rect.right:
+                    x, y = rect.x, y + 15
+                x = self._t(cell, x, y, font=self.f_sm, color=GPS_GREEN if lv.alt_ft == level else DIM).right + 12
+            y += 15
+        y += 8
 
         self._t("TIME WARP", rect.x, y, font=self.f_sm, color=DIM)
         y += 16
@@ -759,6 +775,7 @@ class Renderer:
                 pygame.draw.rect(self.surf, EDGE, rct, width=1, border_radius=4)
                 self._t(txt, rct.centerx, rct.y + 2, font=self.f_sm, color=TEXT, center=True)
                 self._stack_hit[sign] = rct
+            self._stack_wheel[key] = br
 
     # -- steam-gauge layout ------------------------------------------
     def _steam_layout(self, sc: Scene) -> None:
@@ -799,7 +816,7 @@ class Renderer:
         draw_radio_strip(self.surf, rad_rect, sc.radios, sc.gns, self,
                          selector_mode=getattr(sc, "selector_mode", ""),
                          shift_mode=(getattr(sc, "selector_mode", "")
-                                     if getattr(sc, "shift_hint", "") else ""),
+                                     if getattr(sc, "shift_hint", "").startswith("SHIFT") else ""),
                          t=ident_t)
 
         ap_rect = pygame.Rect(8, rad_rect.bottom + gap, WIN_W - 16, ap_h)
@@ -2879,7 +2896,9 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     y = ap_rect.y + 8
 
     # RDY lamp (it flashes for 5 s after a disconnect, POH sec.3.7)
-    ready = getattr(ap, "ready", False)
+    test = getattr(ap, "testing", "")
+    every = test == "ALL"                # the power-up test lights them all
+    ready = every or getattr(ap, "ready", False)
     if "RDY" in getattr(ap, "flashing", ()) and int(pygame.time.get_ticks() / 400) % 2 == 1:
         ready = False
     r._t("S-TEC 55X", ap_rect.x + 10, y, font=r.f_sm, color=DIM)
@@ -2899,6 +2918,7 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     def key(text, lit, armed):
         if text in flashing and blink_off:
             lit = armed = False
+        lit = lit or every
         c = GPS_GREEN if lit else (AMBER if armed else (36, 40, 46))
         box = pygame.Rect(bx[0], y + 4, 40, 26)
         pygame.draw.rect(surf, (24, 27, 32), box, border_radius=4)
@@ -2935,7 +2955,9 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     r.lcd(f"{getattr(ap, 'vs_target', 0):.0f}", vcol, vy, big=True,
           color=GPS_GREEN if vert in ("VS", "GS") else DIM, right=True)
 
-    ann = []
+    ann = [(t, col) for t, col in (("GPSS", CYAN), ("GS", GPS_GREEN), ("FAIL", RED), ("TRIM UP DN", AMBER)) if every]
+    if test == "REVISION":
+        ann.append(("SOFTWARE REV 05", GPS_GREEN))
     if getattr(ap, "gpss", False) and lat in ("NAV", "APR"):
         ann.append(("GPSS", CYAN))
     gs_blink = "GS" in flashing
