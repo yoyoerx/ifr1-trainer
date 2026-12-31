@@ -17,7 +17,7 @@ from gns430 import Gns430  # noqa: E402
 from gns530 import Gns530, Gns530W  # noqa: E402
 from gns530_font import FONTS  # noqa: E402
 from gns530_screen import Screen530  # noqa: E402
-from guide_pages import (AUX_ITEMS_500, MAP_FIELDS_500, MAP_SETUP, MAP_SETUP_500, NAV_FIELDS_500,  # noqa: E402
+from guide_pages import (AUX_ITEMS_500W, MAP_FIELDS_500, MAP_SETUP, MAP_SETUP_500, NAV_FIELDS_500,  # noqa: E402
                          PAGES_400, PAGES_500, with_terrain)
 from navdata.model import Airspace  # noqa: E402
 from navmath import destination  # noqa: E402
@@ -136,8 +136,10 @@ def test_every_glyph_is_as_tall_as_its_font():
             assert len({len(r) for r in rows}) == 1, (name, ch)
 
 
-@pytest.mark.parametrize("page", [p for pages in with_terrain(PAGES_500).values() for p in pages])
+@pytest.mark.parametrize("page", [p for pages in with_terrain(PAGES_500).values() for p in pages] + ["Setup 1", "Setup 2"])
 def test_every_page_draws_at_320_by_234_with_and_without_the_cursor(g, screen, page):
+    if not any(page in pages for pages in g.cursor.pages.values()):
+        pytest.skip("a page of the other unit")
     to(g, page)
     assert screen(g).get_size() == (320, 234)
     key(g, "MNU")
@@ -182,9 +184,12 @@ def test_every_window_draws_over_its_page(g, screen):
     screen(g)
 
 
-@pytest.mark.parametrize("item", [n for items in AUX_ITEMS_500.values() for n, there in items if there])
+@pytest.mark.parametrize("item", [n for items in AUX_ITEMS_500W.values() for n, there in items if there])
 def test_every_aux_page_draws(g, screen, item):
-    to(g, next(p for p, items in AUX_ITEMS_500.items() if (item, True) in items))
+    page = next((p for p, items in g.variant.aux_items.items() if (item, True) in items), None)
+    if page is None:
+        pytest.skip("a page of the 530W")
+    to(g, page)
     g.aux_open = item
     screen(g)
     key(g, "CLR")
@@ -221,3 +226,22 @@ def test_the_maps_draw_at_every_range(g, screen):
 def test_the_screen_fits_the_cutout_of_the_drawn_front():
     from gns530_bezel import SCREEN
     assert Gns530.VARIANT.screen_frac == pytest.approx(SCREEN, abs=1e-3)
+
+
+def test_the_530w_words_its_turn_alerts_as_its_own_guide_does(db):                         # noqa: F811
+    from types import SimpleNamespace as NS
+    scr = Screen530()
+
+    def says(unit, **nav):
+        base = dict(wpt_alert=True, turn_now=False, next_dtk=100.0, turn_deg=40.0, turn_in_s=9.2)
+        return scr._alert(NS(gns=unit(db), nav=NS(**{**base, **nav}), magvar=-10.0))
+    assert says(Gns530) == "NEXT DTK 110°" and says(Gns530W) == "Right to 110° in 9 sec"
+    assert says(Gns530W, turn_deg=-40.0, turn_in_s=0.4) == "Left to 110° now"
+    assert says(Gns530W, turn_deg=1.0) == "Next DTK 110° in 9 sec" and says(Gns530W, turn_in_s=30.0) == ""
+    assert says(Gns530W, turn_deg=None) == "Arriving at waypoint"
+
+
+def test_the_530w_has_25_nearest_and_its_own_terminal_area():
+    from gpsnav import VARIANT_530, VARIANT_530W
+    assert (VARIANT_530.nearest_max, VARIANT_530.terminal_nm) == (9, 30.0)
+    assert (VARIANT_530W.nearest_max, VARIANT_530W.terminal_nm) == (25, 31.0)

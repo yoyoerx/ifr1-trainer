@@ -657,6 +657,13 @@ class Screen530(Screen430):
         pygame.draw.rect(self.s, CYAN, rect, 1)
         step = dlg.step if dlg is not None else ""
         text, gps = approach_name(name) if appr else (name, False)
+        level, path_id = g.published_service(ident, name) if appr and legs else ("", "")
+        if path_id:                                        # 530W: the WAAS approach ID and the service level (500W guide p. 129)
+            self.box(rect.x, rect.y, rect.x + 34, rect.y + 13)
+            self.text("A", path_id, rect.x + 17, rect.y + 2, WHITE, "c")
+        if level:
+            self.box(rect.right - 62, rect.bottom - 14, rect.right - 1, rect.bottom - 1)
+            self.text("A", level, rect.right - 31, rect.bottom - 12, GREEN, "c")
         if appr:
             self.label("APPROACH", 253, 31)
             self.box(249, 41, 319, 74)
@@ -1108,6 +1115,15 @@ class Screen530(Screen430):
         self.text("B", "Off", 205, 64)
         self.box(76, 98, 309, 218)
         self._alarm_lines(g, 82, 102, 299, 19, 2)
+
+    def _sbas(self, sc) -> None:
+        g = sc.gns
+        self.title("SBAS SELECTION", 1)
+        self.box(80, 16, 308, 209)
+        self.text("B", "WAAS", 90, 26)
+        self.field("B", "On" if g.waas_on else "Off", 270, 26, on=g.aux_list is None, width=26)
+        if g.aux_list is not None:
+            self.menu("ENABLED", ["Off", "On"], g.aux_list, x1=272, y0=28, rows=2)
 
     def _units(self, sc) -> None:
         self.title("UNITS / POSITION")

@@ -22,7 +22,6 @@ ALARMS: tuple[tuple, ...] = (
     ("other", "MOAs & Other SUAs", "MOAs & Other Airspace", "MOA/OTHER ALARM", False),
 )
 ALARM_BUFFER_FT = 200
-_APPROACH_QUIET_NM = 30.0           # no alerts this close to the destination once an approach is loaded
 
 
 class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
@@ -37,6 +36,7 @@ class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
         self.alarm_buffer_ft = ALARM_BUFFER_FT
         self.own_alt_ft: float | None = None     # set by the caller; None = alerts go by position alone
         self.wind: tuple[float, float] | None = None     # (true direction it comes from, kt), set by the caller, for the map
+        self.waas_on = True                      # 530W: the SBAS Selection page
         self.aux_row = 0                         # the cursor on an open AUX page
         self.aux_list: int | None = None         # the row of its Off / On window
         self.aux_digits: list | None = None      # the altitude buffer being entered: [digits, position]
@@ -55,11 +55,25 @@ class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
 
     def alarms_quiet(self) -> bool:
         """"When an approach has been loaded into the active flight plan, airspace alert messages are disabled within
-        30nm of the destination airport" (sec. 10.4)."""
+        30nm of the destination airport" (sec. 10.4); 31 on the 530W."""
         if not any(w.proc_kind == "approach" for w in self.fpl.waypoints):
             return False
         apt = self.db.airport(self._proc_airport or "")
-        return apt is not None and great_circle_nm(self._pos, apt.pos) <= _APPROACH_QUIET_NM
+        return apt is not None and great_circle_nm(self._pos, apt.pos) <= self.variant.terminal_nm
+
+    def _sbas_event(self, pressed: tuple, outer: int, inner: int) -> None:
+        """AUX > Setup 2 > SBAS Selection of the 530W: WAAS on or off (500W guide p. 194)."""
+        if self.aux_list is None:
+            if set(pressed) & {"CLR", "KNOB"}:
+                self.aux_open = ""
+            elif inner or "ENT" in pressed:
+                self.aux_list = int(self.waas_on)
+            return
+        self.aux_list = max(0, min(1, self.aux_list + outer + inner))
+        if "ENT" in pressed:
+            self.waas_on = bool(self.aux_list)
+        if set(pressed) & {"ENT", "CLR", "KNOB"}:
+            self.aux_list = None
 
     def _alarms_event(self, pressed: tuple, outer: int, inner: int) -> None:
         """The cursor on the alarm lines: the small knob opens a line's window, or changes a digit of the buffer."""

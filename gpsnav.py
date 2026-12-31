@@ -52,8 +52,9 @@ from navmath import (
     standard_rate_lead_nm,
     turn_anticipation_nm,
 )
-from guide_pages import (AUX_ITEMS, AUX_ITEMS_500, KNOB_GROUPS_400, MAP_FIELDS, MAP_FIELDS_500, MAP_RANGES_NM, MAP_SETUP,
-                         MAP_SETUP_500, NAV_FIELDS,                         NAV_FIELDS_500, NAV_RANGES_NM, PAGES_400, PAGES_500, GuidePages, direct_origin, public_use)
+from guide_pages import (AUX_ITEMS, AUX_ITEMS_500, AUX_ITEMS_500W, KNOB_GROUPS_400, MAP_FIELDS, MAP_FIELDS_500, MAP_RANGES_NM, MAP_SETUP,
+                         MAP_SETUP_500, NAV_FIELDS, NAV_FIELDS_500, NAV_RANGES_NM, PAGES_400, PAGES_500, PAGES_500W,
+                         GuidePages, direct_origin, public_use)
 from navdata.model import Airspace, LegType, NavDatabase, Point
 
 try:  # ifr1 imports `hid`; keep gpsnav importable (and testable) without it
@@ -130,7 +131,6 @@ _CDI_APPROACH_NM = 0.30
 # active fix once an approach procedure is loaded. Sec.10.4 also arms terminal
 # scale within the same 30 nm of the *departure* airport (ramping 1.0 -> 5.0 nm
 # outbound), symmetric with the arrival-side ramp.
-_CDI_TERMINAL_ARM_NM = 30.0
 _CDI_APPROACH_ARM_NM = 2.0
 # AUX > Setup > CDI/Alarms: Auto (phase-of-flight, the default/only mode
 # until now) or a fixed ceiling the scale never widens past - `None` is Auto.
@@ -286,6 +286,7 @@ class DirectTo:
     origin: Point
     course: float               # true, deg
     fpl_index: int = -1         # >=0 if the target is also in the flight plan
+    vtf: bool = False           # vectors-to-final: the course is the final approach course, not one from the airplane
 
 
 # --------------------------------------------------------------------------- #
@@ -309,6 +310,8 @@ class NavState:
     turn_anticipation: bool = False
     turn_now: bool = False             # at the turn point ("TURN TO ...")
     next_dtk: float | None = None      # DTK of the leg after the sequence
+    turn_deg: float | None = None      # that turn, + = right; None = this is where the guidance ends
+    turn_in_s: float | None = None     # seconds until it begins
     cdi_scale_nm: float | None = None  # GPS CDI full-scale each side (5.0/1.0/0.30)
     annunciators: tuple[str, ...] = ()  # SUSP / OBS / WPT / LOI ...
     service: str = ""                  # WAAS unit only: ENR / TERM / LPV / L/VNAV / LP / LNAV (level of service)
@@ -762,6 +765,8 @@ class Variant:
     aux_items: dict[str, tuple] = field(default_factory=lambda: AUX_ITEMS)      # the lists on the AUX pages
     map_setup: dict[str, tuple] = field(default_factory=lambda: MAP_SETUP)      # the groups of the Map Setup window
     alarms_with_cdi: bool = False             # the airspace alarms are on the CDI/Alarms page, not on one of their own
+    terminal_nm: float = 30.0                 # the terminal area: the CDI scale, and no airspace alerts on an approach
+    nearest_max: int = 9                      # entries on the NRST pages
     full_menus: bool = False                  # a menu lists what does not apply now too, greyed out
 
     def step_range(self, rng: float, step: int) -> float:
@@ -795,8 +800,9 @@ VARIANT_530 = Variant(
     alarms_with_cdi=True,
 )
 
-# the same faceplate, keys and pages
-VARIANT_530W = replace(VARIANT_530, name="GNS 530W", waas=True)
+# the same faceplate and keys; the 500W guide has a second setup page, 25 nearest and a terminal area of 31 nm
+VARIANT_530W = replace(VARIANT_530, name="GNS 530W", waas=True, pages=PAGES_500W, aux_items=AUX_ITEMS_500W, terminal_nm=31.0,
+                       nearest_max=25)
 
 VARIANT_430 = Variant(
     name="GNS 430",
@@ -890,6 +896,7 @@ class GpsNav(GuidePages):
         self._path = None                        # PathPoint of the loaded RNAV approach (WAAS vertical data)
         self._service: frozenset = frozenset()   # the levels of service that approach publishes
         self._advisory = None                    # (runway ident, descent angle deg) for LNAV+V / LP+V
+        self._vtf_wait = False                   # 530W: vectors-to-final activated past the FAF, not sequencing yet
         self.sbas = "OK"                         # 530W: OK | ADV LOST | DEGRADED | LOSS (see SBAS_STATES)
         self._downgraded = False                 # "Approach downgraded - Use LNAV minima" has happened
         self._aborted = False                    # "Abort Approach - Loss of Navigation" has happened
@@ -1254,7 +1261,7 @@ class GpsNav(GuidePages):
 
         # unknown / VI-with-no-data: skip quietly
 
-    def direct_to(self, target: str | PlanWaypoint, *, from_pos: Point | None = None) -> bool:
+    def direct_to(self, target: str | PlanWaypoint, *, from_pos: Point | None = None, vtf: bool = False) -> bool:
         """Activate Direct-To. ``target`` is a fix ident or a PlanWaypoint.
 
         If the target is already in the flight plan, the plan is kept and
@@ -1278,7 +1285,8 @@ class GpsNav(GuidePages):
                 if entry is None:
                     return False
                 wp = PlanWaypoint.from_entry(entry)
-        self.dto = DirectTo(wp, origin, initial_bearing(origin, wp.pos), fpl_index)
+        self.dto = DirectTo(wp, origin, initial_bearing(origin, wp.pos), fpl_index, vtf)
+        self._vtf_wait = False
         self.suspended = False
         self.obs_active = False
         self._hold_state = None           # Direct-To abandons any hold in progress
@@ -1967,17 +1975,18 @@ class GpsNav(GuidePages):
         """The nearest-N entries a NRST page shows (closest first)."""
         if self._pos is None:
             return []
+        n = self.variant.nearest_max
         if page == "Nearest APT":
-            near = self.db.nearest_airports(self._pos, 60, max_nm=200.0)
-            return [a for a in near if public_use(a)][:9]
+            near = self.db.nearest_airports(self._pos, 60 if n <= 9 else 150, max_nm=200.0)
+            return [a for a in near if public_use(a)][:n]
         if page == "Nearest VOR":
-            return list(self.db.nearest_navaids(self._pos, 9, max_nm=200.0, ndb=False))
+            return list(self.db.nearest_navaids(self._pos, n, max_nm=200.0, ndb=False))
         if page == "Nearest NDB":
-            return list(self.db.nearest_navaids(self._pos, 9, max_nm=200.0, vhf=False))
+            return list(self.db.nearest_navaids(self._pos, n, max_nm=200.0, vhf=False))
         if page == "Nearest INT":
-            return list(self.db.nearest_waypoints(self._pos, 9, max_nm=100.0))
+            return list(self.db.nearest_waypoints(self._pos, n, max_nm=100.0))
         if page == "Nearest User":
-            return self.nearest_user(self._pos)
+            return self.nearest_user(self._pos, n)
         if page == "Nearest ARTCC":
             return list(self.db.nearest_centers(self._pos, 5, max_nm=200.0))
         if page == "Nearest FSS":
@@ -2532,9 +2541,32 @@ class GpsNav(GuidePages):
         self.suspended = False
         self._susp_at = None
         self._hold_state = None
-        self.direct_to(wps[target])
+        if target == faf and (vtf or iaf is None):
+            self._vectors_to_final(target)
+        else:
+            self.direct_to(wps[target])
         self.messages.append(
             "VECTORS-TO-FINAL" if vtf else f"APPROACH ACTIVE: {wps[target].ident}")
+
+    def _vectors_to_final(self, faf: int) -> None:
+        """Guidance along the final approach course, extended back from the FAF: "with 'vectors to final' selected, the
+        CDI needle remains off center until the aircraft is established on the final approach course" (sec. 6.5)."""
+        wps = self.fpl.waypoints
+        fix, pos = wps[faf].pos, self._pos or wps[faf].pos
+        after = next((w.pos for w in wps[faf + 1:] if great_circle_nm(fix, w.pos) > 0.1), None)
+        course = initial_bearing(fix, after) if after is not None else initial_bearing(pos, fix)
+        before = wps[faf - 1]
+        if before.proc_kind == "approach" and not before.is_iaf and wps[faf].arc_centre is None \
+                and great_circle_nm(before.pos, fix) > 0.5:
+            inbound = initial_bearing(before.pos, fix)     # the last leg before the FAF may be a few degrees off the final one
+            if abs(angle_diff(inbound, course)) <= 30.0:
+                course = inbound
+        back = destination(fix, reciprocal(course), max(5.0, great_circle_nm(pos, fix)))
+        self.direct_to(wps[faf], from_pos=back, vtf=True)
+        if self.variant.waas and along_track_nm(back, fix, pos) > great_circle_nm(back, fix):
+            # "If Vectors-to-Final is activated while on the FROM side of the FAF, automatic waypoint sequencing is
+            # suspended" and resumes on the TO side, within full-scale deflection (500W guide p. 118)
+            self._vtf_wait = self.suspended = True
 
     # -- the per-loop update ----------------------------------------
     def update(self, pos: Point, track_deg: float, gs_kt: float,
@@ -2621,6 +2653,8 @@ class GpsNav(GuidePages):
             dtg = max(0.0, leg_len - along)
             end_dtk = dtk
         tke = angle_diff(self._track, dtk)
+        if self._vtf_wait and (not self.suspended or along <= leg_len and abs(xtk) <= scale):
+            self._vtf_wait = self.suspended = False
 
         nxt = self._next_after_active(is_dto)
         nxt_course = self._course_out_of(b, is_dto)
@@ -2665,6 +2699,7 @@ class GpsNav(GuidePages):
             self._sequence(is_dto)
             return self.update(pos, track_deg, gs_kt, dt)  # recompute on the new leg
 
+        ends = not nxt or (to_wp is not None and to_wp.stop_here and not to_wp.hold)
         turning = bool(nxt) and course_change > 5.0
         # "NEXT DTK ..." over the wide alert band; "TURN TO ..." once inside ~1.5x
         # the turn-anticipation distance, just before the leg sequences.
@@ -2681,11 +2716,13 @@ class GpsNav(GuidePages):
             tke=tke,
             dist_nm=dist,
             dtg_nm=dtg,
-            to_from="TO",
+            to_from="FROM" if self._vtf_wait else "TO",
             wpt_alert=bool(nxt) and dtg <= alert_dist,
             turn_anticipation=turning and dtg <= alert_dist,
             turn_now=turn_now,
             next_dtk=nxt_course,
+            turn_deg=None if ends or nxt_course is None else angle_diff(nxt_course, end_dtk),
+            turn_in_s=max(0.0, dtg - max(anticip, _FIX_CAPTURE_NM)) / self._gs * 3600.0 if self._gs >= 30.0 and not self.suspended else None,
             cdi_scale_nm=scale,
             annunciators=self._annunciators(True),
         )
@@ -2868,6 +2905,8 @@ class GpsNav(GuidePages):
         """``(label, geometry)`` for the loaded approach on a WAAS unit: geometry is ``(ltp, elev_ft, tch_ft,
         gpa_deg, course_true)`` for a service with vertical guidance, else ``None``. LPV / L/VNAV fly the SBAS
         path point; LNAV+V / LP+V fly the published descent angle to the threshold (advisory only)."""
+        if not self.waas_on:
+            return "LNAV", None                  # "will not be able to fly WAAS approaches" (500W guide p. 194)
         pp = self._path
         if pp is not None and ("LPV" in self._service or "LNAV/VNAV" in self._service):
             apt = self.db.airport(pp.airport)
@@ -2890,13 +2929,27 @@ class GpsNav(GuidePages):
                         (rwy.threshold, elev, _ADVISORY_TCH_FT, gpa, initial_bearing(faf.pos, rwy.threshold)))
         return ("LP" if lp else "LNAV"), None
 
+    def published_service(self, airport: str, ident: str) -> tuple[str, str]:
+        """The Airport Approach Page of a WAAS unit (500W guide p. 129): the best service an RNAV approach gives, and its
+        WAAS approach ID such as ``W31A``."""
+        proc = self.db.procedure(airport, ident) if self.variant.waas and ident else None
+        if proc is None or getattr(proc, "route_type", "") != "R":
+            return "", ""
+        published = getattr(self.db, "approach_service", {}).get((airport, ident), frozenset())
+        pp = getattr(self.db, "path_points", {}).get((airport, ident))
+        if not self.waas_on:
+            return "LNAV", ""
+        if pp is not None and published & {"LPV", "LNAV/VNAV"}:
+            return "LPV" if "LPV" in published else "L/VNAV", pp.ref_path_id
+        return ("LP" if "LP" in published else "LNAV") + ("+V" if self._advisory_angle(proc) else ""), pp.ref_path_id if pp else ""
+
     def _waas_final_scale(self, dist_to_faf: float) -> float:
         """CDI full-scale on a WAAS unit once inside 2 nm of the FAF (500W Pilot's Guide sec.5 and
         Appendix C): 0.3 nm, or the angular scale (an LP/LPV path point's course width, widening
         with distance from the FPAP like a localizer) if that is smaller, tightening toward
         350 ft at the MAP."""
         pos = self._pos
-        pp = self._path if ("LPV" in self._service or "LP" in self._service) else None
+        pp = self._path if self.waas_on and ("LPV" in self._service or "LP" in self._service) else None
         if pp is not None and pos is not None:
             width_nm = pp.course_width_m / 1852.0
             origin_nm = max(great_circle_nm(pp.ltp, pp.fpap), 0.5)
@@ -3075,8 +3128,8 @@ class GpsNav(GuidePages):
                 if self._aborted:                       # "will revert to terminal limits" (p.114)
                     auto = _CDI_TERMINAL_NM
         else:
-            near_dest = dist_to_dest is not None and dist_to_dest <= _CDI_TERMINAL_ARM_NM
-            near_dep = dist_to_dep is not None and dist_to_dep <= _CDI_TERMINAL_ARM_NM
+            near_dest = dist_to_dest is not None and dist_to_dest <= self.variant.terminal_nm
+            near_dep = dist_to_dep is not None and dist_to_dep <= self.variant.terminal_nm
             enroute = _WAAS_ENROUTE_NM if self.variant.waas else _CDI_ENROUTE_NM
             auto = _CDI_TERMINAL_NM if (near_dest or near_dep) else enroute
         # AUX>Setup>CDI/Alarms: a fixed ceiling never widens past, but a

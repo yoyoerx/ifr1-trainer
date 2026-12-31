@@ -38,6 +38,8 @@ PAGES_500: dict[str, list[str]] = {
     "FPL": PAGES_400["FPL"],
     "VNAV": ["VNAV"],
 }
+# The 530W has a second setup page (500W guide sec. 9)
+PAGES_500W: dict[str, list[str]] = {**PAGES_500, "AUX": ["Flight Planning", "Utility", "Setup 1", "Setup 2"]}
 
 
 def with_terrain(pages: dict[str, list[str]]) -> dict[str, list[str]]:
@@ -134,6 +136,10 @@ AUX_ITEMS_500: dict[str, tuple[tuple[str, bool], ...]] = {
                 ("RAIM Prediction", False), ("Software Versions", False), ("Database Versions", True)),
     "Setup": (("CDI / Alarms", True), ("Units / Position", True), ("Date / Time", False), ("Display Backlight", False),
               ("Nearest Airport Criteria", False), ("Data Field Configuration", False), ("COM Configuration", False)),
+}
+AUX_ITEMS_500W: dict[str, tuple[tuple[str, bool], ...]] = {
+    "Flight Planning": AUX_ITEMS_500["Flight Planning"], "Utility": AUX_ITEMS_500["Utility"],
+    "Setup 1": AUX_ITEMS_500["Setup"], "Setup 2": (("SBAS Selection", True),),
 }
 _TERRAIN_VERSIONS = ("Terrain Database Versions", True)
 WPT_PROC_KIND = {"Airport Approach": "approach", "Airport Arrival": "star", "Airport Departure": "sid"}
@@ -733,6 +739,8 @@ class GuidePages(GuideExtras):
                 self._alarms_event(pressed, outer, inner)
             elif self.aux_open == "Crossfill":
                 self._xfill_event(pressed, outer, inner)
+            elif self.aux_open == "SBAS Selection":
+                self._sbas_event(pressed, outer, inner)
             elif set(pressed) & {"CLR", "ENT", "KNOB"}:
                 self.aux_open = ""
             elif inner and self.aux_open == "CDI / Alarms":
@@ -837,5 +845,5 @@ def direct_origin(target: Point, pos: Point, course: float) -> Point:
     return destination(target, reciprocal(course), max(0.1, great_circle_nm(pos, target)))
 
 
-__all__ = ["PAGES_400", "PAGES_500", "with_terrain", "MAP_SETUP", "MAP_SETUP_500", "range_text", "KNOB_GROUPS_400", "MAP_RANGES_NM", "FIELD_TYPES", "NAV_FIELDS", "MAP_FIELDS", "ORIENTATIONS",
+__all__ = ["PAGES_400", "PAGES_500", "PAGES_500W", "AUX_ITEMS_500W", "with_terrain", "MAP_SETUP", "MAP_SETUP_500", "range_text", "KNOB_GROUPS_400", "MAP_RANGES_NM", "FIELD_TYPES", "NAV_FIELDS", "MAP_FIELDS", "ORIENTATIONS",
            "NAV_FIELDS_500", "MAP_FIELDS_500", "NAV_RANGES_NM", "AUX_ITEMS", "AUX_ITEMS_500", "WPT_PROC_KIND", "GuidePages", "direct_origin", "public_use"]

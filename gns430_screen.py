@@ -77,6 +77,7 @@ _REGIONS = {"K1": "NW USA", "K2": "SW USA", "K3": "NC USA", "K4": "SC USA", "K5"
             "K7": "SE USA", "K": "USA", "PA": "ALASKA", "P": "PACIFIC", "C": "CANADA", "M": "MEXICO", "T": "CARIBBEAN"}
 _AIRSPACE_STATUS = {"inside": "Inside of airspace", "near_ahead": "Ahead < 2nm", "near": "Within 2nm",
                     "ahead": "Ahead"}
+TURN_ALERT_S = 10.0                   # the 530W counts the last seconds to a turn
 _RUNWAY_NM = 5.0                      # airports are drawn as runways up to this map range
 
 
@@ -402,12 +403,28 @@ class Screen430(MapPages, ExtraPages):
     def _alert(self, sc) -> str:
         """The waypoint alerts at the lower right (Figure 6-15)."""
         nav, hold = sc.nav, getattr(sc.gns, "_hold_state", None)
+        if sc.gns.variant.waas:
+            return self._alert_500w(sc, nav, hold)
         if hold and hold["lap"] == 1 and hold["phase"] == "OUTBOUND":
             return f"HOLD {hold['entry'].upper()}"
         nxt = getattr(nav, "next_dtk", None)
         if nxt is not None and (nav.wpt_alert or nav.turn_now):
             return f"{'TURN TO' if nav.turn_now else 'NEXT DTK'} {self.mag(sc, nxt)}°"
         return ""
+
+    def _alert_500w(self, sc, nav, hold) -> str:
+        """The 530W's words, with a count of the seconds (500W guide sec. 5 and appendix C): "Left to 209° in 9 sec",
+        "Left to 209° now", "Next DTK 313° in 9 sec" with next to no turn, "Arriving at waypoint"."""
+        if hold and hold["lap"] == 1 and hold["phase"] == "OUTBOUND":
+            return f"Hold {hold['entry'].lower()}"
+        s = nav.turn_in_s
+        if s is None or s > TURN_ALERT_S:
+            return ""
+        if nav.turn_deg is None or nav.next_dtk is None:
+            return "Arriving at waypoint"
+        way = "Next DTK" if abs(nav.turn_deg) <= 5.0 else ("Right to" if nav.turn_deg > 0 else "Left to")
+        when = "now" if s < 1.0 and way != "Next DTK" else f"in {max(1, round(s))} sec"
+        return f"{way} {self.mag(sc, nav.next_dtk)}° {when}"
 
     @staticmethod
     def mag(sc, true: float | None) -> str:
@@ -570,6 +587,8 @@ class Screen430(MapPages, ExtraPages):
         """What the active leg is: direct-to, hold, arc, or course to a waypoint."""
         if g._hold_state is not None:
             self.icon("hold", x - 5, y, MAGENTA)
+        elif g.dto is not None and g.dto.vtf:              # "a reminder that the approach was activated with vectors-to-final"
+            self.text("A", "VTF", x - 5, y + 1, MAGENTA)
         elif g.dto is not None:
             self.icon("dto", x, y + 1, MAGENTA)
         elif to is not None and getattr(to, "arc_centre", None) is not None:
@@ -1645,9 +1664,12 @@ class Screen430(MapPages, ExtraPages):
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
              "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
-             "Units / Position": self._units}[g.aux_open](sc)
+             "Units / Position": self._units, "SBAS Selection": self._sbas}[g.aux_open](sc)
         else:
             self._aux_list(g, page)
+
+    def _sbas(self, sc) -> None:
+        """The WAAS units' page: `gns530_screen`."""
 
     def _aux_list(self, g, page: str) -> None:
         self.title(page.upper())

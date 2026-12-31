@@ -410,7 +410,9 @@ class World:
             self.gns2 = make(unit2_cls)
             if cfg.plan:
                 self.gns2.load_flight_plan(cfg.plan)
-            self.gns.partner, self.gns2.partner = self.gns2, self.gns
+            if self.gns.variant.waas == self.gns2.variant.waas:
+                # crossfill: "the databases of the 400/500 series and the 400W/500W are incompatible" (500W guide p. 32)
+                self.gns.partner, self.gns2.partner = self.gns2, self.gns
         self._appr_tuned = False
         self._vloc_reminded = False
         self._last_approach_freq = None

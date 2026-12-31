@@ -5,6 +5,7 @@ Re-runs a slice of the navigator scenario suite against ``GpsNav`` directly
 view truncates a long flight-plan list to its smaller screen.
 """
 
+import math
 import os
 import sys
 
@@ -248,18 +249,43 @@ def test_kfdk_activate_approach_resumes_the_procedure_after_the_iaf():
     assert g.fpl.from_wp.ident == "MULRR" and g.fpl.to_wp.ident == "GISGE"
 
 
-def test_kfdk_vectors_to_final_goes_direct_to_the_faf_from_present_position():
+def test_kfdk_vectors_to_final_gives_the_final_approach_course():
+    """"With 'vectors to final' selected, the CDI needle remains off center until the aircraft is established on the final
+    approach course" (530 guide sec. 6.5): not a direct-to from where the airplane is."""
     g = _kfdk()
-    base = destination(KFDK_FIX["SHUEY"], _final_course() + 180.0 + 60.0, 6.0)   # a vector onto final
+    inbound = initial_bearing(KFDK_FIX["GISGE"], KFDK_FIX["SHUEY"])
+    base = destination(KFDK_FIX["SHUEY"], inbound + 180.0 + 60.0, 6.0)
     g.update(base, 220.0, 120.0, 1.0)
     _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
-    assert g.dto is not None and g.dto.target.ident == "SHUEY"
-    assert g.dto.origin == base
-    assert g.dto.course == pytest.approx(initial_bearing(base, KFDK_FIX["SHUEY"]))
+    assert g.dto.target.ident == "SHUEY" and g.dto.vtf
+    assert abs(angle_diff(g.dto.course, inbound)) < 0.2
     assert "VECTORS-TO-FINAL" in g.peek_messages()
+    ns = g.update(base, 220.0, 120.0, 1.0)
+    assert abs(ns.xtk_nm) == pytest.approx(6.0 * math.sin(math.radians(60.0)), abs=0.05) and ns.to_ident == "SHUEY"
     crs = g.dto.course
+    ns = g.update(destination(KFDK_FIX["SHUEY"], crs + 180.0, 3.0), crs, 120.0, 1.0)
+    assert abs(ns.xtk_nm) < 0.02
     g.update(destination(KFDK_FIX["SHUEY"], crs, 0.2), crs, 120.0, 1.0)  # past the FAF
     assert g.dto is None and g.fpl.to_wp.ident == "RW23"                # on to the runway
+
+
+@pytest.mark.parametrize("variant, susp", [(None, True), (VARIANT_530, False)])
+def test_kfdk_vectors_to_final_activated_past_the_faf(variant, susp):
+    """500W guide p. 118: SUSP on the FROM side, until on the TO side within full-scale deflection. The 530 has no such rule."""
+    g = _kfdk(variant) if variant else _kfdk()
+    fin = _final_course()
+    abeam = destination(destination(KFDK_FIX["SHUEY"], fin, 2.0), fin + 90.0, 4.0)
+    g.update(abeam, fin + 180.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    ns = g.update(abeam, fin + 180.0, 120.0, 1.0)
+    assert ("SUSP" in ns.annunciators) == susp and (ns.to_from == "FROM") == susp
+    if not susp:
+        assert ns.to_ident == "RW23"
+        return
+    out = destination(destination(KFDK_FIX["SHUEY"], fin + 180.0, 5.0), fin + 90.0, 4.0)
+    assert "SUSP" in g.update(out, fin + 180.0, 120.0, 1.0).annunciators      # on the TO side, but not yet near the course
+    ns = g.update(destination(KFDK_FIX["SHUEY"], g.dto.course + 180.0, 4.0), fin, 120.0, 1.0)
+    assert "SUSP" not in ns.annunciators and ns.to_ident == "SHUEY" and ns.to_from == "TO"
 
 
 def _fly_toward(g, fix, crs, dists):
@@ -272,7 +298,7 @@ def _fly_toward(g, fix, crs, dists):
 
 
 def test_kfdk_lpv_arms_within_2nm_of_the_faf_after_vectors_to_final():
-    """Regression: VTF is a Direct-To the FAF, which leaves ``fpl.active`` on the
+    """Regression: VTF is a course to the FAF, which leaves ``fpl.active`` on the
     enroute leg; the 2 nm-from-FAF check must still see the FAF leg as active,
     or LPV never annunciates and the glidepath stays flagged until the FAF."""
     g = _kfdk()
@@ -305,12 +331,12 @@ def test_kfdk_lpv_arms_within_2nm_of_the_faf_on_the_full_approach():
     assert near_svc == "LPV" and near_gp
 
 
-def test_kfdk_vtf_on_a_non_waas_530_still_goes_direct_but_has_no_glidepath():
+def test_kfdk_vtf_on_a_non_waas_530_has_no_glidepath():
     g = _kfdk(VARIANT_530)
     base = destination(KFDK_FIX["SHUEY"], _final_course() + 180.0 + 30.0, 8.0)
     g.update(base, 220.0, 120.0, 1.0)
     _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
-    assert g.dto is not None and g.dto.target.ident == "SHUEY" and g.dto.origin == base
+    assert g.dto is not None and g.dto.target.ident == "SHUEY"
     pos = destination(KFDK_FIX["SHUEY"], g.dto.course + 180.0, 1.5)
     ns = g.update(pos, g.dto.course, 120.0, 1.0)
     assert ns.service == "" and not g.glidepath(_on_gp_alt(pos)).valid
@@ -328,3 +354,33 @@ def test_kfdk_reactivating_after_activate_approach_asks_to_restart():
     assert g._restart_confirm is None and g.dto.target.ident == "MULRR"
     _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
     assert g._restart_confirm == {"vtf": True}
+
+
+# -- what the 530W does otherwise (500W Pilot's Guide 190-00357-00) --------------------------------------
+def test_530w_waas_off_flies_lnav_only():
+    g = _kfdk()
+    assert g.published_service("KFDK", "R23-Z") == ("LPV", g.db.path_points[("KFDK", "R23-Z")].ref_path_id)
+    g.cursor.go_to("AUX", "Setup 2")
+    for keys, inner in ((("KNOB",), 0), (("ENT",), 0), ((), 1), ((), -1), (("ENT",), 0)):
+        g.handle_event(Event(mode=Mode.FMS1, pressed=keys, inner=inner))
+    assert g.waas_on is False and g.aux_open == "SBAS Selection"
+    assert g.published_service("KFDK", "R23-Z") == ("LNAV", "")
+    g.update(destination(KFDK_FIX["SHUEY"], 90.0, 6.0), 220.0, 120.0, 1.0)
+    _proc_activate(g, "ACTIVATE VECTORS-TO-FINAL")
+    crs = g.dto.course
+    assert _fly_toward(g, KFDK_FIX["SHUEY"], crs, (1.5,))[0][:2] == ("LNAV", False)
+
+
+def test_530w_counts_the_seconds_to_a_turn():
+    g = _kfdk()
+    g.cancel_direct_to()
+    leg = initial_bearing(KFDK_FIX["MULRR"], KFDK_FIX["GISGE"])
+    i = next(i for i, w in enumerate(g.fpl.waypoints) if w.ident == "GISGE")
+    g.fpl.active = i
+    seen = []
+    for d in (3.0, 2.0, 1.5, 1.2, 1.0, 0.8, 0.6, 0.5, 0.4):
+        ns = g.update(destination(KFDK_FIX["GISGE"], leg + 180.0, d), leg, 120.0, 1.0)
+        if ns.to_ident == "GISGE":
+            seen.append(ns.turn_in_s)
+    assert seen == sorted(seen, reverse=True) and seen[0] > 40.0
+    assert ns.turn_deg is None or abs(ns.turn_deg) < 180.0
