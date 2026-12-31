@@ -73,7 +73,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--manual` | off | Start with GPS-follow off |
 | `--unit 530\|430\|530w` | 530 | [GPS unit](docs/panels.md#gps-units) |
 | `--dual` | off | Add a second unit |
-| `--terrain` | off | The GNS 430 has the [TERRAIN option](docs/panels.md#terrain): its page and alerts |
+| `--terrain` | off | The GNS 430 has the [TERRAIN option](docs/panels.md#terrain): its page and alerts. Picks the 430 if `--unit` is not given |
 | `--layout NAME` | gps | [Panel](docs/panels.md): `gps`, `steam`, `stack`, `dual` or `n7153w` |
 | `--ap-course manual\|auto` | manual | [What the course pointer shows](docs/controls.md#the-course-knob---ap-course) |
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |

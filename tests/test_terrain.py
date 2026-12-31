@@ -218,3 +218,17 @@ def test_the_page_and_its_windows_draw(g, wide):
     g.terrain.popup = False
     g.aux_open = "Terrain Database Versions"
     screen.draw(scene(g))
+
+
+def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
+    """The switch was read and then dropped before it got to the 430."""
+    import main as main_mod
+    from navdata.model import Airport, NavDatabase
+    db = NavDatabase(source="test")
+    db.add_airport(Airport("KBOS", Point(42.36, -71.01), elev_ft=20, magvar_deg=-14.0))
+    monkeypatch.setattr(main_mod.navdata, "load", lambda *a, **k: db)
+    monkeypatch.setattr(main_mod, "_load_obstacles", tr.Obstacles)
+    pages = lambda *argv: main_mod.World(main_mod.parse_args([*argv, "--no-device"])).gns.variant.pages["NAV"]
+    for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"]):
+        assert pages(*argv)[2] == "TERRAIN"
+    assert "TERRAIN" not in pages("--layout", "n7153w")
