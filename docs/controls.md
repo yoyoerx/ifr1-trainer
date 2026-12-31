@@ -49,6 +49,11 @@ On every unit the knobs and keys do what its Pilot's Guide says:
 | TERRAIN page (with `--terrain`) | MENU: inhibit the alerts, 120° or 360° view, aviation data. CLR also turns the aviation data on and off, and RNG steps from 1 to 100 nm |
 | TERRAIN ALERT window | ENT opens the TERRAIN page, CLR stays where you are |
 | DCT page | MENU offers "Cancel Direct-To NAV?", which returns to the closest leg of the flight plan. The small knob spells and the unit fills in the rest of the identifier. The large knob goes on to FPL (a waypoint of the plan), NRST (a nearby airport), CRS (your own course) and Activate? |
+| DCT page, name and city | Large knob down to the facility name or city, small knob to spell it. The unit shows the first match; turning on steps through others of the same name |
+| Flight plan catalog | ENT opens a stored plan to view or edit. MENU has "Activate Flight Plan?", copy, invert, sort and delete. With `--dual` it also has Crossfill, which sends plans and user waypoints between two units (not between a 530W and a 430) |
+| User waypoints | WPT group, User Waypoint page, or ENT with the map pointer on an open spot. They and the stored plans are kept in `data/gns-memory.json` |
+| Vectors-To-Final (PROC) | Guides you along the final approach course, so the needle stays off center until you are on it |
+| Airspace Alarms (AUX, Setup) | Which airspace gives a warning, and the altitude buffer. Prohibited areas always do |
 | ILS, LOC and similar approaches | "NOT APPROVED FOR GPS" asks Yes or No before loading |
 | Yes? or No? windows | Either knob moves between them, ENT answers |
 | RNG | The unit's own ranges, 500 ft to 2000 nm. With Auto Zoom on (Setup Map?, group Map) the unit picks the range; pressing RNG stops that until the next waypoint. The 530's Default NAV page is a map too, with a range of its own, 5 to 200 nm; its MENU turns Auto Zoom off |
@@ -86,9 +91,9 @@ The keyboard works alongside the IFR-1 or without it (`--no-device`).
 With the cursor on (`Tab`), `PgUp`/`PgDn` act as the inner knob and `Shift+PgUp`/`Shift+PgDn` as the outer
 one, so you can scroll lists and change fields.
 
-**What the keyboard can't do.** It has no key to dial a frequency or set the transponder. You can put a frequency
-listed on a GNS page in standby with `Enter`, then swap it to active with `F` or `W`. To dial any other
-frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `stack` panel for COM2 and NAV2.
+**Dialing a frequency or squawk code.** Press `Q` until the radio you want shows (COM1, COM2, NAV1, NAV2, XPDR;
+`Shift+Q` or `←`/`→` also move between them), type the digits and press `Enter`. A frequency goes to standby: swap it to active with
+`F` or `W`. `Backspace` deletes a digit and `Esc` closes.
 
 ### Anytime
 
@@ -111,7 +116,7 @@ frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `sta
 | `PgUp` / `PgDn` | Page within the current group (small knob) |
 | `Shift+PgUp` / `Shift+PgDn` | Page **group**: NAV → WPT → AUX → NRST (large knob) |
 | `Tab` | CRSR (cursor on/off) |
-| `Enter` | ENT: put the highlighted frequency in standby (Nearest, waypoint and NAV/COM pages), open the highlighted airport or navaid, arm VNAV, recall a stored flight plan, or answer "Yes" in a confirmation window |
+| `Enter` | ENT: put the highlighted frequency in standby (Nearest, waypoint and NAV/COM pages), open the highlighted airport or navaid, arm VNAV, open a stored flight plan, or answer "Yes" in a confirmation window |
 | `D` | Open the Direct-To entry page. With the cursor on a Flight Plan leg, press `D` twice for "Activate Leg?", then `Enter` |
 | `C` | CLR: back out of a page, delete the selected Flight Plan or Catalog row, or remove detail from the map. It does **not** cancel an active Direct-To; use `X` for that |
 | `R` | Open PROC (approach/SID/STAR selector) |
@@ -132,6 +137,7 @@ frequency without the IFR-1, use the mouse on the `n7153w` panel, or on the `sta
 |---|---|
 | `O` / `Shift+O` | NAV1 OBS −1 / +1 |
 | `K` / `P` | NAV2 OBS −1 / +1 |
+| `Q` | Type a frequency or squawk code (see above) |
 | `F` / `Shift+F` | Swap standby and active on COM1 / COM2 |
 | `W` / `Shift+W` | Swap standby and active on NAV1 / NAV2 |
 | `F11` | COM1 emergency (121.5) |
@@ -194,7 +200,11 @@ immediately. NAV, APR, REV and GS blink beyond 50% needle deflection or on a fla
 The AP-mode inner knob (or `9`/`0`) is the S-TEC modifier knob: **ALT** moves the held altitude
 20 ft per click (+/-360 ft from where it was captured), **VS** 100 fpm per click (+/-1600 fpm from the rate that VS
 captured, 1600 max). VS captures the rate you are flying when you press it. With a roll mode engaged the AP key
-disconnects to a flashing RDY (5 s); from RDY it switches the unit off.
+disconnects to a flashing RDY (5 s); from RDY it switches the unit off. An alert tone sounds with the disconnect and with
+TRIM UP/DN.
+
+`--ap-test` makes the autopilot run its power-up test when you switch it on: every annunciation lights for 10 seconds, and
+it is ready after 30.
 
 ## Time warp
 

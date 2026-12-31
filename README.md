@@ -78,6 +78,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--terrain` | off | The GPS units have the [TERRAIN option](docs/panels.md#terrain): its page and alerts |
 | `--layout NAME` | gps | [Panel](docs/panels.md): `gps`, `steam`, `stack`, `dual` or `n7153w` |
 | `--ap-course manual\|auto` | manual | [What the course pointer shows](docs/controls.md#the-course-knob---ap-course) |
+| `--ap-test` | off | The autopilot runs its [power-up test](docs/controls.md#modifier-knob-and-disconnect) when switched on |
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |
 | `--no-device` | off | Do not look for an IFR-1 |
 | `--wind DIR/SPD` | calm | One wind for all altitudes |

@@ -25,7 +25,8 @@ started on it. `H` switches the NAV1 head between a round CDI and an HSI on `ste
   approach and a 2 nm enroute CDI. `Y` simulates a loss of WAAS integrity.
 
 `--dual` adds a second, independent unit: a 430 beside a 530 or 530W, or a 530 beside a 430. Both
-start on the same plan, and then each keeps its own plan, cursor and nav state. The IFR-1's FMS1 and
+start on the same plan, and then each keeps its own plan, cursor and nav state. [Crossfill](controls.md#the-pages-and-windows)
+copies plans between two units that are both WAAS or both not. The IFR-1's FMS1 and
 FMS2 selector positions drive them. On the keyboard, `U` swaps which one the GNS keys work, and
 `KBD FMS2` shows while it is the second. Without `--layout`, `--dual` starts on the `dual` panel.
 
@@ -46,13 +47,13 @@ Pages, menus, windows and keys follow the unit's own Pilot's Guide:
 | FPL key | Active plan, catalog | the same |
 | VNAV key | VNAV | no such key |
 
-The 530W has the pages of the 530, with its WAAS guidance and annunciations. The real 530W differs in more details.
+The 530W has the pages of the 530 with what its own guide shows differently: two Setup pages, an SBAS (WAAS) switch, turn
+alerts that count down, and the approach's level of service. A few of its pages are missing; [WORKING.md](../WORKING.md) lists them.
 
 For weather and approach plates, use the tabs of the `stack` panel: the real units have no such pages. For the keys, see the
 [controls guide](controls.md#the-pages-and-windows). These parts of the real units are not simulated:
 
-- Traffic and weather overlays, special-use airspace and the wind vector on the map
-- User waypoints, and flight plan crossfill
+- Traffic and weather overlays
 - The AUX items and menu options shown in grey, such as Fuel Planning and Checklists
 - Real satellites: the Satellite Status page shows made-up ones
 
@@ -88,12 +89,11 @@ can come earlier than in the airplane. **For training only.**
 The window is larger on this panel (1360 x 860) and goes back when you leave it.
 
 - **Left:** tabs, with the autopilot targets below them. Click `+` or `-` to change heading, airspeed
-  or altitude.
+  or altitude, or turn the mouse wheel on the number.
   - **WX:** METAR and TAF. Click an airport of the flight plan to switch.
   - **MAP:** the moving map.
   - **PLATE:** approach plates, drawn in the panel. Click an airport, a chart type and a chart.
-  - **SETTINGS:** wind and time warp. The wind here is one direction and speed for all altitudes, and
-    it replaces a winds-aloft profile.
+  - **SETTINGS:** wind and time warp. Pick an altitude at "AT" to set the wind there, or all altitudes at once.
 - **Middle:** NAV1, NAV2 and a heading indicator, with the actual heading, airspeed, altitude and
   altimeter setting beside it.
 - **Right:** the GNS with its COM and NAV frequencies, the second GNS with `--dual` (or a COM2/NAV2

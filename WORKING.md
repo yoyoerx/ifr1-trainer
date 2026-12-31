@@ -26,35 +26,22 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] NAV Morse idents: listen on real speakers
 - [ ] `faa2xp`: in X-Plane, that the FAA procedures win (HADCI hold at 0G7 should read 7.4° and 3900 ft; the old data
       says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
-- [ ] Planner: Vy and Vref in the built-in aircraft are rough values, not checked against handbooks
+- [ ] The autopilot's alert tone and power-up test (`--ap-test`): pitch, timing and the order of the test are guesses to compare with
+      a real unit
+- [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
+- [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
 
 ## Known gaps
 
-**Keyboard**
-- [ ] No key dials a COM or NAV frequency, or sets the transponder
-
 **GNS**
-- [ ] 530W: it has the 530's pages; the 500W guide shows some differently
-- [ ] The state machine and `render.py` still have the plain pages from before F85 and F92 (`Variant.native` off). No unit
-      uses them, only tests (`plain_unit` in `tests/conftest.py`): remove them
-- [ ] Direct-To: no search by facility or city name
-- [ ] No user waypoints, special-use airspace or wind vector on the map; several AUX items are greyed out
-- [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
-- [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
-
-**`stack`**
-- [ ] SETTINGS edits one wind for all altitudes, not a winds-aloft profile
-- [ ] No mouse wheel on the autopilot set points
+- [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
+- [ ] Several AUX items are greyed out, such as Fuel Planning and Checklists
 
 **Data**
-- [ ] Charts for Alaska and Hawaii airports are not matched
-- [ ] `faa2xp`: `earth_mora` and `earth_msa` are still 2406 data with a new header; localizer elevation is the airport's;
-      ILS DMEs, markers and LPV/GLS path points are kept from 2406
-- [ ] `faa2xp`: the fix type code in `earth_fix.dat` is a reused constant; its meaning is undocumented
+- [ ] `faa2xp`: marker beacons and GLS approaches are kept from 2406, and heliport MSAs are not converted
 
 **Autopilot** (see `docs/AUTOPILOT_POH_REVIEW.md`)
-- [ ] No audible alerts
-- [ ] No power-up tests: the trainer always starts airborne
+- [ ] FAIL states are not simulated
 - [-] Pilot-selectable intercept angle, control-wheel steering, yaw damper (decided 2026-09-21)
 
 ## Ideas
@@ -66,6 +53,19 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — The open items of this file:
+  - F95: `Q` tunes the radios and transponder from the keyboard; the `stack` panel sets wind by altitude and takes the mouse wheel.
+  - F96: autopilot alert tone, and a power-up test with `--ap-test`.
+  - F97: charts for Alaska, Hawaii and the territories.
+  - F98: special-use airspace, Airspace Alarms page and wind vector.
+  - F99: user waypoints; they and the stored plans are kept between flights.
+  - F100, F101: stored flight plans have their own page, and `--dual` units can crossfill.
+  - F102: Direct-To by facility name or city.
+  - F103: Vectors-To-Final gives the final approach course on every unit.
+  - F104: the 530W's own pages, alerts and WAAS switch.
+  - F105: `faa2xp` converts ILS DMEs, path points, MSAs and grid MORAs.
+  - F106: planner speeds checked against handbooks.
+  - The plain GNS pages from before F85 and F92 are gone from the code.
 - **2026-12-31** — F94: turns roll in and out, bank matches speed, and flight-plan turns start early enough for it. `n7153w`: half
   standard rate on the turn coordinator.
 - **2026-12-31** — `n7153w`: the true-airspeed knob's tooltip gives the pressure altitude to set, not the true altitude.

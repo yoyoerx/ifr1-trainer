@@ -47,7 +47,7 @@ obsolete and ignored.
 
 ### Reading it in flight
 
-The GNS **AUX > Weather** page and the `stack` panel's **WX** tab show the METAR and TAF of the airports in
+The `stack` panel's **WX** tab shows the METAR and TAF of the airports in
 your flight plan. Fetch them first:
 
 ```

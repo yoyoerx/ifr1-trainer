@@ -41,7 +41,7 @@ scripts\batc-undo.cmd      # clean up if the link window was closed without pres
 | Wind | One true direction and speed for the whole flight. Blank uses live winds (see below). |
 
 **Edit aircraft** changes the built-in profiles (PA28, C172, SR22, BE58, B738, A333) or adds
-your own; their figures are rough starting points. **Vy** and **Vref** (indicated knots) are
+your own; their figures are rough starting points, except that Vy and Vref of the PA28, C172 and SR22 come from handbooks. **Vy** and **Vref** (indicated knots) are
 stored with the aircraft; the plan itself does not use them. **Saved flights** stores the whole form
 under a name.
 

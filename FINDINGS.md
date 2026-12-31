@@ -17,6 +17,8 @@ reuse or renumber them.
 |---|---|
 | F14: CLR cancels a Direct-To | F73: through the Direct-To page's menu |
 | F40: ident Morse speed | F81: FAA dot length |
+| F63: airspace alerts are always on | F98: the Airspace Alarms page |
+| F92: the 530W has the pages of the 530 | F104 |
 | F51, and F52 item 1: NAV and APR fly the course pointer | F80: the pointer steers only on a VOR |
 
 **Find an entry**
@@ -25,13 +27,14 @@ reuse or renumber them.
 |---|---|
 | CDI scale, source and needles | F1-F3, F12, F13, F18, F33, F36, F42, F47, F53, F69 |
 | Flight plan, Direct-To, legs and holds | F5, F10, F11, F14, F16, F17, F43, F45, F46, F67, F69, F73, F77 |
-| Approaches and procedures | F34, F67, F69, F74-F76, F79 |
-| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82, F83 |
-| Airspace, map and centers | F16, F62-F65, F68, F78 |
-| 530W (WAAS) | F55, F56, F58, F70 |
-| Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
-| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90 |
-| `stack` layout | F29-F32, F35, F37, F72 |
+| Approaches and procedures | F34, F67, F69, F74-F76, F79, F103 |
+| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82, F83, F99-F102 |
+| Airspace, map and centers | F16, F62-F65, F68, F78, F98 |
+| 530W (WAAS) | F55, F56, F58, F70, F104 |
+| Autopilot | F27, F38, F44, F49-F54, F57, F74, F80, F96 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90, F95 |
+| `stack` layout | F29-F32, F35, F37, F72, F95 |
+| Charts, X-Plane data and planner | F97, F105, F106 |
 | Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
@@ -2012,6 +2015,80 @@ That showed that the GPS began its turns late: the lead was for 25 deg of bank, 
 below about 170 kt, so it swung 6 to 19 deg past the next course and back. The lead is now the larger of that one and a standard-rate
 turn's with half the roll time added (`navmath.standard_rate_lead_nm`). The "Steep turn ahead" message still goes by 25 deg.
 
+### F95 - Radios from the keyboard, and the `stack` panel's wind and wheel
+
+Nothing on the keyboard dialed a frequency or a squawk code. `Q` now opens an entry line for COM1, COM2, NAV1, NAV2 and the
+transponder (`radios.KeyTuner`); a frequency goes to standby. The `stack` SETTINGS tab edits a winds-aloft profile level by level,
+where it had one wind for all altitudes, and the wheel works on its autopilot targets.
+
+### F96 - Autopilot alert tone and power-up test
+
+S-TEC POH sec. 2.1, 3.1.7 and 3.7: an audible alert goes with the disconnect and the trim annunciations. It sounds now
+(`ident_audio.AlertAudio`). `--ap-test` runs the power-up test: all annunciations, the software revision, then RDY. It is off by
+default because the trainer starts in the air. Guesses: the tone (800 Hz, 0.2 s every 0.6 s) and RDY after 30 seconds. Found on the way
+and fixed: RDY could flash forever.
+
+### F97 - Charts for Alaska, Hawaii and the territories
+
+The FAA's chart list files these airports under the FAA ident, and the trainer asked only for a `K` ident without its K. They are now
+matched by either ident (`datasrc/dtpp.py`).
+
+### F98 - Special-use airspace, Airspace Alarms and the wind vector
+
+Pilot's Guide sec. 3.4, 9 and 10.4. Prohibited, restricted, warning, alert and military operations areas come from the CIFP's own
+records and need no extra download. They are on the map, in Nearest Airspace and in the alerts. The Airspace Alarms page switches
+each kind of alert and sets the altitude buffer (200 ft); prohibited areas always alert, as in the guide. This ends the "always on"
+of F63. Map Setup has an Airspace group and a wind vector. Guesses: the default map ranges (100 nm) and the look of the wind vector,
+which the guide does not picture.
+
+### F99 - User waypoints, and a memory for the units
+
+Pilot's Guide sec. 7: create a waypoint at the present position, by radial and distance or by position, on the User Waypoint page or
+from the map pointer; list, change and delete them (`user_waypoints.py`). `unit_memory.py` keeps them and the stored flight plans in
+`data/gns-memory.json`, one memory for each unit. Procedures in a stored plan are dropped when the nav data cycle changes.
+
+### F100 - Stored flight plans have their own page
+
+Sec. 5.1: ENT in the catalog opens the plan to view and edit, comment included. It used to load the plan at once. "Activate Flight
+Plan?" on the menu does that now. A plan holds 31 waypoints.
+
+### F101 - Crossfill
+
+Sec. 5: with `--dual`, the catalog menu sends or receives the active plan, a stored one or user waypoints, by hand or automatically.
+Per the 500W guide (p. 32) a WAAS and a non-WAAS unit do not crossfill, so a 530W beside a 430 has none. Guesses: Manual as the
+default method, and the word "Complete".
+
+### F102 - Direct-To by facility name or city
+
+Sec. 4.1: the Direct-To page's name and city lines can be spelled. The unit shows the first match, and turning on steps through
+duplicates (`facility_search.py`).
+
+### F103 - Vectors-To-Final flew direct to the FAF
+
+"Activate Vectors-To-Final" drew a Direct-To from the present position, so the needle was centered at once and showed nothing about
+the final approach course. The guide (sec. 6) gives guidance along that course, extended back from the FAF: the needle is off center until
+you are established. That is what it does now, on every unit, also when an approach is loaded with VECTORS. Default NAV shows
+"VTF" (sec. 6.5). On the 530W, activated past the FAF it stays in SUSP until the aircraft is before the FAF and near the course (500W guide p. 118).
+
+### F104 - The 530W's own pages, alerts and WAAS switch
+
+From the 500W Pilot's Guide: two Setup pages, an SBAS Selection page (off leaves LNAV), up to 25 nearest facilities, a 31 nm terminal
+area, and the approach's WAAS ID and level of service on the Airport Approach page. Turn alerts count down ("Left to 209° in 9 sec",
+"now"), with "Hold" and "Arriving at waypoint". Guess: a course change of 5° or less says "Next DTK". What is missing is in
+`WORKING.md`.
+
+### F105 - More of X-Plane's nav data from the FAA
+
+`faa2xp` kept some rows from 2406 and put a new date on two whole files. From FAA data now: ILS DMEs, LPV and LP path points, MSAs, grid
+MORAs, localizer elevations (NASR) and glide-slope elevations. The waypoint type code in `earth_fix.dat` is the three characters
+of ARINC 424 field 5.42 as one number, as Laminar's XP-FIX1200 specification says. The FAA's grid values can be higher than
+Jeppesen's. Run `faa2xp` again to get them. Compared with X-Plane's own rows, most are identical and the rest differ by cycle.
+
+### F106 - Planner speeds against handbooks
+
+Cherokee 180: Vy 74 kt (85 mph), Vref 66. Cessna 172S: 74 and 65. SR22 at 3,600 lb: Vy 108 (was 101), Vref 80. A330: 175 and 130, from
+SKYbrary. The Baron 58 and 737-800 are typical values; no handbook could be read. Aircraft already saved in the planner keep their numbers.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
@@ -2034,5 +2111,5 @@ What was left out of the first audit, and its state now. Gaps that are still ope
 
 TIS / GTS traffic, weather data link, FDE/RAIM pages,
 Satellite Status page, checklists, fuel planning sensors, the instrument-panel
-self-test page, crossfill to a second unit. These are out of scope per
+self-test page. These are out of scope per
 `ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).

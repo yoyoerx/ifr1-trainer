@@ -35,8 +35,8 @@ python -m faa2xp restore --xplane "..." --yes    # exact undo (originals put bac
 
 [`scripts\update-navdata.ps1`](nav-data.md#updating-every-cycle) does this for you each cycle.
 
-It writes only into `Custom Data/` (`earth_nav/fix/awy/hold.dat` merged over the
-default files, a copy of the default `CIFP/`, and `FAACIFP18`, which X-Plane reads US procedures
+It writes only into `Custom Data/` (`earth_nav/fix/awy/hold/msa/mora.dat` merged over the
+default files; marker beacons and GLS approaches stay 2406, a copy of the default `CIFP/`, and `FAACIFP18`, which X-Plane reads US procedures
 from). It never touches `Resources/default data`. Unofficial; not for real-world navigation.
 
 ## Tablet apps

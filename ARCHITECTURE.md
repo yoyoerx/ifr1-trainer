@@ -78,13 +78,16 @@ driving X-Plane.
 | `ifr1.py` | IFR-1 USB HID: frames to `State` and `Event`, long presses, LEDs. See `docs/ifr1-protocol.md`. |
 | `gpsnav.py` | **The core.** Flight plan, Direct-To, sequencing, holds, OBS, procedures, CDI source and scale, VNAV, pages and menus. |
 | `gns530.py`, `gns430.py` | Thin views of `gpsnav.GpsNav` that bind a `Variant` (530, 530W, 430). No logic. |
-| `guide_pages.py` | Mixed into `GpsNav`: the page sets, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (`Variant.native`: every unit). Pure. |
+| `guide_pages.py` | Mixed into `GpsNav`: the page sets, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (every unit). Pure. |
+| `guide_extras.py`, `guide_extras_screen.py` | Mixed into `GpsNav` and `Screen430`: airspace alarms, user waypoint pages, crossfill and the 530W's own pages, and how they are drawn. |
+| `user_waypoints.py`, `stored_plans.py`, `facility_search.py` | User waypoints, the stored flight plans and crossfill, and Direct-To by name or city. Pure. |
+| `unit_memory.py` | Keeps each unit's user waypoints and stored plans in `data/gns-memory.json`. |
 | `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
 | `gns530_screen.py`, `gns530_font.py` | The same for the 530 and 530W, 320 x 234. `Screen530` is a `Screen430` with its own page layouts, so map, windows and icons are drawn by the same code. |
 | `gns430_map.py` | Part of both screens: the land under the map, Map Setup, and the TERRAIN page. The land is drawn once a second and kept. |
 | `gns430_bezel.py`, `gns530_bezel.py` | The fronts: keys, knobs and case. |
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
-| `ident_audio.py` | Plays the NAV idents `radios.py` keys, on pygame's mixer. |
+| `ident_audio.py` | Plays the NAV idents `radios.py` keys and the autopilot's alert tone, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
 | `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, and the wet compass (`WetCompass`). Pure. |
 | `sim_model.py` | Point-mass aircraft: turns (rolled into and out of), climb, wind, IAS hold. |
@@ -135,8 +138,9 @@ driving X-Plane.
   one of the same kind replaces the first (F67).
 - **Holds are flown**, not just suspended: AIM entry, then laps as ordinary legs, so the autopilot needs no special
   case. A course reversal (`HF`) continues by itself; `HM` and `HA` repeat until SUSP is released.
-- **CDI scale** ramps between 5.0, 1.0 and 0.30 nm by phase of flight. The 530W uses 2.0 nm enroute and angular
-  scaling on final (F55).
+- **CDI scale** ramps between 5.0, 1.0 and 0.30 nm by phase of flight. The 530W uses 2.0 nm enroute, terminal scale within 31 nm
+  (`Variant.terminal_nm`, 30 on the others) and angular scaling on final (F55).
+- **Vectors-To-Final** is a `DirectTo` with `vtf` set: its course is the final approach course, not the one from the aircraft (F103).
 - **Dialogs are modal** and own the keys while open: Direct-To, PROC, menus and confirmations. ENT confirms an
   identifier first and activates second, as in the Pilot's Guide.
 - **No I/O.** Opening a chart is intercepted in `main.route_event`; weather pages are read in `render.py`.
@@ -241,14 +245,14 @@ data (training tool) but says so, loudly.
 CIFP into an X-Plane 12 install's `Custom Data/`, so the sim also gets current US
 nav data without a Navigraph subscription. `extract.py` reads `FAACIFP18` into
 X-Plane-shaped rows (reusing `navdata.cifp` line parsers); `merge.py` formats
-them and merges over the pristine `Resources/default data/earth_{nav,fix,awy,hold}.dat`
+them and merges over the pristine `Resources/default data/earth_{nav,fix,awy,hold,msa,mora}.dat`
 (a base row is replaced only when the FAA data supplies the same ident+area+
-region; everything else is kept); `install.py` copies into `Custom Data/` with a
+region; path points and MSAs go airport by airport, grid MORAs square by square;
+everything else is kept, such as markers and GLS); `install.py` copies into `Custom Data/` with a
 SHA-256 manifest and backups so `restore` is exact. Per Laminar's "Navdata in
 X-Plane 11 and 12" article (developer.x-plane.com), `Custom Data/earth_*.dat`
 *completely replace* the base layer (default `CIFP/` included) and must all share
-one cycle, so install also copies `CIFP/` and restamps `earth_mora/msa` to the
-cycle; a `FAACIFP18` there then overrides terminal procedures per US airport
+one cycle, so install also copies `CIFP/`; a `FAACIFP18` there then overrides terminal procedures per US airport
 (and its cycle must match the layer below). Non-US procedures therefore keep the
 bundled 2406 files. Without `CIFP/`, X-Plane stops at start-up with "No Procedures
 found in 'CIFP' folder".
@@ -299,7 +303,7 @@ nothing downloads one.
 | `navmath` / `airac` are pure & dependency-free | Tricky math stays unit-testable in isolation; everything builds on them. |
 | Spherical earth | Sub-knot error at these ranges; keeps the math readable. |
 | IFR-1 byte offsets live only in `ifr1.py` | One place to correct. Confirmed on hardware and pinned by captured frames in `tests/test_ifr1.py`. |
-| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate, the WAAS flag and the page set (`Variant.native`) differ. Avoids a fork. |
+| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate, the WAAS flag and the page set differ. Avoids a fork. |
 | **Instrument faces drawn vector-native; only MIT/OFL assets vendored** | Keeps the repo permissive (see sec.7). We already vector-draw the HSI; CDI/AI/AP are the same kind of work. |
 | Autopilot is a pure state machine emitting `SimModel` commands | Same test discipline as the rest; the AP can later drive an X-Plane feed instead. |
 | **X-Plane feed swaps the motion source, doesn't replace it** | `World.tick` picks `feed.state` when the feed is alive, else the sim; the sim is kept synced to the last live position so a UDP dropout is seamless, not a teleport. |
