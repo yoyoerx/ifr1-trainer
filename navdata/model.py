@@ -18,6 +18,7 @@ __all__ = [
     "CenterSite",
     "Fss",
     "Airspace",
+    "SUA_KINDS",
     "Waypoint",
     "VhfNavaid",
     "NdbNavaid",
@@ -193,13 +194,18 @@ class Fss:
     freqs: tuple[float, ...] = ()
 
 
+# ARINC 424 restrictive airspace types, as the GNS words them (Pilot's Guide sec. 8.7)
+SUA_KINDS = {"A": "ALERT", "C": "CAUTION", "D": "DANGER", "M": "MOA", "P": "PROHIBITED", "R": "RESTRICTED",
+             "T": "TRAINING", "W": "WARNING", "U": "UNSPECIFIED"}
+
+
 @dataclass(frozen=True, slots=True)
 class Airspace:
-    """One Class B/C/D airspace area (Pilot's Guide p.121 "Nearest Airspace Page"; F62 on why not Class E/SUA)."""
+    """One Class B/C/D or special-use airspace area (Pilot's Guide p.121 "Nearest Airspace Page"; F62, F97)."""
 
     ident: str
     name: str
-    cls: str                   # "B" | "C" | "D"
+    cls: str                   # "B" | "C" | "D", or a special-use kind of `SUA_KINDS`
     floor_ft: int | None       # None = unknown; 0 = surface
     ceiling_ft: int | None
     rings: tuple[tuple[Point, ...], ...] = ()
@@ -211,6 +217,26 @@ class Airspace:
     # them 30x/sec regardless of range - the trainer's actual perf bottleneck
     # once that alert check shipped (playtest: CPU pegged, ~19-20 fps).
     bbox: tuple[float, float, float, float] | None = field(default=None, compare=False, repr=False)
+    agency: str = ""           # special use: who controls it, e.g. "FAA SEATTLE ARTCC"
+    floor_agl: bool = False    # the limit is above the ground, not sea level
+    ceiling_agl: bool = False
+
+    @property
+    def title(self) -> str:
+        """What the unit calls it: "CLASS B", "MOA", "RESTRICTED AREA"."""
+        return f"CLASS {self.cls}" if len(self.cls) == 1 else self.cls if self.cls == "MOA" else f"{self.cls} AREA"
+
+    @property
+    def alarm(self) -> str:
+        """Which line of the unit's airspace alarms, and of its map setup, this airspace belongs to."""
+        return {"B": "class_b", "C": "class_c", "D": "class_d", "RESTRICTED": "restricted", "PROHIBITED": "restricted",
+                "MOA": "moa"}.get(self.cls, "other")
+
+    def holds_altitude(self, alt_ft: float, buffer_ft: float = 0.0) -> bool:
+        """Whether ``alt_ft`` is between the limits, or within ``buffer_ft`` of them. A limit above the ground is
+        taken as if it were above sea level for the floor, and leaves the top open: the ground here is unknown."""
+        return (self.floor_ft is None or alt_ft >= self.floor_ft - buffer_ft) and \
+            (self.ceiling_ft is None or self.ceiling_agl or alt_ft <= self.ceiling_ft + buffer_ft)
 
     def __post_init__(self) -> None:
         if self.bbox is not None:
@@ -445,7 +471,7 @@ class NavDatabase:
     airways: dict[str, Airway] = field(default_factory=dict)  # ident -> Airway
     centers: list[CenterSite] = field(default_factory=list)   # ARTCC RCAG sites (F62)
     fss: list[Fss] = field(default_factory=list)
-    airspaces: list[Airspace] = field(default_factory=list)   # Class B/C/D (F62)
+    airspaces: list[Airspace] = field(default_factory=list)   # Class B/C/D (F62) and special use (F97)
     # (FAA airport id, "B"|"C"|"D") -> (controlling facility name, its frequencies) - F64
     airspace_controlling: dict[tuple[str, str], tuple[str, tuple[float, ...]]] = field(default_factory=dict)
     # GPS approach vertical data, keyed (airport, approach ident): the SBAS path point, and which
@@ -603,16 +629,18 @@ class NavDatabase:
     def nearest_fss(self, ref: Point, n: int = 5, *, max_nm: float | None = None):
         return self._nearest(self.fss, ref, n, max_nm)
 
-    def nearest_airspaces(self, ref: Point, n: int = 4, *, max_nm: float | None = None):
+    def nearest_airspaces(self, ref: Point, n: int = 4, *, max_nm: float | None = None, keep=None):
         """By distance to the nearest boundary (``0.0`` when inside), not centroid - matches what a pilot cares
         about ("Nearest Airspace" alerts on proximity to the boundary, p.121).
 
         A ``max_nm`` bound also gates a cheap per-airspace bounding-box
         reject (`Airspace.near`) before the expensive boundary-distance math
         runs - with no bound (e.g. the Nearest Airspace Page browsing
-        unfiltered) every airspace is still scored, same as before."""
+        unfiltered) every airspace is still scored, same as before. ``keep``: a test an airspace must pass."""
         pool = ([aw for aw in self.airspaces if aw.near(ref, max_nm)]
                 if max_nm is not None else self.airspaces)
+        if keep is not None:
+            pool = [aw for aw in pool if keep(aw)]
         scored = sorted(((aw.distance_nm(ref), i), aw) for i, aw in enumerate(pool))
         if max_nm is not None:
             scored = [t for t in scored if t[0][0] <= max_nm]
@@ -621,6 +649,8 @@ class NavDatabase:
     def controlling_agency(self, aw: Airspace) -> tuple[str, tuple[float, ...]] | None:
         """(facility name, frequencies) for the agency that controls ``aw`` (F64) - a Class B/C TRACON's own
         "CLASS B"/"CLASS C"-tagged FRQ.csv frequencies, or a Class D's own tower. ``None`` if not cached."""
+        if aw.agency:
+            return aw.agency, ()
         return self.airspace_controlling.get((aw.ident, aw.cls))
 
     def find(self, ident: str, *, near: Point | None = None, kind: str | None = None):

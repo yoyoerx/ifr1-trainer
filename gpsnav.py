@@ -757,6 +757,7 @@ class Variant:
     map_fields: tuple[str, ...] = MAP_FIELDS  # ... and Map page
     aux_items: dict[str, tuple] = field(default_factory=lambda: AUX_ITEMS)      # the lists on the AUX pages
     map_setup: dict[str, tuple] = field(default_factory=lambda: MAP_SETUP)      # the groups of the Map Setup window
+    alarms_with_cdi: bool = False             # the airspace alarms are on the CDI/Alarms page, not on one of their own
     full_menus: bool = False                  # a menu lists what does not apply now too, greyed out
 
     def step_range(self, rng: float, step: int) -> float:
@@ -787,6 +788,7 @@ VARIANT_530 = Variant(
     aux_items=AUX_ITEMS_500,
     map_setup=MAP_SETUP_500,
     full_menus=True,
+    alarms_with_cdi=True,
 )
 
 # the same faceplate, keys and pages
@@ -2518,11 +2520,11 @@ class GpsNav(GuidePages):
         """"Once one of the described conditions exists, the message annunciator flashes" (p.122): posts one
         message on each *change* of condition (a new airspace, or an existing one's category getting worse or
         better) - not every tick, so the MSG queue isn't spammed while inside/near an area."""
-        if not self.db.airspaces:
+        if not self.db.airspaces or self.alarms_quiet():
             return
         lookahead_nm = max(2.0, gs_kt / 60.0 * 10.0 + 5.0)   # bound the candidate search to the projection range
         best = None
-        for aw in self.db.nearest_airspaces(pos, 6, max_nm=lookahead_nm):
+        for aw in self.db.nearest_airspaces(pos, 6, max_nm=lookahead_nm, keep=self.alarms_enabled):
             cat = aw.alert_category(pos, track_deg, gs_kt)
             if cat is None:
                 continue

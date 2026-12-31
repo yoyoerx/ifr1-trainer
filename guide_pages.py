@@ -13,6 +13,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 
+from guide_extras import GuideExtras
 from navdata.model import Point
 from navmath import along_track_nm, destination, great_circle_nm, initial_bearing, norm360, reciprocal
 
@@ -68,7 +69,7 @@ ORIENTATIONS = ("DTK up", "North up", "Track up")
 # The Map Setup window (Table 3-4). A row is a setting: (key, its two-line label, "on"/"range"/..., first value, first text
 # size or None when it has no name to show, how many presses of CLR leave it on the map). A range is the widest map range it
 # shows at, 0 = Off. The guide gives no factory values: these follow its screen pictures. Not here, since the trainer
-# has nothing behind them: Weather, Traffic, Airspace (special use), user waypoints and the wind vector.
+# has nothing behind them: Weather and Traffic.
 MAP_SETUP: dict[str, tuple[tuple, ...]] = {
     "Map": (("orientation", ("ORIEN", "TATN"), "orientation", "Track up", None, 9),
             ("autozoom", ("AUTO", "ZOOM"), "on", False, None, 9),
@@ -83,6 +84,8 @@ MAP_SETUP: dict[str, tuple[tuple, ...]] = {
                ("int", ("INT", ""), "range", 0.0, "Small", 1)),
     "Control": (("class_b", ("CLASS", "B"), "range", 200.0, None, 2), ("class_c", ("CLASS", "C"), "range", 200.0, None, 2),
                 ("class_d", ("TOWER", "ZONE"), "range", 100.0, None, 2)),
+    "Airspace": (("restricted", ("RSTRC", "TED"), "range", 100.0, None, 2), ("moa", ("MOA", ""), "range", 100.0, None, 2),
+                 ("other", ("OTHER", "SUA"), "range", 100.0, None, 2)),
     "City": (("city_l", ("LARGE", "CITY"), "range", 500.0, "Small", 1), ("city_m", ("MEDUM", "CITY"), "range", 10.0, "Small", 1),
              ("city_s", ("SMALL", "CITY"), "range", 5.0, "Small", 1)),
     "Road": (("freeway", ("FREE", "WAY"), "range", 200.0, None, 1), ("national", ("NATL", "HWY"), "range", 50.0, None, 1),
@@ -90,14 +93,15 @@ MAP_SETUP: dict[str, tuple[tuple, ...]] = {
              ("local_road", ("LOCAL", "ROAD"), "range", 10.0, None, 1)),
     "Other": (("states", ("STATE", "PROV"), "range", 2000.0, None, 2),
               ("water", ("RIVER", "LAKE"), "range", 200.0, "Small", 3),
-              ("rail", ("RAIL", "ROAD"), "range", 10.0, None, 1)),
+              ("rail", ("RAIL", "ROAD"), "range", 10.0, None, 1),
+              ("wind", ("WIND", "VECTR"), "on", False, None, 9)),
 }
 # the 530's taller window has the same settings in fewer groups (530 guide Figure 3-18)
 MAP_SETUP_500: dict[str, tuple[tuple, ...]] = {
     "Map": MAP_SETUP["Map"],
     "Line/Road": MAP_SETUP["Line"] + MAP_SETUP["Road"],
     "Waypoint": MAP_SETUP["Waypoint"] + MAP_SETUP["Airport"] + MAP_SETUP["NAVAID"],
-    "Airspace": MAP_SETUP["Control"],
+    "Airspace": MAP_SETUP["Control"] + MAP_SETUP["Airspace"],
     "City/Other": MAP_SETUP["City"] + MAP_SETUP["Other"],
 }
 _SETTINGS = {row[0]: row for rows in MAP_SETUP.values() for row in rows}
@@ -119,7 +123,7 @@ AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
     "Utility": (("Checklists", False), ("Flight Timers", True), ("Trip Statistics", False),
                 ("RAIM Prediction", False), ("Sunrise / Sunset", False), ("Software Versions", False),
                 ("Database Versions", True)),
-    "Setup 1": (("Airspace Alarms", False), ("CDI / Alarms", True), ("Units / Mag Var", True),
+    "Setup 1": (("Airspace Alarms", True), ("CDI / Alarms", True), ("Units / Mag Var", True),
                 ("Position Format", False), ("Date / Time", False)),
     "Setup 2": (("Display", False), ("Nearest Airport Criteria", False), ("COM Configuration", False)),
 }
@@ -140,7 +144,7 @@ _PAN_LIMIT = 0.40                   # the pointer moves this far from the middle
 _PAN_SNAP = 0.035                   # the pointer picks an object this close
 
 
-class GuidePages:
+class GuidePages(GuideExtras):
     """Mixed into `gpsnav.GpsNav`."""
 
     def _guide_init(self) -> None:
@@ -163,6 +167,7 @@ class GuidePages:
         self.aux_open = ""                       # the AUX list item now open
         self.closest_point: dict | None = None   # Closest Point of FPL? window: {"ident", "brg", "dis"}
         self._idents: dict[str, list[str]] = {}
+        self._extras_init()
 
     def aux_items(self, page: str) -> tuple[tuple[str, bool], ...]:
         return self.variant.aux_items[page] + ((_TERRAIN_VERSIONS,) if page == "Utility" and self.terrain is not None else ())
@@ -584,7 +589,7 @@ class GuidePages:
         if self.map_pan is None or not self.map_values["aviation"]:
             return None
         at, rng = self.map_pan["at"], self.map_range_nm
-        inside = [a for a in self.db.airspaces if a.rings and self.map_shows(f"class_{a.cls.lower()}", rng, self.map_declutter)
+        inside = [a for a in self.db.airspaces if a.rings and self.map_shows(a.alarm, rng, self.map_declutter)
                   and a.near(at, 0.0) and a.distance_nm(at) <= 0]
         return min(inside, key=lambda a: (a.bbox[1] - a.bbox[0]) * (a.bbox[3] - a.bbox[2]) if a.bbox else 0.0, default=None)
 
@@ -685,7 +690,9 @@ class GuidePages:
     def _aux_event(self, page: str, pressed: tuple, outer: int, inner: int) -> bool:
         items = self.aux_items(page)
         if self.aux_open:
-            if set(pressed) & {"CLR", "ENT", "KNOB"}:
+            if self.aux_open == "Airspace Alarms" or self.aux_open == "CDI / Alarms" and self.variant.alarms_with_cdi:
+                self._alarms_event(pressed, outer, inner)
+            elif set(pressed) & {"CLR", "ENT", "KNOB"}:
                 self.aux_open = ""
             elif inner and self.aux_open == "CDI / Alarms":
                 self._cycle_cdi_alarm(inner)
@@ -695,7 +702,7 @@ class GuidePages:
         if "ENT" in pressed:
             name, there = items[min(self.aux_sel, len(items) - 1)]
             if there:
-                self.aux_open = name
+                self.aux_open, self.aux_row, self.aux_list, self.aux_digits = name, 0, None, None
             return True
         if "CLR" in pressed:
             self.cursor.toggle_cursor()

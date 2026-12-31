@@ -19,6 +19,7 @@ import pygame
 from gns430_font import FONTS
 from gpsnav import airport_frequencies
 from gns430_map import MapPages
+from guide_extras import ALARMS
 from guide_pages import FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
 from navmath import arc_points, great_circle_nm, initial_bearing, norm360, reciprocal
 
@@ -780,6 +781,8 @@ class Screen430(MapPages):
         proj = self.chart(sc, rect, centre, up, rng, level=g.map_declutter, own=True)
         if g.map_orientation != "North up":
             self._north_arrow(rect.x + 13, 33 if pan else 14, up)
+        if g.map_values["wind"] and g.wind is not None:
+            self._wind_arrow(rect.right - 14, 33 if pan else 14, up, *g.wind)
         if pan:
             self._pointer(sc, g, pan, proj, rect)
         self._range(rng, 68, 104, f"-{g.map_declutter}" if g.map_declutter else "", land=g.map_values["land"])
@@ -891,9 +894,9 @@ class Screen430(MapPages):
         db = sc.db
         if nearby and db is not None and rng <= 200 and g.map_values["aviation"]:
             for aw in db.airspaces:
-                if aw.rings and g.map_shows(f"class_{aw.cls.lower()}", rng, level) and aw.near(centre, rng):
+                if aw.rings and g.map_shows(aw.alarm, rng, level) and aw.near(centre, rng):
                     for ring in aw.rings:
-                        self._outline([proj(p) for p in ring], aw.cls == "D")
+                        self._outline([proj(p) for p in ring], aw.alarm in ("class_d", "moa", "other"))
         active = g.fpl.active if g.dto is None and legs is None else -1
         wps = g.fpl.waypoints if legs is None else legs
         for i in range(1, len(wps) if legs is not None or g.map_shows("fpl_line", rng) else 0):
@@ -1603,7 +1606,7 @@ class Screen430(MapPages):
                 self.field("B", f"{mhz:.3f}", 63, 31 + 16 * k, on=top + k == info.freq_sel)
             self._option("Done?", 233, 101, info.freq_sel == len(freqs))
             return
-        self.label(f"CLASS {aw.cls}", 60, 9, WHITE)
+        self.label(aw.title, 60, 9, WHITE)
         self._option("Done?", 236, 3, info.sel == 1)
         self.box(57, 16, 230, 31)
         self.text("B", self.fit((aw.name or aw.ident).upper(), 168), 60, 19)
@@ -1623,7 +1626,7 @@ class Screen430(MapPages):
                 self.text("B", "Surface", 194, y + 1, GREEN, "c")
             elif ft is not None:
                 self.value(str(ft), "ft", 193, y, font="B")
-                self.text("B", "msl", 201, y + 1)
+                self.text("B", "agl" if aw.ceiling_agl and y == 88 or aw.floor_agl and y == 102 else "msl", 201, y + 1)
 
     def _option(self, text: str, x: int, y: int, on: bool) -> None:
         w = self.width("B", text)
@@ -1636,7 +1639,7 @@ class Screen430(MapPages):
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Units / Mag Var": self._units,
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
              "Units / Position": self._units}[g.aux_open](sc)
         else:
             self._aux_list(g, page)
@@ -1712,6 +1715,33 @@ class Screen430(MapPages):
         self.label("SYSTEM CDI", 150, 16)
         self.box(147, 25, 229, 41)
         self.value(dis(sc.nav.cdi_scale_nm), "nm", 195, 27, font="B")
+
+    def _airspace_alarms(self, sc) -> None:
+        self.title("AIRSPACE ALARMS")
+        self.box(59, 11, 236, 114)
+        self._alarm_lines(sc.gns, 62, 15, 233, 17, 1)
+
+    def _alarm_lines(self, g, x: int, y: int, right: int, pitch: int, name: int) -> None:
+        """The On / Off lines, the altitude buffer under them, and the window that is open (Figures 10-56 and 10-57)."""
+        first = g.alarm_rows()
+        for i, a in enumerate(ALARMS):
+            t = "On" if g.alarm_on[a[0]] else "Off"
+            self.text("B", a[name], x, y + pitch * i)
+            self.field("B", t, right - self.width("B", t), y + pitch * i, on=g.aux_row == first + i)
+        yb = y + pitch * len(ALARMS)
+        self.text("B", "Altitude Buffer" + ("s" if name == 1 else ""), x, yb)
+        hot = g.aux_row == first + len(ALARMS)
+        if g.aux_digits is None:
+            t = str(g.alarm_buffer_ft)
+            self.field("B", t, right - 8 - self.width("B", t), yb, on=hot)
+        else:
+            digits, at = g.aux_digits
+            w = self.width("B", "0") + 1
+            for k, d in enumerate(digits):
+                self.field("B", str(d), right - 8 - w * (4 - k), yb, on=k == at)
+        self.unit("ft", right - 7, yb, GREEN)
+        if g.aux_list is not None:
+            self.menu(ALARMS[g.aux_row - first][3], ["Off", "On"], g.aux_list, x1=right + 4, y0=y + pitch * (g.aux_row - first) - 8)
 
     def _units(self, sc) -> None:
         self.title("UNITS / MAG VAR")

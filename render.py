@@ -1197,7 +1197,7 @@ class Renderer:
             placed.append(rr)
             self.surf.blit(img, rr)
 
-        # Class B/C/D airspace (F62) - sectional-chart-like outline colors; own-position bounding-box prefilter
+        # Class B/C/D airspace (F62) and special use (F97) - sectional-chart-like outline colors; own-position bounding-box prefilter
         # so a nationwide airspace list costs nothing once off-screen.
         db = getattr(sc, "db", None)
         if db is not None and getattr(db, "airspaces", None):
@@ -1205,7 +1205,8 @@ class Renderer:
             # at load) - walking every one of a nationwide list's boundary
             # points here, every frame, was the map's share of a real
             # playtest CPU/framerate regression (F62's ~42k total points).
-            _AIRSPACE_COLOR = {"B": (60, 110, 220), "C": (200, 60, 190), "D": (60, 130, 210)}
+            _AIRSPACE_COLOR = {"B": (60, 110, 220), "C": (200, 60, 190), "D": (60, 130, 210), "MOA": (120, 50, 110), "RESTRICTED": (150, 60, 60),
+                               "PROHIBITED": (190, 60, 60), "WARNING": (150, 60, 60)}
             for aw in db.airspaces:
                 if not aw.rings or not aw.near(own.pos, rng * 1.2):
                     continue

@@ -24,7 +24,7 @@ W, H = 320, 234
 # after the big 14 px figures the lower part of a unit stands one pixel lower
 _BIG_UNITS = {k: tuple((dx, dy + (i > 0) + (i > 1), rows) for i, (dx, dy, rows) in enumerate(v)) for k, v in _UNITS.items()}
 _PLANE_Y, _ARC = 161, 137                       # Default NAV page: the airplane, and from it to the compass arc
-_WORDS = {"ORIEN": "ORIENT-", "TATN": "ATION", "AVTN": "AVIATN", "MEDUM": "MEDIUM"}       # wider than the 430's
+_WORDS = {"ORIEN": "ORIENT-", "TATN": "ATION", "AVTN": "AVIATN", "MEDUM": "MEDIUM", "RSTRC": "RESTRC-", "VECTR": "VECTOR"}       # wider than the 430's
 
 
 class Screen530(Screen430):
@@ -297,6 +297,8 @@ class Screen530(Screen430):
         proj = self.chart(sc, rect, centre, up, rng, level=g.map_declutter, own=True, taken=((66, 204, 42, 17),))
         if pan:
             self._pointer(sc, g, pan, proj, rect)
+        if g.map_values["wind"] and g.wind is not None:
+            self._wind_arrow(rect.right - 16, 38 if pan else 16, up, *g.wind)
         self._range(rng, 85, 206, f"-{g.map_declutter}" if g.map_declutter else "", land=g.map_values["land"])
         if setup is not None:
             self._map_setup(sc)
@@ -979,7 +981,7 @@ class Screen530(Screen430):
                 self.field("B", f"{mhz:.3f}", 82, 68 + 20 * k, on=top + k == info.freq_sel)
             self._option("Done?", 303, 192, info.freq_sel == len(freqs))
             return
-        self.title(f"CLASS {aw.cls}")
+        self.title(aw.title)
         self._option("Done?", 309, 4, info.sel == 1)
         for t, x, y in (("NAME", 80, 25), ("CONTROLLING AGENCY", 80, 70), ("STATUS", 80, 115), ("VERT LIMITS", 203, 115)):
             self.label(t, x, y)
@@ -1001,7 +1003,7 @@ class Screen530(Screen430):
                 self.text("B", "Surface", 255, y, GREEN, "c")
             elif ft is not None:
                 self.value(str(ft), "ft", 249, y, font="B")
-                self.text("B", "msl", 262, y)
+                self.text("B", "agl" if aw.ceiling_agl and y == 129 or aw.floor_agl and y == 147 else "msl", 262, y)
         self._option("View Frequencies?", 248, 200, info.sel == 0)
 
     def _option(self, text: str, x: int, y: int, on: bool) -> None:
@@ -1109,7 +1111,7 @@ class Screen530(Screen430):
             for y in (23, 60):
                 self.box(x, y, x + 111, y + 19)
         v = g.cdi_alarm_max_nm
-        hot = self.blink
+        hot = self.blink and g.aux_row == 0
         t = "Auto" if v is None else f"{v:.2f}"
         x = 131 - self.width("B", t) // 2
         if hot:
@@ -1120,12 +1122,8 @@ class Screen530(Screen430):
         self.value(dis(sc.nav.cdi_scale_nm), "nm", 274, 27, font="B")
         self.text("B", "Auto", 131, 64, GREEN, "c")
         self.text("B", "Off", 205, 64)
-        self.box(76, 98, 309, 216)
-        rows = (("Class B, CTA", "On"), ("Class C, TMA", "On"), ("Towers, Control Zones", "On"), ("Restricted", "Off"),
-                ("MOAs & Other Airspace", "Off"))
-        for i, (n, t) in enumerate(rows):
-            self.text("B", n, 82, 104 + 19 * i)
-            self.text("B", t, 295, 104 + 19 * i, GREEN, "r")
+        self.box(76, 98, 309, 218)
+        self._alarm_lines(g, 82, 102, 299, 19, 2)
 
     def _units(self, sc) -> None:
         self.title("UNITS / POSITION")

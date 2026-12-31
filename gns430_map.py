@@ -312,6 +312,15 @@ class MapPages:
         pygame.draw.polygon(self.s, WHITE, [turn(p) for p in ((0, -12), (7, 8), (0, 4), (-7, 8))], 1)
         self.text("E", "N", x, y - 3, WHITE, "c")
 
+    def _wind_arrow(self, x: int, y: int, up: float, wind_from: float, kt: float) -> None:
+        """The wind vector: an arrow the way the wind blows, with its speed. (The guide has no picture of it.)"""
+        a = math.radians(wind_from + 180.0 - up)
+        turn = lambda p: (round(x + p[0] * math.cos(a) - p[1] * math.sin(a)),       # noqa: E731
+                          round(y + p[0] * math.sin(a) + p[1] * math.cos(a)))
+        pygame.draw.line(self.s, WHITE, turn((0, 9)), turn((0, -8)), 2)
+        pygame.draw.lines(self.s, WHITE, False, [turn(p) for p in ((-5, -3), (0, -9), (5, -3))], 2)
+        self.text("E", f"{kt:.0f}", x, y + 12, WHITE, "c")
+
     # -- Setup Map? ------------------------------------------------------------------
     def _map_setup(self, sc) -> None:
         """The right part of the Map page while the map is being set up (Figures 3-17 to 3-19)."""

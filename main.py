@@ -652,6 +652,12 @@ class World:
         step = _PRESSURE_SLEW * dt             # gradual, so a new station is not a jump in altitude
         self.pressure_inhg += _clamp(near[1] - self.pressure_inhg, -step, step)
 
+    def _tell_units(self, st, wind) -> None:
+        """What the units get from other equipment: the altitude, for the airspace alarms, and the wind, for the map."""
+        for unit in (self.gns, self.gns2):
+            if unit is not None:
+                unit.own_alt_ft, unit.wind = st.altitude_ft, wind
+
     def _update_terrain(self, st, dt: float) -> None:
         for unit in (self.gns, self.gns2):
             if unit is not None and unit.terrain is not None:
@@ -680,6 +686,7 @@ class World:
             self.radios.resolve(self.db, st.pos, st.altitude_ft, track_deg=st.track_deg,
                                 nav1_prefer_ident=self.gns.approach_ref,
                                 nav2_prefer_ident=self.gns2.approach_ref if self.gns2 else "")
+            self._tell_units(st, None)
             nav = self.gns.update(st.pos, st.track_deg, st.gs_kt, dt)
             self._auto_vloc(nav)
             self._apply_tunes()
@@ -700,6 +707,7 @@ class World:
         self.radios.resolve(self.db, st.pos, st.altitude_ft, track_deg=st.track_deg,
                             nav1_prefer_ident=self.gns.approach_ref,
                             nav2_prefer_ident=self.gns2.approach_ref if self.gns2 else "")
+        self._tell_units(st, self.sim.current_wind())
         nav = self.gns.update(st.pos, st.track_deg, st.gs_kt, dt)
         self.gns.check_course_select(self._gps_pointer(), self.magvar)
         self._auto_vloc(nav)
