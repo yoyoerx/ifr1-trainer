@@ -1,9 +1,10 @@
 """Format records as earth_*.dat rows and merge them over X-Plane's default files.
 
 Merge rule: a base row is *replaced* when the FAA data supplies the same entity
-(same ident + area + region, per file); every other row (non-US data, markers,
-LPV/GLS path points, and US entities the FAA CIFP does not carry) is kept
-verbatim. Trade-off: an entity decommissioned since the base cycle survives
+(same ident + area + region, per file; path points and MSAs: same airport); every
+other row (non-US data, markers, GLS stations, and US entities the FAA CIFP does
+not carry) is kept verbatim. ``earth_mora.dat`` is a grid: the squares the FAA
+publishes replace those of the base, one by one. Trade-off: an entity decommissioned since the base cycle survives
 until the base file itself drops it.
 """
 
@@ -13,10 +14,11 @@ import re
 from datetime import date
 from pathlib import Path
 
-from .extract import AwyRow, Extracted, FixRow, HoldRow, NavRow
+from .extract import AwyRow, Extracted, FixRow, HoldRow, MsaRow, NavRow
 
 # nav row types we regenerate from the FAA data; everything else in the base is kept
-REPLACED_NAV_TYPES = {"2", "3", "4", "5", "6", "12", "13"}
+REPLACED_NAV_TYPES = {"2", "3", "4", "5", "6", "12", "13", "14", "16"}
+PATH_TYPES = ("14", "16")
 
 _HEADERS = {
     "nav": ("1200", "NavXP1200"),
@@ -33,7 +35,8 @@ def header(kind: str, cycle: str, built: date) -> list[str]:
 
 
 def fmt_nav(r: NavRow) -> str:
-    return (f"{r.type:2d} {r.lat:13.9f} {r.lon:14.9f} {r.elev:8d} {r.freq:8d} {r.range_nm:5d} "
+    rng = f"{r.range_nm:5.1f}" if str(r.type) in PATH_TYPES else f"{r.range_nm:5d}"
+    return (f"{r.type:2d} {r.lat:13.9f} {r.lon:14.9f} {r.elev:8d} {r.freq:8d} {rng} "
             f"{r.bearing:10.3f} {r.ident:>4} {r.area} {r.region} {r.name}")
 
 
@@ -49,6 +52,11 @@ def fmt_awy(r: AwyRow) -> str:
 def fmt_hold(r: HoldRow) -> str:
     return (f"{r.ident:<5} {r.region} {r.area:>4} {r.type:2d} {r.course:8.1f} {r.time_min:8.1f} "
             f"{r.length_nm:8.1f} {r.turn} {r.min_alt:8d} {r.max_alt:8d} {r.speed:8d}")
+
+
+def fmt_msa(r: MsaRow) -> str:
+    sectors = " ".join(f"{b:03d} {alt:03d} {nm:2d}" for b, alt, nm in (*r.sectors, (0, 0, 0)))
+    return f"{r.type:2d} {r.ident:>5} {r.region} {r.airport:>4} {r.north} {sectors}"
 
 
 def _read_body(path: Path) -> list[str]:
@@ -75,12 +83,13 @@ def _nav_key(t: str, ident: str, area: str, region: str) -> tuple:
 
 def merge_nav(base: Path, ex: Extracted, out: Path, cycle: str, built: date) -> dict:
     supplied = {_nav_key(str(r.type), r.ident, r.area, r.region) for r in ex.nav}
+    path_airports = {(r.area, r.region) for r in ex.nav if str(r.type) in PATH_TYPES}
     kept, dropped = [], 0
     for ln in _read_body(base):
         p = ln.split()
-        if (len(p) < 10 or p[0] not in REPLACED_NAV_TYPES or ln.rstrip().endswith("DME-ILS")
-                or _nav_key(p[0], p[7], p[8], p[9]) not in supplied):
-            kept.append(ln)   # includes ILS-DME rows: the FAA data has no ILS DME records
+        if len(p) < 10 or p[0] not in REPLACED_NAV_TYPES or (
+                (p[8], p[9]) not in path_airports if p[0] in PATH_TYPES else _nav_key(p[0], p[7], p[8], p[9]) not in supplied):
+            kept.append(ln)
         else:
             dropped += 1
     body = kept + [fmt_nav(r) for r in ex.nav]
@@ -129,13 +138,34 @@ def merge_hold(base: Path, ex: Extracted, out: Path, cycle: str, built: date) ->
     return {"kept": len(kept), "dropped": dropped, "added": len(ex.hold)}
 
 
-def restamp(base: Path, out: Path, cycle: str) -> None:
-    """Copy a data file unchanged except the ``data cycle NNNN`` in its version line."""
-    raw = base.read_bytes()                       # bytes: the body must stay byte-identical
-    first, nl1, rest = raw.partition(b"\n")       # "I"
-    ver, nl2, body = rest.partition(b"\n")        # version line
-    ver = re.sub(rb"data cycle \d+", f"data cycle {cycle}".encode(), ver, count=1)
-    out.write_bytes(first + nl1 + ver + nl2 + body)
+def _restamped_header(base: Path, cycle: str) -> list[str]:
+    head = base.read_text(encoding="utf-8", errors="replace").splitlines()[:2]
+    return [head[0], re.sub(r"data cycle \d+", f"data cycle {cycle}", head[1], count=1), ""]
+
+
+def merge_msa(base: Path, ex: Extracted, out: Path, cycle: str, built: date) -> dict:
+    airports = {(r.airport, r.region) for r in ex.msa}
+    rows = _read_body(base)
+    kept = [ln for ln in rows if (tuple(ln.split()[3:4]) + tuple(ln.split()[2:3])) not in airports]
+    _write(out, _restamped_header(base, cycle), kept + [fmt_msa(r) for r in ex.msa], trailer=True)
+    return {"kept": len(kept), "dropped": len(rows) - len(kept), "added": len(ex.msa)}
+
+
+def merge_mora(base: Path, ex: Extracted, out: Path, cycle: str, built: date) -> dict:
+    """The counts are grid squares, not rows."""
+    body, changed, total = [], 0, 0
+    for ln in _read_body(base):
+        p = ln.split()
+        key = (int(p[0]), int(p[1])) if len(p) == 32 else None
+        new = ex.mora.get(key, [])
+        for i, v in enumerate(new):
+            if v is not None:
+                p[2 + i] = f"{v:03d}"
+                changed += 1
+        total += max(0, len(p) - 2)
+        body.append(" ".join(p) if new else ln)
+    _write(out, _restamped_header(base, cycle), body, trailer=True)
+    return {"kept": total - changed, "dropped": changed, "added": changed}
 
 
 FILES = {
@@ -143,6 +173,8 @@ FILES = {
     "earth_fix.dat": merge_fix,
     "earth_awy.dat": merge_awy,
     "earth_hold.dat": merge_hold,
+    "earth_msa.dat": merge_msa,
+    "earth_mora.dat": merge_mora,
 }
 
 
