@@ -893,7 +893,7 @@ class PhotoPanel:
         self.draw_airspeed(dst, ias, *(() if c is None else (c.tas_factor,)))
         self.draw_attitude(dst, g("pitch_deg"), g("bank_deg"), c.bar_deg if c else 0.0)
         self.draw_heading(dst, norm360(g("heading_deg") + (c.dg_error if c else 0.0)))
-        self.draw_altimeter(dst, g("altitude_ft") + (baro_inhg - 29.92) * 1000.0, baro_inhg)
+        self.draw_altimeter(dst, g("altitude_ft"), baro_inhg)
         self.draw_vsi(dst, vs)
         self.draw_turn(dst, g("turn_rate_dps"), g("slip_skid"))
         self.draw_nav(dst, nav_head)
@@ -909,5 +909,5 @@ class PhotoPanel:
             self.draw_radios(dst, radios, markers, t)
         else:
             self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
-                             function=controls.xpdr_function(g("altitude_ft")))
+                             function=controls.xpdr_function(g("pressure_alt_ft")))
             controls.draw_lit(dst, self)

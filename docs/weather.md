@@ -58,6 +58,12 @@ python main.py --plan "KBOS ... KJFK"   # then Shift+PgUp to AUX, PgDn to Weathe
 
 On the GNS page, press the KNOB and turn the outer knob to change airport.
 
+## Air pressure
+
+The altimeter reads right when it is set to the altimeter setting of the nearest downloaded METAR, within 100 nm and up
+to 3 hours old. The planner downloads METARs for its route, and so do the commands above. Without one the pressure is
+29.92. Each 0.01 off the right setting is 10 ft on the altimeter, and the autopilot follows the altimeter.
+
 ## Automatic refresh
 
 `--wx-auto-refresh` keeps downloading in the background: METARs and TAFs for the airports in the flight

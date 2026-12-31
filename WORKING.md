@@ -64,6 +64,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F88: the autopilot holds the altitude the altimeter shows, and the air pressure comes from the nearest cached METAR.
 - **2026-12-31** — F86, F87: the GNS 430 map shows lakes, rivers, borders, roads, railroads and towns, with the Map Setup window
   and Auto Zoom. `--terrain` adds the unit's TERRAIN option.
 - **2026-12-30** — F85: the GNS 430 follows its own Pilot's Guide: screen at 240 x 128 pixels, page groups, menus, map

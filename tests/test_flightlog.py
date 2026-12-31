@@ -19,7 +19,7 @@ class Clock:
 def _world():
     w = NS(ap=Autopilot(), gps_follow=False, manual_heading=305.0, magvar=-11.0, feed_live=False,
            radios=NS(audio=AudioPanel(), nav1=NS(active_mhz=111.9, station_ident="IHGR", obs_deg=0.0)),
-           ias_target=110.0, _ias_managed=False, paused=False, ground_status="", gns=NS(messages=[]))
+           baro_inhg=30.17, pressure_inhg=30.16, ias_target=110.0, _ias_managed=False, paused=False, ground_status="", gns=NS(messages=[]))
     nav = NavState(valid=True, mode="LEG", cdi_source="GPS", from_ident="EMI", to_ident="HAIGS", dtk=301.0, xtk_nm=-1.5)
     own = SimModel(pos=Point(39.5, -77.1), heading_deg=305.0, altitude_ft=3000.0, tas_kt=110.0).state
     return w, NS(nav=nav, own=own)

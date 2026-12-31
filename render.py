@@ -2388,7 +2388,8 @@ class Renderer:
             self._t(lab, lr.centerx, lr.y + 2, font=self.f_sm,
                     color=(0, 0, 0) if on else DIM, center=True)
 
-        self._t(f"ALT {getattr(own,'altitude_ft',0):6.0f}", rx, rect.bottom - 54,
+        alt = getattr(sc.sixpack or own, "altitude_ft", 0)        # as the altimeter reads it
+        self._t(f"ALT {alt:6.0f}", rx, rect.bottom - 54,
                 font=self.f_sm, color=TEXT)
         self._t(f"VS  {getattr(own,'vs_fpm',0):+5.0f}", rx, rect.bottom - 38,
                 font=self.f_sm, color=TEXT)
@@ -2554,10 +2555,9 @@ def draw_six_pack(surf, rect, sp, r, baro_inhg=29.92, hdg_bug=None, spd_bug=None
     # attitude indicator
     _attitude(surf, atx, aty, rad, getattr(sp, "pitch_deg", 0.0), getattr(sp, "bank_deg", 0.0))
 
-    # altimeter: 100-ft hand + 1000-ft hand; indicated alt reflects the Kollsman
+    # altimeter: 100-ft hand + 1000-ft hand, at the indicated altitude
     _dial(surf, alx, aly, rad)
-    pa = getattr(sp, "altitude_ft", 0.0)
-    alt = pa + (baro_inhg - 29.92) * 1000.0             # ~1000 ft / inHg
+    alt = getattr(sp, "altitude_ft", 0.0)
     _needle(surf, alx, aly, (alt % 1000) / 1000 * 360, rad - 6, WHITE, 3, back=rad * 0.2)
     _needle(surf, alx, aly, (alt % 10000) / 10000 * 360, rad * 0.6, WHITE, 2, back=rad * 0.2)
     _windowed_text(surf, alx, aly + rad * 0.34, f"{alt:.0f}", r.f_lcd, CYAN, r)

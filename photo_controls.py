@@ -379,8 +379,8 @@ class PhotoControls:
             if w.ap.roll_engaged:
                 w.ap.set_preselect(max(0.0, w.ap.alt_preselect + step))
             else:
-                base = w.sim.target_altitude
-                w.sim.command(altitude=max(0.0, round(base / 100) * 100 + step), clear_vs=True)
+                base = w.sim.target_altitude + w.altimeter_error_ft        # as the altimeter reads it
+                w.sim.command(altitude=max(0.0, round(base / 100) * 100 + step) - w.altimeter_error_ft, clear_vs=True)
         elif name == "vs":
             if not w.ap.roll_engaged:          # by hand, like the heading and altitude dials
                 now = w.sim.target_vs
@@ -540,7 +540,7 @@ class PhotoControls:
         if name == "alt":
             if w.ap.roll_engaged:
                 return f"Autopilot altitude {w.ap.alt_preselect:.0f} ft", f"{turn}   Shift: 500 ft"
-            return f"Fly to {w.sim.target_altitude:.0f} ft", f"{turn}   Shift: 500 ft"
+            return f"Fly to {w.sim.target_altitude + w.altimeter_error_ft:.0f} ft", f"{turn}   Shift: 500 ft"
         if name == "vs":
             hint = f"{turn}   Shift: 500 fpm"
             if not w.ap.roll_engaged:

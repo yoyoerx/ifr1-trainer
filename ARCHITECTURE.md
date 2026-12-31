@@ -156,7 +156,8 @@ driving X-Plane.
   because the two ends of a runway can share a frequency (F75).
 - **`radios.py` localizer courses** are magnetic and are converted with the airport's variation, not the WMM's.
 - **`autopilot.py`** flies the GPS track or the localizer whatever the course knob says. The knob matters only on
-  a VOR (F80).
+  a VOR (F80). It works in indicated altitude: `World.tick` converts to and from the true altitude of `SimModel` with
+  `World.altimeter_error_ft` (altimeter setting against the pressure of the nearest cached METAR, F88).
 - **`instruments.py`** feeds the NAV1 head from the GPS or the receiver, following the CDI key (F33). With `--dual`,
   NAV2 follows the second unit the same way.
 - **`instruments.WetCompass`** keeps state from tick to tick (`World.compass`). `World._six_pack` fills

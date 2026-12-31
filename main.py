@@ -298,6 +298,25 @@ def _load_cached_winds_aloft(station: str):
     return profile
 
 
+def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
+    """``(airport position, altimeter setting)`` from every METAR cached in the last few hours.
+    Whatever downloaded them (the planner, `datasrc.wx`, --wx-auto-refresh), this only reads."""
+    from datasrc import wx
+    root = root or wx.default_data_root()
+    out = []
+    for path in (wx.wx_dir(root) / "metar").glob("*_latest.json"):
+        try:
+            payload = wx.load_latest(root, "metar", path.name.removesuffix("_latest.json"))
+            age = wx.staleness_minutes(payload)
+            m = payload["stations"][0]
+            apt = db.airport(m["station"])
+            if apt is not None and m["altim_inhg"] and age is not None and age <= _METAR_MAX_AGE_MIN:
+                out.append((apt.pos, round(m["altim_inhg"], 2)))
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue                               # half-written or odd file: do without it
+    return out
+
+
 def _wx_station_point(db, ident: str):
     """``(IDENT, lat, lon)`` for a --wx-station ident from the loaded nav
     data (airport first, then navaid/fix), or ``None`` if it isn't there."""
@@ -441,7 +460,7 @@ class World:
         self.manual_heading = self.sim.heading
         self.hand_turn = 0                    # -1 / +1: a standard-rate turn flown by hand, until levelled
         self.show_msg = False                 # Message page visible (MSG key / M)
-        self.baro_inhg = 29.92                # altimeter setting (COM2 shift knob)
+        self.baro_inhg = instr.STD_INHG       # altimeter setting (COM2 shift knob)
         import scoring
         self.score = scoring.ScoreTracker()   # grades the flying, printed on exit
         self.shift_latched = False            # knob-latched modifier for the current mode
@@ -587,6 +606,34 @@ class World:
         else:
             self.sim.command(altitude=self.sim.altitude, clear_vs=True)
 
+    # -- air pressure and the altimeter ------------------------------
+    pressure_inhg = instr.STD_INHG            # actual sea-level pressure here
+    _pressure_known = False                   # a METAR has been found
+    _pressures: tuple | list = ()             # _cached_pressures, re-read every minute
+    _pressures_t = -1e9
+
+    @property
+    def altimeter_error_ft(self) -> float:
+        """Indicated minus true altitude: 0 with the altimeter set to the local pressure."""
+        return instr.altimeter_error_ft(self.baro_inhg, self.pressure_inhg)
+
+    def _update_pressure(self, pos, dt: float) -> None:
+        """Follow the nearest METAR's altimeter setting; 29.92 when there is none."""
+        if self.t - self._pressures_t >= _METAR_REREAD_S:
+            self._pressures_t = self.t
+            self._pressures = _cached_pressures(self.db)
+        near = min(((great_circle_nm(pos, p), v) for p, v in self._pressures), default=None)
+        if near is None or near[0] > _METAR_MAX_NM:
+            return
+        if not self._pressure_known:
+            # the flight begins with the altimeter set, unless the pilot has already turned it
+            if abs(self.baro_inhg - self.pressure_inhg) < 0.005:
+                self.baro_inhg = near[1]
+            self.pressure_inhg, self._pressure_known = near[1], True
+            return
+        step = _PRESSURE_SLEW * dt             # gradual, so a new station is not a jump in altitude
+        self.pressure_inhg += _clamp(near[1] - self.pressure_inhg, -step, step)
+
     def _update_terrain(self, st, dt: float) -> None:
         for unit in (self.gns, self.gns2):
             if unit is not None and unit.terrain is not None:
@@ -603,6 +650,7 @@ class World:
             self.feed.poll()
             ext = None if self.driving_xplane else self.feed.state
         self.feed_live = ext is not None
+        self._update_pressure((ext or self.sim.state).pos, dt)
 
         if ext is not None:
             st = ext
@@ -626,7 +674,7 @@ class World:
             panel = self._panel(own_i, nav)
             sp = self._six_pack(st, dt)
             self.score.sample(nav, st, panel, nav_head=n1,
-                              alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
+                              alt_target=self._held_altitude())
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
         st = self.sim.state
@@ -650,8 +698,9 @@ class World:
         if self.ap.roll_engaged or self.gps_follow:
             self.hand_turn = 0
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
+            # it works in altimeter feet: the selected and the held altitude are what the altimeter reads
             cmd = self.ap.update(
-                nav, st, self.magvar, dt=dt,
+                nav, replace(st, altitude_ft=st.altitude_ft + self.altimeter_error_ft), self.magvar, dt=dt,
                 vloc_course_deg=self.radios.nav1.course_deg,   # the beam on a localizer, the OBS card on a VOR
                 vloc_deflection=n1.deflection, vloc_valid=n1.valid,
                 gs_deflection=gp_dev if gp_live else n1.gs_deflection,
@@ -678,11 +727,16 @@ class World:
         panel = self._panel(own_i, nav)
         sp = self._six_pack(st, dt)
         self.score.sample(nav, st, panel, nav_head=n1,
-                          alt_target=self.ap.alt_hold_ft if self.ap.engaged else None)
+                          alt_target=self._held_altitude())
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
+    def _held_altitude(self) -> float | None:
+        """The autopilot's held altitude as a true altitude, for the score."""
+        held = self.ap.alt_hold_ft if self.ap.engaged else None
+        return None if held is None else held - self.altimeter_error_ft
+
     def _six_pack(self, st, dt: float):
-        sp = instr.six_pack(st, self.magvar)
+        sp = instr.six_pack(st, self.magvar, self.baro_inhg, self.pressure_inhg)
         return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
 
     def _check_ground_contact(self) -> None:
@@ -821,7 +875,7 @@ class World:
         if cmd.heading is not None:
             kw["heading"] = cmd.heading
         if cmd.altitude is not None:
-            kw["altitude"] = cmd.altitude
+            kw["altitude"] = cmd.altitude - self.altimeter_error_ft
         if cmd.vs is not None:
             kw["vs"] = cmd.vs
         elif cmd.clear_vs:
@@ -886,6 +940,10 @@ _AP_BTN = {
 _FMS_BEZEL = {"AP": "CDI", "HDG": "OBS", "NAV": "MSG",
               "APR": "FPL", "ALT": "VNAV", "VS": "PROC"}
 _BARO_MIN, _BARO_MAX = 28.00, 31.00
+_METAR_MAX_AGE_MIN = 180.0      # an older METAR says nothing about the pressure now
+_METAR_MAX_NM = 100.0
+_METAR_REREAD_S = 60.0
+_PRESSURE_SLEW = 0.0005         # inHg per second: 30 ft/min on the altimeter
 # Modes where a latched "shift" (toggled by the knob press) changes what the
 # knobs do, and the label of that shifted function.
 _SHIFT_FN = {"COM1": "HDG BUG", "COM2": "BARO", "NAV1": "CRS1",

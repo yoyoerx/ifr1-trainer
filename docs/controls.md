@@ -76,6 +76,10 @@ holds an indicated airspeed and the sim converts it to TAS for the current
 altitude, so a constant-IAS climb reads rising TAS and groundspeed. The keyboard's
 `,` and `.` trim the same set-point.
 
+The autopilot's altitudes are altimeter altitudes: change the altimeter setting while it holds an altitude and the
+aircraft climbs or descends until the altimeter reads that altitude again. See
+[air pressure](weather.md#air-pressure) for what the right setting is.
+
 Hold **SWAP** in COM1 or COM2 for 121.500.
 
 ## Keyboard

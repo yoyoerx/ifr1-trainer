@@ -1925,6 +1925,21 @@ Not in the guide, so chosen here:
 Checked by flying 3 degree approaches, departures and a 1,000 ft level pass at every runway of 24 airports with the real data. The ones on open
 ground gave no alert; the alerts left were at mountain airports and those with a hill under the approach (KASE, KEGE, KCBE, KSFO 1L).
 
+### F88 - The autopilot ignored the altimeter setting
+
+Reported in flight 2026-12-30: 2,800 ft selected, 3,050 ft on the altimeter. Two causes:
+
+- **The autopilot compared the selected altitude with the true altitude.** It now works in altimeter feet
+  (`World.altimeter_error_ft`), so the selected altitude, the held altitude and the modifier knob all mean what the altimeter
+  reads. Turning the altimeter knob in ALT moves the aircraft to match (Kevin's choice).
+- **The pressure outside was always 29.92**, so an altimeter set to the real 30.17 read 250 ft high. With only the first fix the
+  aircraft would have flown 250 ft low, against ATC, the glideslope and the terrain. The pressure now comes from the nearest METAR
+  in the cache (up to 3 hours old, within 100 nm), changing at most 30 ft per minute; without one it stays 29.92. The altimeter
+  starts out set to it, unless X-Plane or the pilot has set it.
+
+The altitude beside the heading dial on `stack`, the one on `gps`, the hand-flown altitude of the `n7153w` altimeter and
+the transponder's flight level follow the same rule. The GNS, glideslope, terrain and X-Plane use true altitude.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.

@@ -209,7 +209,7 @@ def test_instrument_knobs(rig, monkeypatch):
     assert w.ias_target == ias + 5
     alt = w.sim.target_altitude
     roll(c, "alt", 2, monkeypatch)
-    assert w.sim.target_altitude == alt + 200
+    assert w.sim.target_altitude + w.altimeter_error_ft == pytest.approx(alt + 200)     # on the altimeter, set to 29.94
     w.gps_follow = True
     h = w.manual_heading
     roll(c, "hdg", 1, monkeypatch)
