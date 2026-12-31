@@ -31,8 +31,10 @@ def snapshot(w, fr) -> dict[str, str]:
         flying = "X-Plane"
     elif ap.roll_engaged:
         flying = "autopilot"
-    elif getattr(w, "hand_turn", 0):
-        flying = "2-minute turn " + ("right" if w.hand_turn > 0 else "left")
+    elif getattr(w, "hand_turn", None) == 0:
+        flying = "rolling level"
+    elif getattr(w, "hand_turn", None):
+        flying = f"{'2' if abs(w.hand_turn) > 2 else '4'}-minute turn " + ("right" if w.hand_turn > 0 else "left")
     else:
         flying = "GPS follow" if w.gps_follow else f"heading {_deg(w.manual_heading - w.magvar)}"
     leg = "none"

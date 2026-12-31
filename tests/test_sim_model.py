@@ -48,7 +48,7 @@ def test_turns_the_short_way_to_target_heading():
     sim = SimModel(pos=ORIGIN, heading_deg=360.0, tas_kt=120.0)
     sim.command(heading=350.0)
     sim.step(1.0)
-    assert sim.state.heading_deg == pytest.approx(357.0, abs=0.01)   # turned LEFT
+    assert sim.state.heading_deg == pytest.approx(359.5, abs=0.01)   # turned LEFT, still rolling in
     _run(sim, 30)
     assert sim.state.heading_deg == pytest.approx(350.0, abs=0.5)
 
@@ -56,8 +56,9 @@ def test_turns_the_short_way_to_target_heading():
 def test_reaches_far_target_heading_at_standard_rate():
     sim = SimModel(pos=ORIGIN, heading_deg=360.0, tas_kt=120.0)
     sim.command(heading=90.0)
-    st = sim.step(1.0)
-    assert st.bank_deg > 10.0                                 # banking into the turn
+    _run(sim, 5)
+    assert sim.state.turn_rate_dps == pytest.approx(3.0)
+    assert sim.state.bank_deg == pytest.approx(18.2, abs=0.1)  # coordinated at 120 kt
     _run(sim, 40)
     assert sim.state.heading_deg == pytest.approx(90.0, abs=0.5)
     assert sim.state.bank_deg == pytest.approx(0.0)
@@ -247,7 +248,23 @@ def test_turn_rate_limit_caps_how_fast_the_heading_changes():
     sim.command(heading=90.0, turn_rate=1.0)
     for _ in range(10):
         sim.step(1.0)
-    assert sim.heading == pytest.approx(10.0)          # 1 deg/s, not the 3 deg/s standard rate
+    assert sim.heading == pytest.approx(9.5)           # 1 deg/s once rolled in, not the 3 deg/s standard rate
     sim.command(turn_rate=3.0)
     sim.step(1.0)
-    assert sim.heading == pytest.approx(13.0)
+    assert sim.heading == pytest.approx(11.0)          # 9.5 + the average of 1 and 2 deg/s
+
+
+@pytest.mark.parametrize("dt", (1 / 30, 0.5, 2.0))
+@pytest.mark.parametrize("change", (0.5, 4.0, 90.0, -170.0))
+def test_rolls_in_and_out_without_snapping_or_overshooting(dt, change):
+    sim = SimModel(pos=ORIGIN, heading_deg=100.0, tas_kt=120.0)
+    sim.command(heading=100.0 + change)
+    rate, turned, way = 0.0, 0.0, 1 if change > 0 else -1
+    for _ in range(round(80 / dt)):
+        before = sim.heading
+        st = sim.step(dt)
+        assert abs(st.turn_rate_dps - rate) <= 1.0 * dt + 1e-6         # never a jump in rate (or bank)
+        rate = st.turn_rate_dps
+        turned += angle_diff(sim.heading, before) * way
+        assert turned <= abs(change) + 0.05
+    assert turned == pytest.approx(abs(change), abs=1e-6) and st.turn_rate_dps == st.bank_deg == 0.0

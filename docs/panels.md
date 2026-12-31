@@ -143,8 +143,9 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **Timers**: MIN and SEC (click or wheel) set a countdown and STOP/START runs it; with nothing set it counts
   up from zero. The display flashes when a countdown ends. Hold any of the three buttons to reset.
 - **True airspeed ring**: turn the airspeed indicator's knob until your pressure altitude (thousands of feet, top
-  window; the transponder shows it) stands over the outside air temperature (C, warm to the left). Then read true
-  airspeed in mph under the needle, in the white window. The knob's tooltip gives the outside air temperature.
+  window) stands over the outside air temperature (C, warm to the left). Then read true airspeed in mph under the
+  needle, in the white window. The knob's tooltip gives both numbers. Pressure altitude is what the altimeter would
+  read at 29.92, so it differs from the altitude you are flying whenever the setting is anything else.
 - **Miniature airplane**: the attitude indicator's knob moves the yellow bar up and down.
 - **Instruments**: the altimeter's knob sets the pressure, the CDI's sets the course, the heading
   indicator's spins its card. The wheel over the airspeed, altimeter or heading dial itself
@@ -152,8 +153,10 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **Vertical speed indicator**: the wheel sets the autopilot's vertical speed, 100 fpm a notch (500 with Shift). If the
   autopilot is steering but not in VS, the first notch engages VS from the rate being flown. With the autopilot off it
   sets the rate you fly by hand; back to zero, or a new altitude on the altimeter, ends it.
-- **Turn coordinator**: click **L** or **R** for a standard-rate (2-minute, 3° a second) turn, and the airplane in the
-  middle to level the wings. The turn goes on until you stop it, for practicing timed turns. You are flying it by hand,
+- **Turn coordinator**: click **L** or **R** for a standard-rate (2-minute, 3° a second) turn, and between
+  the level mark and the mark below it, on either side, for half that rate. Click the airplane in the middle to level
+  the wings. The turn goes on until you stop it, for practicing timed turns. It takes 3 seconds to roll into or out of a
+  standard-rate turn, so level the wings about 5° before the heading you want; the minutes still come out right. You are flying it by hand,
   so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
   follows the plan again.
 

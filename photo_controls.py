@@ -76,7 +76,8 @@ CONTROLS = {
     "baro": ("c", 362, 925, 38), "obs": ("c", 1329, 1044, 34), "dg": ("c", 1313, 569, 30),
     "tas": ("c", 568, 547, 36), "bar": ("c", 931, 560, 38),
     "vs": ("c", 177, 979, 133),
-    # the turn coordinator: its letters and its airplane
+    # the turn coordinator: between its level and 2-minute marks, its letters, and its airplane
+    "turn:half-l": ("c", 389, 1189, 21), "turn:half-r": ("c", 625, 1189, 21),
     "turn:l": ("c", 409, 1237, 36), "turn:r": ("c", 607, 1237, 36), "turn:level": ("c", 507, 1165, 52),
     # have the simulator side taxi, take off or land (only there when linked to one)
     "next": ("r", *photo_panel.BUTTON),
@@ -87,6 +88,7 @@ _LCD, _LCD_OFF, _LCD_ON = (163, 165, 163), (152, 154, 152), (26, 29, 27)      # 
 _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1": (2065, 214), "nav2": (2118, 214),
             "dme": (2172, 214), "adf": (2225, 214), "mic1": (1885, 259), "mic2": (1938, 259), "mic3": (1990, 259),
             "com12": (2065, 259)}
+_TURN_DPS = {"l": -3.0, "half-l": -1.5, "level": 0.0, "half-r": 1.5, "r": 3.0}      # 3 deg/s is standard rate
 _XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
 _VOLUME = {"gns:comvol": "com1", "sl:vol": "com2", "gns:navvol": "nav1"}
 # controls that do something else when held (or right-clicked)
@@ -332,7 +334,7 @@ class PhotoControls:
         elif name == "next":
             w.press_sim_action()
         elif unit == "turn":
-            w.turn_by_hand({"l": -1, "r": 1, "level": 0}[key])
+            w.turn_by_hand(_TURN_DPS[key])
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
             x = CONTROLS[name][1]
             self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
@@ -534,11 +536,11 @@ class PhotoControls:
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
         if name == "tas":
-            st = w.sim.state
-            oat = w.sim.oat_c
-            mark = photo_panel.tas_ring_temp(self.tas_factor, st.altitude_ft)
-            return f"True airspeed ring: {st.altitude_ft / 1000:.1f} thousand ft is at {mark:.0f} C", \
-                f"outside air is {oat:.0f} C: {'set, read TAS under the needle' if abs(mark - oat) < 1.5 else turn}   Shift: x10"
+            pa, oat = w.pressure_alt_ft, w.sim.oat_c       # the two numbers that line up in the top window
+            mark = photo_panel.tas_ring_temp(self.tas_factor, pa)
+            return f"Pressure altitude {round(pa, -1):,.0f} ft, outside air {oat:.0f} C", \
+                ("set: read true airspeed under the needle" if abs(mark - oat) < 1.5 else
+                 f"turn until {pa / 1000:.1f} on the ring is at {oat:.0f} C (now at {mark:.0f} C)   Shift: x10")
         if name == "bar":
             return f"Miniature airplane {self.bar_deg:+.1f} deg", f"{turn}   Shift: x10"
         if name == "obs":
@@ -567,7 +569,8 @@ class PhotoControls:
             off = "disconnects the autopilot" if w.ap.roll_engaged else "stops following the plan" if w.gps_follow else ""
             if key == "level":
                 return "Wings level", off
-            return f"2-minute turn {'left' if key == 'l' else 'right'}", off or "click the airplane to level the wings"
+            way = "left" if key[-1] == "l" else "right"
+            return (f"Half standard rate turn {way} (4 minutes)" if key.startswith("half") else f"2-minute turn {way}"), off or "click the airplane to level the wings"
         if name == "ias":
             return f"Airspeed target {w.ias_target:.0f} kt", f"{turn}   Shift: x2"
         return name, ""

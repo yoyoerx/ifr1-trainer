@@ -2002,6 +2002,16 @@ which cannot tell the two ends of a runway apart. In reality only one is on the 
 its front-course side and flying toward the runway). Climbing out after a missed approach the receiver holds the one it has; once out of its beam
 it takes the one for the side of the airport it is on. A loaded approach still decides first.
 
+### F94 - Turns snapped to their full rate, and flight-plan turns began late
+
+Requested by the user 2026-12-31. `SimModel` went from level to standard rate, and back, in one frame, always at 25 deg of bank. The turn
+rate now builds and dies at 1 deg/s per second (3 s to standard rate), the roll-out starts early enough to stop on the heading, and the
+bank is the coordinated one for the airspeed (about 17 deg at 110 kt).
+
+That showed that the GPS began its turns late: the lead was for 25 deg of bank, but the airplane turns at standard rate, which is wider
+below about 170 kt, so it swung 6 to 19 deg past the next course and back. The lead is now the larger of that one and a standard-rate
+turn's with half the roll time added (`navmath.standard_rate_lead_nm`). The "Steep turn ahead" message still goes by 25 deg.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
