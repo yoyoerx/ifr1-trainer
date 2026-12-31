@@ -262,3 +262,11 @@ def test_cli_fetch_unknown_selector_is_an_error(tmp_path, monkeypatch, capsys):
     dtpp.main(["--data-dir", str(tmp_path), "--cycle", "2609", "update-index"])
     rc = dtpp.main(["--data-dir", str(tmp_path), "--cycle", "2609", "fetch", "KLNS", "nope"])
     assert rc == 1
+
+
+def test_an_alaska_airport_is_found_by_either_identifier():
+    """In 2613's list: apt_ident="ANC" icao_ident="PANC". Adding a K to ANC, or taking the P off, finds nothing (F96)."""
+    xml = SAMPLE_METAFILE.replace(b'apt_ident="BOS"', b'apt_ident="ANC" icao_ident="PANC"')
+    records = dtpp.parse_metafile(xml)
+    for ident in ("PANC", "ANC"):
+        assert [r.pdf_name for r in dtpp.charts_for_airport(records, ident)] == ["00001IL4R.PDF"]
