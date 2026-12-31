@@ -10,6 +10,7 @@ import pygame
 
 from gns430_map import BLACK, CYAN, GREEN, WHITE
 from guide_extras import ALARMS
+from stored_plans import TRANSFERS
 from user_waypoints import USER_MAX, position_digits
 
 
@@ -168,6 +169,89 @@ class ExtraPages:
                 self.field("B", names[i] if i < len(names) else "_____", x, y, on=i == w["sel"] and i < len(names), width=0)
         self.scrollbar(x1 + 3, y0 + 4, y1 - 1, top, rows, (len(names) + 2) // 3)
 
+    # -- Direct-to by facility name or city (sec. 4.1) ----------------------------------------
+    def _spelled(self, chars, at: int, x: int, y: int) -> None:
+        """Text being entered, with the cursor on one character."""
+        for i, c in enumerate("".join(chars).rstrip().ljust(at + 1)):
+            hot = i == at and self.blink
+            w = self.width("B", c) if c != " " else 6
+            if hot:
+                pygame.draw.rect(self.s, GREEN, (x - 1, y - 1, w + 2, self.ROW_H["B"]))
+            if c != " ":
+                self.text("B", c, x, y, BLACK if hot else GREEN)
+            x += w + 1
+
+    def _dto_text(self, d, shown: str, x: int, y: int) -> None:
+        if d.typed is None:
+            self.field("B", shown or "_" * 19, x, y, on=True)
+        else:
+            self._spelled(shown or d.typed[0], d.typed[1], x, y)
+
+    # -- stored flight plans (sec. 5.1) ---------------------------------------------------------
+    def _plan_head(self, g, number, comment, nx: int, cx: int, y: int) -> tuple:
+        """The top of the Active Flight Plan Page or of a stored plan's page. Returns the waypoints, the cursor's state and
+        the active waypoint, -1 in a stored plan."""
+        st = g.stored
+        plan = g.stored_plan() if st is not None else g.fpl
+        wps = plan.waypoints
+        self.title("FLIGHT PLAN" if st is not None else "ACTIVE FLIGHT PLAN")
+        self.box(*number)
+        self.text("B", f"{st['slot'] + 1:02d}" if st is not None else "00", nx, y)
+        self.box(*comment)
+        if st is not None and st["text"] is not None:
+            self._spelled(*st["text"], cx, y)
+        elif wps:
+            last = next((w.ident for w in reversed(wps) if not w.proc_kind), wps[-1].ident)
+            name = (plan.comment or f"{wps[0].ident}/{last}").replace(" / ", "/").replace("/", " / ")
+            self.field("B", self.fit(name, comment[2] - cx - 4), cx, y, on=st is not None and st["row"] < 0)
+        return wps, g._fpl_edit if st is None else st, g._active_index() if st is None else -1
+
+    # -- crossfill (sec. 10.2) ----------------------------------------------------------------------
+    def _crossfill(self, sc) -> None:
+        g, x, big = sc.gns, sc.gns.xfill, self.SIZE[0] > 240
+        rows = g.xfill_rows()
+        row = rows[x["row"]]
+        self.title("CROSSFILL")
+        # label and box places: method, status, transfer, side; then where "Initiate Transfer?" ends
+        (mx, my, mw), (sx, sw), (tx, ty, tw), (dx, dy, dw), (ax, ay), h = (
+            ((80, 13, 111), (203, 107), (80, 54, 230), (80, 97, 40), (308, 140), 19) if big else
+            ((60, 13, 80), (150, 85), (60, 43, 175), (60, 75, 28), (236, 101), 15))
+        off = 10 if big else 9
+        pad = 4 if big else 3
+        for t, lx, ly in (("METHOD", mx, my), ("STATUS", sx, my), ("TRANSFER", tx, ty), ("CROSS-SIDE", dx + dw + 8, dy + pad + 2)):
+            self.label(t, lx, ly)
+        self.box(mx - 3, my + off, mx - 3 + mw, my + off + h)
+        self.box(sx - 3, my + off, sx - 3 + sw, my + off + h)
+        self.box(tx - 3, ty + off, tx - 3 + tw, ty + off + h)
+        self.box(dx - 3, dy, dx - 3 + dw, dy + h)
+        self.field("B", "Auto" if g.xfill_auto else "Manual", mx + 1, my + off + pad, on=row == "method")
+        self.text("B", "Not Avail" if g.partner is None else "Complete" if x["done"] else "Ready", sx + 1, my + off + pad)
+        kind, words = TRANSFERS[x["kind"]]
+        y = ty + off + pad
+        self.field("B", words, tx + 1, y, on=row == "transfer")
+        right = tx - 3 + tw - 4
+        if kind == "plan":
+            t = f"{x['slot'] + 1:02d}"
+            self.field("B", t, right - self.width("B", t), y, on=row == "detail")
+        elif kind == "user":
+            if row == "detail" and (x["buf"] is not None or not x["ident"]):
+                self.ident_entry(x["buf"] or g._entry_class.seeded(""), right - 48, y)
+            else:
+                self.field("B", x["ident"] or "_____", right - 48, y, on=row == "detail")
+        self.field("B", "To" if x["to"] else "From", dx + 1, dy + pad, on=row == "side")
+        self._option("Initiate Transfer?", ax, ay, row == "act" and self.blink)
+        if big:
+            self.label("COMPLETE", self.MID, 172, CYAN, "c")
+            self.box(130, 182, 254, 200)
+            if x["done"]:
+                pygame.draw.rect(self.s, GREEN, (132, 184, 121, 15))
+            self.label("0%", 130, 204, CYAN, "c")
+            self.label("100%", 254, 204, CYAN, "c")
+        if x["list"] is not None:
+            title, options, _ = g.xfill_options()
+            right, y0 = {"method": (mx + mw, my + 4), "transfer": (tx + tw - 10, ty)}.get(row, (dx + 72, dy - 20))
+            self.menu(title, options, x["list"], x1=right, y0=y0)
+
     def _user_window(self, g, rc: dict) -> bool:
         """The confirmation windows of the user waypoints; False = it is another one's."""
         kind, no = rc["kind"], bool(rc.get("no"))
@@ -177,6 +261,10 @@ class ExtraPages:
             self.question("RENAME WAYPOINT", [rc["new"]], no)
         elif kind == "user_all":
             self.question("DELETE WAYPOINT", ["Delete all waypoints in", "user waypoint list"], no)
+        elif kind == "stored_wp":
+            wps = g.stored_plan().waypoints if g.stored is not None else []
+            w = wps[rc["row"]] if rc["row"] < len(wps) else None
+            self.question("REMOVE WAYPOINT", [f"Remove {(w.proc_ident or w.ident) if w is not None else ''}", "from flight plan."], no)
         else:
             return False
         return True

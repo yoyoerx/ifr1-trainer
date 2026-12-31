@@ -457,7 +457,7 @@ class Screen430(MapPages, ExtraPages):
         else:
             {"Default NAV": self._default_nav, "Map": self._map_page, "NAV/COM": self._navcom,
              "TERRAIN": self._terrain_page, "Position": self._position, "Satellite Status": self._satellites, "VNAV": self._vnav,
-             "Flight Plan": self._flight_plan, "Flight Plan Catalog": self._catalog,
+             "Flight Plan": self._flight_plan, "Flight Plan Catalog": self._flight_plan if sc.gns.stored is not None else self._catalog,
              "Airport": self._airport, "Airport Runway": self._runway, "Airport Freq": self._airport_freq,
              }.get(page, self._waypoint)(sc)
 
@@ -1052,15 +1052,7 @@ class Screen430(MapPages, ExtraPages):
 
     def _flight_plan(self, sc) -> None:
         g, s = sc.gns, self.s
-        wps, ed = g.fpl.waypoints, g._fpl_edit
-        self.title("ACTIVE FLIGHT PLAN")
-        self.box(59, 10, 81, 25)
-        self.text("B", "00", 63, 13)
-        self.box(85, 10, 235, 25)
-        if wps:
-            last = next((w.ident for w in reversed(wps) if not w.proc_kind), wps[-1].ident)
-            self.text("B", g.fpl.comment.replace("/", " / ") if g.fpl.comment and " / " not in g.fpl.comment
-                      else g.fpl.comment or f"{wps[0].ident} / {last}", 88, 13)
+        wps, ed, active = self._plan_head(g, (59, 10, 81, 25), (85, 10, 235, 25), 63, 88, 13)
         self.label("WAYPOINT", 62, 29)
         self.label("DTK", 150, 29)
         self.label("DIS", 202, 29)
@@ -1071,7 +1063,7 @@ class Screen430(MapPages, ExtraPages):
             rows, cur = rows + [("wp", len(wps))], ed["row"]
         else:
             rows = rows if len(rows) >= 4 else rows + [("wp", len(wps))] if not rows else rows
-        want = cur if cur is not None else (g._active_index() if wps else 0)
+        want = cur if cur is not None else (active if wps else 0)
         at = next((k for k, r in enumerate(rows) if r == ("wp", want)), 0)
         top = max(0, min(at - 1 if cur is None else at - 2, len(rows) - 4))
         where = {}
@@ -1098,11 +1090,11 @@ class Screen430(MapPages, ExtraPages):
             self.field("C", w.ident, 70, y, on=hot, width=44)
             self.label(self._tag(w), 117, y + 5, MAGENTA)
             if i:
-                live = i == g._active_index() and sc.nav.valid
+                live = i == active and sc.nav.valid
                 dtk = sc.nav.dtk if live else initial_bearing(wps[i - 1].pos, w.pos)
                 self.value(self.mag(sc, dtk), "dm", 171, y)
                 self.value(dis(sc.nav.dist_nm if live else g._leg_nm(wps[i - 1], w)), "nm", 226, y)
-        act = g._active_index() if sc.nav.valid else -1
+        act = active if sc.nav.valid else -1
         if act in where:
             y = where[act] + 6
             if g.dto is None and act - 1 in where:
@@ -1148,10 +1140,15 @@ class Screen430(MapPages, ExtraPages):
         self.icon("dto", 132, 0, WHITE)
         self.label("WAYPOINT", 155, 1, WHITE)
         self.box(58, 14, 236, 61)
-        self.ident_entry(d, 62, 18, on=d.field == "ident" and not d.confirming)
+        if d.typed is not None:
+            self.text("B", ent.ident if ent is not None else "_____", 62, 18)
+        else:
+            self.ident_entry(d, 62, 18, on=d.field == "ident" and not d.confirming)
         name, place = self._names(sc.db, ent)
         for x, y, t in ((142, 18, self._region(ent)), (61, 33, name), (61, 48, place)):
-            if t:
+            if (d.field, y) in (("name", 33), ("city", 48)):
+                self._dto_text(d, self.fit(t, 172), x, y)
+            elif t:
                 self.text("B", self.fit(t, 172), x, y)
             elif ent is None:
                 self.text("B", "_" * (10 if x == 142 else 19), x, y)
@@ -1647,7 +1644,7 @@ class Screen430(MapPages, ExtraPages):
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
              "Units / Position": self._units}[g.aux_open](sc)
         else:
             self._aux_list(g, page)

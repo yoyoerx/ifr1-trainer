@@ -1188,25 +1188,28 @@ def test_mnu_copy_flight_plan_stores_it_in_the_first_empty_catalog_slot(g):
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
 
 
-def test_catalog_page_recalls_a_stored_plan_as_the_active_plan(g):
+def test_catalog_menu_activates_a_stored_plan(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     assert g.catalog_store(0)
     g.load_flight_plan(["ALFA", "DELT"])              # a different active plan now
     _to_catalog_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on -> row select
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # recall slot 0
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # Activate Flight Plan?
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
     assert g.fpl.active == 1
     assert g.cursor.page_name == "Flight Plan"                   # jumps to review it
 
 
-def test_catalog_page_ent_on_an_empty_slot_is_a_no_op(g):
+def test_catalog_page_ent_opens_the_stored_plan_and_leaves_the_active_one(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_catalog_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
+    assert g.stored["slot"] == 0
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO"]  # unchanged
-    assert g.cursor.page_name == "Flight Plan Catalog"              # did not jump
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
+    assert g.stored is None and g.fpl_catalog[0] is None            # an empty plan is not kept
 
 
 def test_catalog_page_clr_deletes_the_selected_slot(g):

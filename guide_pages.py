@@ -170,7 +170,9 @@ class GuidePages(GuideExtras):
         self._extras_init()
 
     def aux_items(self, page: str) -> tuple[tuple[str, bool], ...]:
-        return self.variant.aux_items[page] + ((_TERRAIN_VERSIONS,) if page == "Utility" and self.terrain is not None else ())
+        items = tuple((n, True) if n == "Crossfill" and self.partner is not None else (n, there)
+                      for n, there in self.variant.aux_items[page])
+        return items + ((_TERRAIN_VERSIONS,) if page == "Utility" and self.terrain is not None else ())
 
     def turn_range(self, rng: float, step: int) -> float:
         """RNG pressed: the new map range. The TERRAIN page has a range of its own."""
@@ -272,6 +274,10 @@ class GuidePages(GuideExtras):
     def dto_entry(self, dlg=None):
         """What the Direct-to page now shows: a database entry, or the map pointer's own position."""
         dlg = dlg or self._dto_dialog
+        if dlg.typed is not None:
+            return dlg.typed[2]
+        if dlg.entry is not None:
+            return dlg.entry
         return dlg.target if dlg.target is not None else self.lookup(dlg.ident())
 
     def dto_course_true(self, dlg=None) -> float | None:
@@ -283,6 +289,8 @@ class GuidePages(GuideExtras):
 
     def _guide_dto_event(self, pressed: tuple, outer: int, inner: int) -> None:
         dlg = self._dto_dialog
+        if dlg.field in ("name", "city") and not dlg.confirming and self._dto_text_event(dlg, pressed, outer, inner):
+            return
         for btn in pressed:
             if btn == "ENT":
                 if dlg.field in ("fpl", "nrst"):
@@ -312,7 +320,7 @@ class GuidePages(GuideExtras):
             self._dto_move(dlg, 1 if outer > 0 else -1)
         if inner:
             if dlg.field == "ident":
-                dlg.target = None
+                dlg.target = dlg.entry = None
                 dlg.course = None
                 self._spell(dlg, inner)
             elif dlg.field in ("fpl", "nrst"):
@@ -322,11 +330,11 @@ class GuidePages(GuideExtras):
                 dlg.course = norm360(self.dto_course_true(dlg) + inner)
 
     def _dto_move(self, dlg, step: int) -> None:
-        """Large knob: through the identifier's characters, then FPL, NRST, CRS and Activate?."""
+        """Large knob: through the identifier's characters, then facility name, city, FPL, NRST, CRS and Activate?."""
         if dlg.field == "ident" and 0 <= dlg.cursor + step <= min(_IDENT_CELLS - 1, len(dlg.ident())):
             dlg.cursor += step
             return
-        order = ("ident", "fpl", "nrst", "crs", "act")
+        order = ("ident", "name", "city", "fpl", "nrst", "crs", "act")
         i = max(0, min(len(order) - 1, order.index(dlg.field) + step))
         if order[i] in ("crs", "act") and self.dto_entry(dlg) is None:
             return
@@ -344,7 +352,7 @@ class GuidePages(GuideExtras):
         """MENU on a page. Options the trainer has nothing behind are listed, greyed out."""
         if page == "Default NAV":
             zoom = [f"{'Disable' if self.nav_autozoom else 'Enable'} Auto Zoom?"] if self.variant.nav_ranges else []
-            self._open_menu(["Crossfill?", *zoom, "Change Fields?", "Restore Defaults?"], [0])
+            self._open_menu(["Crossfill?", *zoom, "Change Fields?", "Restore Defaults?"], [] if self.partner is not None else [0])
             self._fpl_menu.sel = 1 + len(zoom)             # "already highlighted" (530 guide sec. 3.3)
         elif page == "Map":
             self._open_menu(["Setup Map?", "Measure Dist?", f"Data Fields {'Off' if self.map_data_on else 'On'}?",
@@ -359,7 +367,7 @@ class GuidePages(GuideExtras):
             row = self._fpl_cursor_row()
             opts = ["Activate Leg?", "Crossfill?", "Copy Flight Plan?", "Invert Flight Plan?", "Delete Flight Plan?",
                     "Select Approach?", "Select Arrival?", "Select Departure?"]
-            grey = [1]
+            grey = [1] if self.partner is None else []
             if row is None or row < 1:
                 grey.append(0)
             if not self.fpl.waypoints:
@@ -381,19 +389,25 @@ class GuidePages(GuideExtras):
                 opts += ["Change Fields?", "Restore Defaults?"]
             self._open_menu(opts, grey, leg_row=row)
         elif page == "Flight Plan Catalog":
-            grey = [2, 3] + ([] if self.fpl_catalog[self.cat_sel] is not None else [0, 1, 4, 5])
+            grey = ([] if self.partner is not None else [3]) + ([] if self.fpl_catalog[self.cat_sel] is not None else [0, 1, 4, 5])
             self._open_menu(["Activate Flight Plan?", "Invert & Activate FPL?", "Create New Flight Plan?",
                              "Crossfill?", "Copy Flight Plan?", "Delete Flight Plan?", "Delete All Flight Plans?",
                              "Sort List by Comment?"], grey)
         elif page == "User Waypoint":
             self._open_menu(["View User Waypoint List?", "Delete User Waypoint?", "Crossfill?"],
-                            [2] if self.user_page["name"] in self.user_wpts else [1, 2])
+                            [i for i, no in ((1, self.user_page["name"] not in self.user_wpts), (2, self.partner is None)) if no])
         elif page in WPT_PROC_KIND:
             self._open_menu(["Load into Active FPL?"])
 
     def _guide_menu_apply(self, menu) -> None:
         choice, page = menu.current, self.cursor.page_name
         if menu.sel in menu.disabled or not choice:
+            return
+        if page == "Flight Plan Catalog":
+            self.close_stored()
+        if choice == "Crossfill?":
+            self.open_crossfill({"Flight Plan Catalog": "plan", "User Waypoint": "user"}.get(page, "active"), slot=self.cat_sel,
+                                ident=self.user_page["name"] if page == "User Waypoint" else "")
             return
         kinds = {"Approach?": "approach", "Arrival?": "star", "Departure?": "sid"}
         if choice == "Cancel Direct-To NAV?":
@@ -461,6 +475,8 @@ class GuidePages(GuideExtras):
                 if choice.startswith("Invert"):
                     self.invert_flight_plan()
                 self.cursor.go_to_flight_plan()
+        elif choice == "Create New Flight Plan?":
+            self.create_plan()
         elif choice == "Sort List by Comment?":
             self.catalog_sort()
 
@@ -622,6 +638,9 @@ class GuidePages(GuideExtras):
         if self.user_list is not None:
             self._user_list_event(pressed, outer, inner)
             return True
+        if self.stored is not None and not set(pressed) & {"DCT", "SWAP"}:
+            self._stored_event(pressed, outer, inner)
+            return True
         if "MNU" in pressed:
             self._guide_menu(page)
             return True
@@ -677,7 +696,7 @@ class GuidePages(GuideExtras):
         elif "DCT" in pressed:
             self._begin_direct_to()
             dlg = self._dto_dialog
-            dlg.target = None
+            dlg.target = dlg.entry = None
             if ent is not None:
                 dlg.set_ident(ent.ident)
             else:                                    # an open spot on the map becomes the waypoint "+MAP" (sec. 4)
@@ -712,6 +731,8 @@ class GuidePages(GuideExtras):
         if self.aux_open:
             if self.aux_open == "Airspace Alarms" or self.aux_open == "CDI / Alarms" and self.variant.alarms_with_cdi:
                 self._alarms_event(pressed, outer, inner)
+            elif self.aux_open == "Crossfill":
+                self._xfill_event(pressed, outer, inner)
             elif set(pressed) & {"CLR", "ENT", "KNOB"}:
                 self.aux_open = ""
             elif inner and self.aux_open == "CDI / Alarms":
@@ -723,6 +744,7 @@ class GuidePages(GuideExtras):
             name, there = items[min(self.aux_sel, len(items) - 1)]
             if there:
                 self.aux_open, self.aux_row, self.aux_list, self.aux_digits = name, 0, None, None
+                self.xfill, self._xfill_return = self._blank_xfill(), None
             return True
         if "CLR" in pressed:
             self.cursor.toggle_cursor()
@@ -734,6 +756,7 @@ class GuidePages(GuideExtras):
         """After the knobs turned to another page: nothing of the old one stays open."""
         self.aux_sel, self.aux_open, self.map_setup, self.user_list = 0, "", None, None
         self.user_page["edit"] = None
+        self.close_stored()
         if self.map_pan is not None:
             self._stop_pan()
         if self.cursor.group_name == "WPT" and not self.wpt_entry.ident():
@@ -769,6 +792,7 @@ class GuidePages(GuideExtras):
         self._proc_dialog = self._leg_confirm = self._remove_confirm = self._restart_confirm = None
         self._dto_dialog = self._airspace_info = self._fpl_menu = self.closest_point = None
         self.field_edit = self._fpl_edit = None
+        self.close_stored()
         self.cursor.cursor_on = False
 
     # -- procedures (sec. 6.1) ----------------------------------------------

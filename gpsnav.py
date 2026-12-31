@@ -540,12 +540,14 @@ class DirectToEntry:
     field: str = "ident"            # where the cursor is: ident | fpl | nrst | crs | act
     row: int = 0                    # in the FPL / NRST window
     course: float | None = None     # pilot-selected course, true
-    target: object = None           # a PlanWaypoint not in the database ("+MAP")
+    target: object = None           # a PlanWaypoint not in the database ("+MAP"), or that of ``entry``
+    entry: object = None            # the database entry found by its name or city, which may share its identifier
+    typed: list | None = None       # the facility name or city being spelled: [characters, position, entry or None]
 
     def set_ident(self, ident: str) -> None:
         self.chars[:] = list(ident.strip().upper()[:_IDENT_LEN].ljust(_IDENT_LEN))
         self.cursor = 0
-        self.course = self.target = None
+        self.course = self.target = self.entry = self.typed = None
 
     @classmethod
     def seeded(cls, ident: str = "") -> "DirectToEntry":
@@ -1704,8 +1706,8 @@ class GpsNav(GuidePages):
                 if page in _NRST_OPENABLE:
                     self._open_wpt_page(page, hits[self.nrst_sel])
         elif page == "Flight Plan Catalog":
-            if self.catalog_load(self.cat_sel):
-                self.cursor.go_to_flight_plan()
+            if self.cursor.cursor_on:
+                self.open_stored(self.cat_sel)         # its own page (sec. 5.1); MENU > Activate Flight Plan? flies it
         elif page == "VNAV":
             if self.vnav.target_ident:
                 self.vnav = replace(self.vnav, armed=not self.vnav.armed)
@@ -1852,9 +1854,7 @@ class GpsNav(GuidePages):
         return True
 
     def catalog_set_comment(self, slot: int, text: str) -> bool:
-        """Rename a stored plan's comment line (a free-text on-screen editor
-        for this isn't wired to the bezel - see WORKING.md - but the field and
-        the API are real)."""
+        """Set a stored plan's comment line."""
         if not 0 <= slot < len(self.fpl_catalog) or self.fpl_catalog[slot] is None:
             return False
         self.fpl_catalog[slot].comment = text.strip().upper()[:16]
@@ -1867,18 +1867,18 @@ class GpsNav(GuidePages):
                         key=lambda p: (p.comment or "").upper())
         self.fpl_catalog = filled + [None] * (len(self.fpl_catalog) - len(filled))
 
-    def crossfill(self, other: "GpsNav") -> bool:
-        """MNU > Crossfill: copy the active flight plan to another GNS unit.
-        This trainer models one physical FMS per running session, so ``other``
-        is whatever GpsNav the caller wires up (e.g. a scripted FMS2) - there
-        is no live second unit in the default `main.World` yet (a dedicated
-        FMS2 is tracked separately as an M8 follow-up in WORKING.md)."""
-        if not self.fpl.waypoints:
+    def crossfill(self, other: "GpsNav", *, empty: bool = False) -> bool:
+        """Copy the active flight plan, with its loaded approach and any Direct-To, to another GNS unit (sec. 10.2).
+        ``empty``: also when there is none, which automatic crossfill needs to pass on a deletion."""
+        if not (self.fpl.waypoints or self.dto is not None or empty):
             return False
-        other.fpl = FlightPlan(list(self.fpl.waypoints), 1, comment=self.fpl.comment)
-        other.dto = None
-        other._hold_state = None
-        other.suspended = False
+        other.fpl = FlightPlan(list(self.fpl.waypoints), self.fpl.active, comment=self.fpl.comment)
+        for name in ("dto", "_approach_active", "approach_freq", "approach_ref", "approach_is_localizer", "_proc_airport",
+                     "_path", "_service", "_advisory"):
+            setattr(other, name, getattr(self, name))
+        other._hold_state = other._susp_at = None
+        other._auto_vloc_done = other._downgraded = other._aborted = other.suspended = False
+        self._send_users(other, [*self.fpl.waypoints, *([self.dto.target] if self.dto is not None else [])])
         return True
 
     # -- VNAV: a straight-line descent profile to a flight-plan fix -------
@@ -2204,6 +2204,9 @@ class GpsNav(GuidePages):
             self.catalog_delete(rc["row"])
         elif rc["kind"] == "catalog":
             self.fpl_catalog = [None] * len(self.fpl_catalog)
+        elif rc["kind"] == "stored_wp":
+            if self.stored is not None:
+                self.stored_remove(rc["row"])
         elif rc["kind"] == "user":
             self.user_delete(rc["row"])
         elif rc["kind"] == "user_rename":
@@ -2536,6 +2539,7 @@ class GpsNav(GuidePages):
     # -- the per-loop update ----------------------------------------
     def update(self, pos: Point, track_deg: float, gs_kt: float,
                dt: float | None = None) -> NavState:
+        self._xfill_auto_send()
         nav = self._update_core(pos, track_deg, gs_kt, dt)
         self._check_airspace_alerts(pos, track_deg, gs_kt)
         if self.variant.waas:

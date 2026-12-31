@@ -825,7 +825,7 @@ def test_on_key_enter_tunes_a_listed_frequency(db, enter):
     assert w.gns.pop_tune_requests() == [("VLOC", 113.0, "VOR")]
 
 
-def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
+def test_on_key_enter_arms_vnav_and_opens_a_stored_plan(db):
     w = _bare_world(db)
     ui = {}
     g = w.gns
@@ -840,8 +840,7 @@ def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
     g.fpl.clear()
     _on_page(g, "Flight Plan Catalog")
     main_mod._on_key(_key(pygame.K_RETURN), w, ui)
-    assert [p.ident for p in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
-    assert g.cursor.page_name == "Flight Plan"
+    assert [p.ident for p in g.stored_plan().waypoints] == ["ALFA", "BRAVO", "CHAR"]
 
 
 @pytest.mark.parametrize("key, shift, radio", [

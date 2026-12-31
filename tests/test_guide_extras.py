@@ -297,3 +297,251 @@ def test_the_unit_remembers_waypoints_and_plans(g, db, tmp_path):
     assert [w.ident for w in b.fpl_catalog[0].waypoints] == ["ALFA", "FARM", "KEND"]
     path.write_text("[1, 2")
     UnitMemory(path, [Gns430(db)], "2613")
+
+
+# -- stored plans (sec. 5.1) -----------------------------------------------------
+def _open_stored(g, slot=0):
+    to(g, "Flight Plan Catalog")
+    key(g, "KNOB")
+    key(g, outer=slot)
+    key(g, "ENT")
+
+
+def test_a_stored_plan_is_edited_on_its_own_page(g):
+    g.catalog_store(1)                                           # ALFA BRAVO KEND
+    _open_stored(g, 1)
+    key(g, outer=2)                                              # on KEND: the new one goes in front of it
+    key(g, "ENT")
+    g.stored["buf"].set_ident("DELT")
+    key(g, "ENT")
+    names = lambda: [w.ident for w in g.fpl_catalog[1].waypoints]            # noqa: E731
+    assert names() == ["ALFA", "BRAVO", "DELT", "KEND"]
+    assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "KEND"]
+    key(g, "CLR")
+    key(g, "ENT")                                                # REMOVE WAYPOINT, Yes?
+    assert names() == ["ALFA", "BRAVO", "DELT"] and g.fpl_catalog[1].comment == "ALFA/DELT"
+    key(g, "KNOB")
+    assert g.stored is None and g.cursor.page_name == "Flight Plan Catalog" and g.cat_sel == 1
+
+
+def test_a_stored_plan_gets_a_comment(g):
+    g.catalog_store(0)
+    _open_stored(g)
+    key(g, outer=-1)
+    key(g, inner=1)
+    chars, at = g.stored["text"]
+    assert ("".join(chars).rstrip(), at) == ("BLFA/KEND", 0)
+    chars[:] = "TRAINING FLIGHT "
+    key(g, "ENT")
+    assert g.fpl_catalog[0].comment == "TRAINING FLIGHT"
+    key(g, outer=4)
+    key(g, "ENT")
+    g.stored["buf"].set_ident("DELT")
+    key(g, "ENT")
+    assert g.fpl_catalog[0].comment == "TRAINING FLIGHT"         # the pilot's words stay
+
+
+def test_create_new_flight_plan(g):
+    g.catalog_store(0)
+    to(g, "Flight Plan Catalog")
+    key(g, "KNOB")
+    key(g, "MNU")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Create New Flight Plan?")
+    key(g, "ENT")
+    assert g.stored["slot"] == 1
+    for ident in ("CHAR", "ALFA"):
+        key(g, "ENT")
+        g.stored["buf"].set_ident(ident)
+        key(g, "ENT")
+    key(g, "KNOB")
+    assert g.fpl_catalog[1].comment == "CHAR/ALFA"
+
+
+# -- crossfill (sec. 10.2) -----------------------------------------------------------
+@pytest.fixture
+def pair(g, db):
+    o = Gns530(db)
+    g.partner, o.partner = o, g
+    fly(g)
+    o.update(g._pos, 0.0, 100.0)
+    return g, o
+
+
+def test_crossfill_needs_a_second_unit(g):
+    to(g, "Flight Planning")
+    assert dict(g.aux_items("Flight Planning"))["Crossfill"] is False
+    g._guide_menu("Flight Plan")
+    assert g._fpl_menu.options.index("Crossfill?") in g._fpl_menu.disabled
+
+
+def test_crossfill_of_the_active_plan_from_its_page_menu(pair):
+    g, o = pair
+    g.load_procedure("KEND", "I05", "ALFA")
+    to(g, "Flight Plan")
+    key(g, "MNU")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Crossfill?")
+    key(g, "ENT")
+    assert g.aux_open == "Crossfill" and not o.fpl.waypoints
+    key(g, outer=9)
+    key(g, "ENT")
+    assert o.fpl.waypoints == g.fpl.waypoints and o._approach_active and g.xfill["done"]
+    key(g, "CLR")
+    assert g.cursor.page_name == "Flight Plan"
+
+
+def test_crossfill_of_one_stored_plan_and_of_user_waypoints(pair):
+    g, o = pair
+    g.user_put("FARM", Point(40.2, -74.1))
+    g.user_put("LAKE", Point(40.3, -74.1))
+    g.load_flight_plan(["ALFA", "FARM"])
+    g.catalog_store(3)
+    g.open_crossfill("plan", slot=3)
+    assert g.xfill_rows() == ["method", "transfer", "detail", "side", "act"]
+    assert g.xfill_send()
+    assert o.fpl_catalog[3].comment == "ALFA/FARM" and list(o.user_wpts) == ["FARM"]     # it takes its waypoint along
+    g.open_crossfill("users")
+    assert g.xfill_send() and list(o.user_wpts) == ["FARM", "LAKE"]
+    g.user_delete("LAKE")
+    g.open_crossfill("user", ident="LAKE")
+    g.xfill["to"] = False                                        # From: the other unit sends
+    assert g.xfill_send() and "LAKE" in g.user_wpts
+
+
+def test_automatic_crossfill_sends_changes_one_way(pair):
+    g, o = pair
+    g.open_crossfill()
+    key(g, inner=-1)
+    key(g, inner=-1)
+    key(g, "ENT")
+    assert g.xfill_auto
+    tick = lambda: (g.update(g._pos, 0.0, 100.0), o.update(o._pos, 0.0, 100.0))         # noqa: E731
+    tick()
+    assert not o.fpl.waypoints                                   # nothing has changed yet
+    g.load_flight_plan(["ALFA", "CHAR"])
+    tick()
+    assert [w.ident for w in o.fpl.waypoints] == ["ALFA", "CHAR"]
+    assert g.direct_to("DELT")
+    tick()
+    assert o.dto.target.ident == "DELT"
+    o.load_flight_plan(["BRAVO", "CHAR"])                        # the manual unit keeps its own changes
+    tick()
+    assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "CHAR"] and [w.ident for w in o.fpl.waypoints] == ["BRAVO", "CHAR"]
+
+
+def test_automatic_on_both_units_does_not_echo(pair):
+    g, o = pair
+    g.xfill_auto = o.xfill_auto = True
+    g._xfill_seen, o._xfill_seen = g._xfill_key(), o._xfill_key()
+    for unit, plan in ((g, ["ALFA", "CHAR"]), (o, ["DELT", "BRAVO"])):
+        unit.load_flight_plan(plan)
+        for _ in range(3):
+            g.update(g._pos, 0.0, 100.0)
+            o.update(o._pos, 0.0, 100.0)
+        assert [w.ident for w in g.fpl.waypoints] == [w.ident for w in o.fpl.waypoints] == plan
+
+
+# -- Direct-to by facility name and city (sec. 4.1) --------------------------------------
+def _spell_text(g, text):
+    d = g._dto_dialog
+    for i, c in enumerate(text):
+        if i:
+            key(g, outer=1)
+        for _ in range(60):
+            if d.typed is not None and d.typed[0][d.typed[1]] == c:
+                break
+            key(g, inner=1)
+
+
+@pytest.fixture
+def towns(g):
+    from navdata.model import Airport, VhfNavaid
+    for ident, name, city, lat in (("KAAA", "HILL COUNTY", "SPRING MD", 40.1), ("KBBB", "HILLTOP", "SPRING VA", 40.2)):
+        g.db.add_airport(Airport(ident, Point(lat, -75.0), name=name, city=city))
+    g.db.add_vhf(VhfNavaid("ILS", Point(40.0, -75.0), 110.3, name="HILL ILS", loc_bearing_deg=90.0))
+    return g
+
+
+def test_direct_to_by_facility_name(towns):
+    g = towns
+    key(g, "DCT")
+    g._dto_dialog.field = "name"
+    _spell_text(g, "HILLT")
+    assert g.dto_entry().ident == "KBBB"
+    key(g, "ENT")
+    assert g._dto_dialog.confirming
+    key(g, "ENT")
+    assert g.dto.target.ident == "KBBB"
+
+
+def test_direct_to_by_city_scrolls_through_the_duplicates(towns):
+    g = towns
+    key(g, "DCT")
+    g._dto_dialog.field = "city"
+    _spell_text(g, "S")
+    seen = [g.dto_entry().ident]
+    key(g, inner=1)
+    seen.append(g.dto_entry().ident)
+    key(g, inner=-1)
+    seen.append(g.dto_entry().ident)
+    assert seen == ["KAAA", "KBBB", "KAAA"]
+    key(g, inner=2)
+    assert g.dto_entry() is None                                 # nothing begins with T
+    key(g, "ENT")
+    assert g._dto_dialog is not None and not g._dto_dialog.confirming
+
+
+def test_the_large_knob_goes_from_the_identifier_to_the_name_and_the_city(g):
+    key(g, "DCT")
+    seen = [g._dto_dialog.field]
+    for _ in range(12):
+        key(g, outer=1)
+        if g._dto_dialog.field not in seen:
+            seen.append(g._dto_dialog.field)
+    assert seen == ["ident", "name", "city", "fpl", "nrst", "crs", "act"]
+
+
+def test_these_pages_draw_on_both_units(pair, screen):
+    from gns530_screen import Screen530
+    from render import Scene
+    from radios import RadioStack
+    g, o = pair
+    o.load_flight_plan(["ALFA", "BRAVO", "KEND"])
+    s530 = Screen530()
+
+    def draw(u):
+        if u is g:
+            return screen(g).get_buffer().raw
+        nav, panel, own = fly(u)
+        return s530.draw(Scene(own=own, nav=nav, panel=panel, gns=u, db=u.db, magvar=-13.0, radios=RadioStack(), t=600.0,
+                               map_range_nm=20.0)).get_buffer().raw
+    for u in pair:
+        u.catalog_store(0)
+        seen = {draw(u)}
+        _open_stored(u)
+        seen.add(draw(u))
+        key(u, "CLR")
+        seen.add(draw(u))
+        key(u, "CLR")
+        key(u, outer=-1)
+        seen.add(draw(u))
+        key(u, inner=1)
+        seen.add(draw(u))
+        key(u, "CLR")
+        key(u, "KNOB")
+        for kind in ("active", "plan", "user"):
+            u.open_crossfill(kind)
+            for row in range(len(u.xfill_rows())):
+                u.xfill["row"] = row
+                seen.add(draw(u))
+                key(u, inner=1)
+                draw(u)
+                key(u, "CLR")
+                u.aux_open = "Crossfill"
+        u.aux_open = ""
+        key(u, "DCT")
+        for f in ("name", "city"):
+            u._dto_dialog.field, u._dto_dialog.typed = f, None
+            seen.add(draw(u))
+            key(u, inner=5)
+            seen.add(draw(u))
+        assert len(seen) >= 18

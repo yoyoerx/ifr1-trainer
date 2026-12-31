@@ -467,19 +467,11 @@ class Screen530(Screen430):
 
     def _flight_plan(self, sc) -> None:
         g, s = sc.gns, self.s
-        wps, ed = g.fpl.waypoints, g._fpl_edit
-        self.title("ACTIVE FLIGHT PLAN")
-        self.box(84, 12, 108, 31)
-        self.text("B", "00", 88, 16)
-        self.box(113, 12, 301, 31)
-        if wps:
-            last = next((w.ident for w in reversed(wps) if not w.proc_kind), wps[-1].ident)
-            name = (g.fpl.comment or f"{wps[0].ident}/{last}").replace(" / ", "/").replace("/", " / ")
-            self.text("B", self.fit(name, 180), 117, 16)
+        wps, ed, active = self._plan_head(g, (84, 12, 108, 31), (113, 12, 301, 31), 88, 117, 16)
         for t, x in (("WAYPOINT", 80), ("DTK", 167), ("DIS", 222), ("CUM", 281)):
             self.label(t, x, 38)
         self.box(69, 48, 314, 215)
-        act = g._active_index() if sc.nav.valid else -1
+        act = active if sc.nav.valid else -1
         rows = self.plan_rows(wps)
         cur = ed["row"] if ed is not None and g.cursor.cursor_on else None
         rows += [("wp", len(wps))] if cur is not None or len(rows) < 6 else []
@@ -582,10 +574,15 @@ class Screen530(Screen430):
             self._rule(X + 2 + 4 * (y > 21), X + 228 - 6 * (y > 21), Y + y)
         self.label("IDENT, FACILITY & CITY", X + 16, Y + 28)
         self.box(X + 12, Y + 38, X + 219, Y + 98)
-        self.ident_entry(d, X + 17, Y + 43, on=d.field == "ident" and not d.confirming)
+        if d.typed is not None:
+            self.text("B", ent.ident if ent is not None else "_____", X + 17, Y + 43)
+        else:
+            self.ident_entry(d, X + 17, Y + 43, on=d.field == "ident" and not d.confirming)
         name, place = self._names(sc.db, ent)
         for x, y, t in ((126, 43, self._region(ent)), (17, 62, name), (17, 81, place)):
-            if t:
+            if (d.field, y) in (("name", 62), ("city", 81)):
+                self._dto_text(d, self.fit(t, 198), X + x, Y + y)
+            elif t:
                 self.text("B", self.fit(t, 198 if x == 17 else 90), X + x, Y + y)
             elif ent is None:
                 self.text("B", "_" * (8 if x == 126 else 22), X + x, Y + y)

@@ -8,6 +8,8 @@ handed over by the caller.
 from __future__ import annotations
 
 from navmath import great_circle_nm
+from facility_search import FacilitySearch
+from stored_plans import Crossfill, StoredPlans
 from user_waypoints import UserWaypoints
 
 # Setup > Airspace Alarms (sec. 10.4; on the 530, part of its CDI/Alarms page): (key, the line on the 430, on the 530, the
@@ -23,11 +25,14 @@ ALARM_BUFFER_FT = 200
 _APPROACH_QUIET_NM = 30.0           # no alerts this close to the destination once an approach is loaded
 
 
-class GuideExtras(UserWaypoints):
+class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
     """Mixed into `guide_pages.GuidePages`."""
 
     def _extras_init(self) -> None:
         self._user_init()
+        self._stored_init()
+        self._xfill_init()
+        self._search_init()
         self.alarm_on = {a[0]: a[4] for a in ALARMS}
         self.alarm_buffer_ft = ALARM_BUFFER_FT
         self.own_alt_ft: float | None = None     # set by the caller; None = alerts go by position alone
