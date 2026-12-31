@@ -108,5 +108,6 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 
 ### Artwork
 
-The photo is not in the repository: put it at `data/panels/n7153w/panel.png` (`photo_panel.py`
-lists the files), and without it the panel is drawn plain.
+The panel's images are in `assets/panels/n7153w/`. They are copyrighted and not under the MIT License: see
+[PROVENANCE.md](../assets/panels/PROVENANCE.md). To use your own, put files with the same names in
+`data/panels/n7153w/`, which is looked at first (`photo_panel.py` lists them). Without any, the panel is drawn plain.

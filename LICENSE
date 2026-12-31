@@ -25,5 +25,7 @@ SOFTWARE.
 This project bundles or references third-party assets under their own
 licenses (fonts, instrument faceplate art, WMM coefficient data). See
 `assets/*/PROVENANCE.md` for the source and license of each vendored file.
+The panel artwork in `assets/panels/` is not under the MIT License: it is
+Copyright (c) 2026 yoyoerx, all rights reserved (`assets/panels/PROVENANCE.md`).
 The FAA CIFP/NASR/d-TPP nav data and NOAA/NGA WMM data this trainer fetches
 at runtime are US Government public domain works.
