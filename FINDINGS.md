@@ -2113,6 +2113,11 @@ the pitch with it. The vertical speed now builds and dies at 200 fpm per second 
 stop there. Leveling by hand, or taking the airplane over from X-Plane in a climb, ends a little past the altitude where it began. ALT
 pressed in a climb still holds the altitude at the press, so the airplane goes past it and comes back.
 
+### F108 - The 430 crashed after Vectors-To-Final
+
+The "VTF" beside the active waypoint (F103) asked for a letter size that only the 530's screen had, so the trainer stopped as soon as a 430
+showed Default NAV with vectors-to-final active. Both screens now have it, and a test checks every letter size and icon the pages name.
+
 ---
 
 ## Not applicable to this trainer

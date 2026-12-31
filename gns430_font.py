@@ -337,3 +337,4 @@ FONTS = {
         '°': (0, 0, ".##./#..#/.##."),
     }),
 }
+FONTS["A"] = FONTS["B"]      # the 530's name for these letters, so that code both screens share can ask for them

@@ -54,6 +54,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F108: the 430 no longer crashes when Vectors-To-Final is activated.
 - **2026-12-31** — F107: climbs and descents ease in and out, by hand and on the autopilot.
 - **2026-12-31** — The open items of this file:
   - F95: `Q` tunes the radios and transponder from the keyboard; the `stack` panel sets wind by altitude and takes the mouse wheel.

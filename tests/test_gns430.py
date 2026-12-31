@@ -2,6 +2,7 @@
 Pilot's Guide, 190-00140-00 Rev. P."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 
@@ -451,3 +452,27 @@ def test_the_map_pointer_names_a_road():
     name, pts, _ = next(x for x in s._layer_shapes if x[0] == "I-270")
     on = next(p for p in pts if 5 < p[0] < 120 and 25 < p[1] < 110)
     assert s._land_under((on[0] + 55, on[1]), pygame.Rect(55, 0, 129, 119)).startswith(("I-", "US-", "MD-"))
+
+
+def test_the_screens_only_ask_for_letters_and_icons_they_have():
+    """The 430 asked for a letter size that only the 530 had, on a line drawn only after Vectors-To-Final (F108)."""
+    import re
+    from pathlib import Path
+    from gns430_screen import _ICONS
+    from gns530_font import FONTS as FONTS_530
+    root = Path(__file__).resolve().parents[1]
+    for name in ("gns430_screen.py", "gns430_map.py", "guide_extras_screen.py", "gns530_screen.py"):
+        src = (root / name).read_text(encoding="utf-8")
+        used = set(re.findall(r'self\.(?:text|width|field)\(\s*"(\w+)"', src)) | set(re.findall(r'fonts\["(\w+)"\]', src))
+        assert used <= set(FONTS_530), name
+        if name != "gns530_screen.py":
+            assert used <= set(FONTS), name
+        assert set(re.findall(r'self\.icon\(\s*"(\w+)"', src)) <= set(_ICONS), name
+
+
+def test_vectors_to_final_draws_on_the_default_nav_page(g, screen):
+    to(g, "Default NAV")
+    g.direct_to(g.fpl.waypoints[-1].ident)
+    plain = pygame.image.tobytes(screen(g), "RGB")
+    g.dto = dataclasses.replace(g.dto, vtf=True)
+    assert pygame.image.tobytes(screen(g), "RGB") != plain
