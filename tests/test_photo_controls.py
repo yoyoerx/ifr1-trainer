@@ -59,7 +59,8 @@ def roll(c, name, n, monkeypatch, shift=False):
 
 
 def test_every_control_is_found_where_it_is_drawn(rig):
-    c, *_ = rig
+    c, w, _ = rig
+    w.xp_drive = Link()                        # its button is only there when linked
     for name in pc.CONTROLS:
         assert c.hit(where(name)) == name
         head, _ = c.describe(name)
@@ -296,6 +297,7 @@ def test_nav_keys_and_the_vloc_volume_knob(rig, monkeypatch):
 
 def test_drawing_with_the_mouse_over_each_control(rig):
     c, w, _ = rig
+    w.xp_drive = Link()
     size = (1400, round(1400 * pp.MASTER_H / pp.MASTER_W))
     p = pp.PhotoPanel(size, pp._ROOT / "assets" / "fonts", art_dirs=())
     s = pygame.Surface(size)
@@ -486,3 +488,41 @@ def test_heading_indicator_drifts_until_it_is_reset(rig, monkeypatch):
     p.draw(pygame.Surface((1584, 672)), sixpack=fr.sixpack, nav_head=fr.nav1, radios=w.radios, markers=None,
            baro_inhg=29.92, t=0.0, controls=c)
     assert (seen["dg"] - fr.sixpack.heading_deg) % 360 == pytest.approx(5)
+
+
+class Link:
+    engaged, next_action = False, ("TAXI", "")
+    pressed = 0
+
+    def press_action(self):
+        self.pressed += 1
+        return self.next_action[0]
+
+
+def test_next_action_button_is_there_only_when_linked(rig):
+    c, w, _ = rig
+    assert c.hit(where("next")) == ""
+    w.xp_drive = Link()
+    assert c.hit(where("next")) == "next"
+    press(c, "next")
+    assert w.xp_drive.pressed == 1
+    assert c.describe("next") == ("Taxi", "click when ATC has cleared you")
+    w.xp_drive.next_action = ("TAXI", "under way")
+    assert c.describe("next") == ("Taxi", "under way")
+
+
+def test_next_action_button_shows_its_word_lit_dim_or_not_at_all(rig, tmp_path):
+    c, w, _ = rig
+    w.xp_drive = Link()
+    panel = pp.PhotoPanel((1584, 672), _FONT_DIR, art_dirs=[tmp_path])
+    q = panel.rect(pp.BUTTON)
+
+    def brightest():
+        s = pygame.Surface((1584, 672))
+        c.draw_next(s, panel)
+        return max(sum(s.get_at((x, y))[:3]) for x in range(q.x, q.right) for y in range(q.y, q.bottom))
+    lit = brightest()
+    w.xp_drive.next_action = ("TAXI", "under way")
+    dim = brightest()
+    w.xp_drive.next_action = ("", "")
+    assert lit > dim + 100 > brightest() + 150

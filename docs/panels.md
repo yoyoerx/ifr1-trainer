@@ -145,6 +145,12 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
   follows the plan again.
 
+- **TAXI / TAKEOFF / LAND button** (lower right, only with [`--xplane-drive`](beyondatc.md#flying-x-planes-aircraft)): for
+  simulator software that can taxi, take off and land by itself and offers the next step in the dataref
+  `ifr1_trainer/next_action`. The word is lit when you can click it and dim while it is under way or waiting for ATC;
+  point at it to see why. LAND also gives the aircraft back, as `F12` does. X-Plane by itself offers nothing, so the
+  button stays blank.
+
 ### Artwork
 
 The photo is not in the repository: put it at `data/panels/n7153w/panel.png` (`photo_panel.py`

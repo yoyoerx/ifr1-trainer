@@ -561,6 +561,16 @@ class World:
         self.xp_drive.engage()
         print("X-Plane drive: the trainer has the aircraft")
 
+    def press_sim_action(self) -> None:
+        """The n7153w panel's button: have the simulator side taxi, take off or land."""
+        if self.xp_drive is None:
+            return
+        if self.driving_xplane and self.feed is None:      # could not follow what it then does
+            print("X-Plane drive: add --xplane-feed to hand the aircraft back in flight")
+            return
+        if self.xp_drive.press_action() and self.driving_xplane:
+            self.toggle_xplane_drive()
+
     def _sync_sim_from(self, st) -> None:
         """Keep the fallback model parked on the live position so a feed dropout
         does not teleport the aircraft."""

@@ -78,6 +78,8 @@ CONTROLS = {
     "vs": ("c", 177, 979, 133),
     # the turn coordinator: its letters and its airplane
     "turn:l": ("c", 409, 1237, 36), "turn:r": ("c", 607, 1237, 36), "turn:level": ("c", 507, 1165, 52),
+    # have the simulator side taxi, take off or land (only there when linked to one)
+    "next": ("r", *photo_panel.BUTTON),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -175,12 +177,18 @@ class PhotoControls:
             return "screen"
         x, y = pos[0] / self._k, pos[1] / self._k
         for name, (kind, a, b, *size) in CONTROLS.items():
+            if name == "next" and not self.linked:
+                continue
             if kind == "c" and math.hypot(x - a, y - b) <= size[0]:
                 return name
             if kind == "r" and a <= x < a + size[0] and b <= y < b + size[1]:
                 return name
         a, b, c, d = photo_panel.SCREENS["gns"]
         return "screen" if a <= x < a + c and b <= y < b + d else ""
+
+    @property
+    def linked(self) -> bool:
+        return getattr(self.w, "xp_drive", None) is not None
 
     @property
     def cv(self) -> str:
@@ -324,6 +332,8 @@ class PhotoControls:
         elif unit in ("t0", "t1", "t2"):
             tm = self.timers[int(unit[1])]
             tm.go(w.t) if key == "go" else tm.add(60 if key == "min" else 1)
+        elif name == "next":
+            w.press_sim_action()
         elif unit == "turn":
             w.turn_by_hand({"l": -1, "r": 1, "level": 0}[key])
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
@@ -516,6 +526,13 @@ class PhotoControls:
                 return n + ("stop" if self.timers[int(unit[1])].since is not None else "start"), \
                     "counts down from a set time, or up from zero   hold: reset"
             return n + ("minutes" if key == "min" else "seconds"), "click or wheel: set   hold: reset"
+        if name == "next":
+            what, wait = w.xp_drive.next_action
+            if not what:
+                return "Taxi / takeoff / land", "nothing to do now"
+            hint = {"TAXI": "click when ATC has cleared you", "TAKEOFF": "click when ATC has cleared you",
+                    "LAND": "click: it flies the approach and lands"}[what]
+            return {"TAXI": "Taxi", "TAKEOFF": "Take off", "LAND": "Land"}[what], wait or hint
         turn = "wheel or click left/right"
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
@@ -592,13 +609,18 @@ class PhotoControls:
             for txt, c in (("".join("8" if ch.isdigit() else ch for ch in s), _LCD_OFF), (s, on)):
                 pp.text(dst, txt, q.centerx, q.centery, px, c, font="DSEG7Classic-Bold.ttf")
 
+    def draw_next(self, dst, pp) -> None:
+        if self.linked:
+            what, wait = self.w.xp_drive.next_action
+            pp.draw_button(dst, what, lit=bool(what) and not wait, down=self._down == "next")
+
     def draw_hover(self, dst, pp) -> None:
         name = self.hover
         if not name or self._clock() - self._active > TIP_S:
             return
         if name != "screen":
             kind, x, y, *size = CONTROLS[name]
-            if self._down == name:
+            if self._down == name and name != "next":
                 self._shade(dst, kind, pp, x, y, size)
             if kind == "c":
                 pygame.draw.circle(dst, _AMBER, (x * pp.k, y * pp.k), size[0] * pp.k, 2)

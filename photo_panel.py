@@ -12,6 +12,7 @@ Art is looked up in ``data/panels/n7153w/`` first (gitignored, local), then
     dial-<name>.png             optional sharper faces without needles, 350x350 master px
                                 (airspeed, altimeter, tachometer, egt, clock)
     dial-hobbs.png              optional hour meter with an empty counter window, 300x300
+    button-<word>.png           optional TAXI / TAKEOFF / LAND button: blank, taxi, takeoff, land (196x90 master px)
     digits.png                  optional digits for the hour meters' drums (see DIGIT_SHEET)
 
 Nothing is required: without art the panel is drawn plain, with the same
@@ -71,6 +72,7 @@ STRIPS = {
 _STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
 KNOBS = ((569, 550, 31), (931, 560, 38))
+BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
 PAINT = (226, 226, 212)
@@ -211,6 +213,8 @@ class PhotoPanel:
         self._hobbs = self._tach_face = None           # the same for the hour meters
         self._digits = _find_art("digits", art_dirs)
         self._digit_cache: dict = {}
+        self._button_art = {n: _find_art(f"button-{n}", art_dirs) for n in ("blank", "taxi", "takeoff", "land")}
+        self._buttons: dict = {}
         tile = _find_art("dial-hobbs", art_dirs)
         if tile is not None:
             q = self.rect((*HOBBS_TILE[:2], HOBBS_TILE[2], HOBBS_TILE[2]))
@@ -884,6 +888,40 @@ class PhotoPanel:
                 pygame.draw.rect(dst, c, m)
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
 
+    # -- the simulator-action button ---------------------------------------
+    def _button(self, label: str) -> pygame.Surface:
+        """The button with ``label`` lit ("" for none), at window size."""
+        if label not in self._buttons:
+            size, art = self.rect(BUTTON).size, self._button_art.get(label.lower() or "blank")
+            if art is None:                            # drawn: a black bezel round a charcoal cap
+                w, h = size[0] * 4, size[1] * 4
+                art = pygame.Surface((w, h), pygame.SRCALPHA)
+                for inset, c, rad in ((0, (12, 12, 13), .16), (.03, (52, 54, 57), .14), (.05, (10, 10, 11), .13),
+                                      (.09, (47, 48, 50), .10), (.115, (33, 34, 36), .09)):
+                    m = round(h * inset * 1.2)
+                    pygame.draw.rect(art, c, (m, m, w - 2 * m, h - 2 * m), border_radius=round(h * rad))
+                if label:
+                    self.text(art, label, w / 2, h / 2, h * .36, (250, 226, 176))
+            self._buttons[label] = pygame.transform.smoothscale(art, size)
+        return self._buttons[label]
+
+    def draw_button(self, dst, label: str, *, lit: bool, down: bool = False) -> None:
+        q = self.rect(BUTTON)
+        off = max(1, round(5 * self.k))
+        for i in range(3):                             # its shadow: the sun is up and to the left
+            sh = pygame.Surface(q.size, pygame.SRCALPHA)
+            pygame.draw.rect(sh, (0, 0, 0, 45), sh.get_rect(), border_radius=max(2, q.h // 7))
+            dst.blit(sh, q.move(off * (i + 1) // 2, off * (i + 1) // 2))
+        dst.blit(self._button(""), q)
+        if label:
+            face = self._button(label)
+            face.set_alpha(255 if lit else 90)
+            dst.blit(face, q)
+        if down:
+            sh = pygame.Surface(q.size, pygame.SRCALPHA)
+            pygame.draw.rect(sh, (0, 0, 0, 80), sh.get_rect(), border_radius=max(2, q.h // 7))
+            dst.blit(sh, q)
+
     # -- the whole panel --------------------------------------------------
     def draw(self, dst, *, sixpack, nav_head, radios, markers, baro_inhg, t, controls=None):
         dst.blit(self.bg, (0, 0))
@@ -911,3 +949,4 @@ class PhotoPanel:
             self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
                              function=controls.xpdr_function(g("pressure_alt_ft")))
             controls.draw_lit(dst, self)
+            controls.draw_next(dst, self)

@@ -827,6 +827,8 @@ class Renderer:
             zoom = pp.rect(photo_panel.ZOOM)
             zoom.size = (zoom.w, min(zoom.h, round(zoom.w * (128 / 240 if getattr(self._variant(sc), "native", False) else 0.72))))
             zoom.bottom = pp.rect(photo_panel.ZOOM).bottom
+            if getattr(sc.photo, "linked", False):       # leave the taxi / takeoff / land button in reach
+                zoom.bottom = pp.rect(photo_panel.BUTTON).top - 14
             pygame.draw.rect(self.surf, (22, 24, 26), zoom.inflate(12, 12), border_radius=8)
             pygame.draw.rect(self.surf, (92, 98, 104), zoom.inflate(12, 12), 1, border_radius=8)
             self._gns_into(sc, zoom, max(440, min(zoom.w, 520)))
