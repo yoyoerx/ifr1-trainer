@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
+import navmath  # noqa: E402
 from navmath import (  # noqa: E402
     EARTH_RADIUS_NM,
     Point,
@@ -383,3 +384,11 @@ def test_point_on_runway_margin_forgives_a_touchdown_just_short_of_the_threshold
     just_short = destination(thr, 180.0, 50.0 / 6076.115)   # 50 ft short of the threshold
     assert point_on_runway(thr, 0.0, 6000.0, 150.0, just_short, margin_ft=100.0)
     assert not point_on_runway(thr, 0.0, 6000.0, 150.0, just_short, margin_ft=10.0)
+
+
+def test_standard_rate_lead_adds_half_the_roll_to_the_radius():
+    r = navmath.standard_rate_turn_radius_nm(120)
+    assert navmath.standard_rate_lead_nm(120, 90) == pytest.approx(r + 120 / 3600 * 1.5)
+    assert navmath.standard_rate_lead_nm(120, -90) == navmath.standard_rate_lead_nm(120, 90)
+    assert navmath.standard_rate_lead_nm(120, 0) == 0.0
+    assert navmath.standard_rate_lead_nm(120, 4) < r * 0.036 + 120 / 3600 * 1.5       # never reaches the full rate

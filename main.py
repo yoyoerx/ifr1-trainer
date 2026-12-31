@@ -459,7 +459,7 @@ class World:
         for rx in (self.radios.nav1, self.radios.nav2):
             rx.manual_course = self.ap_course == "manual"
         self.manual_heading = self.sim.heading
-        self.hand_turn = 0                    # -1 / +1: a standard-rate turn flown by hand, until levelled
+        self.hand_turn: float | None = None   # deg/s of a turn flown by hand; 0 while rolling out of it
         self.show_msg = False                 # Message page visible (MSG key / M)
         self.baro_inhg = instr.STD_INHG       # altimeter setting (COM2 shift knob)
         import scoring
@@ -572,7 +572,8 @@ class World:
         self.sim.altitude = st.altitude_ft
         self.sim.tas = max(st.tas_kt, 1.0)
         self.manual_heading = st.heading_deg
-        self.hand_turn = 0
+        self.hand_turn = None
+        self.sim.set_turning(st.turn_rate_dps)
         # track the live speed so the set-point does not jump on a feed dropout
         self.ias_target = round(simmod.ias_from_tas(self.sim.tas, self.sim.altitude))
         if self._ias_managed:                  # keep the sim's IAS hold in step
@@ -585,8 +586,8 @@ class World:
         self._ias_managed = True
         self.sim.command(ias=self.ias_target)
 
-    def turn_by_hand(self, way: int) -> None:
-        """Roll into a standard-rate (2-minute) turn left (-1) or right (+1) that goes on until the
+    def turn_by_hand(self, dps: float) -> None:
+        """Roll into a turn at ``dps`` (deg/s, + right; 3 is standard rate) that goes on until the
         wings are levelled (0). It is the pilot flying, so the autopilot lets go and the flight plan is
         not followed; the climb, descent or altitude being flown stays."""
         if self.feed_live:                     # X-Plane is flying the aircraft
@@ -594,11 +595,12 @@ class World:
         if self.ap.roll_engaged:
             self.ap.disconnect()
         self.gps_follow = False
-        self.hand_turn, self.manual_heading = way, self.sim.heading
+        self.hand_turn, self.manual_heading = float(dps), self.sim.heading
 
     def steer_by(self, deg: float) -> None:
         """Move the heading flown by hand; ends a turn begun with `turn_by_hand`."""
-        self.hand_turn = 0
+        if self.hand_turn is not None:
+            self.hand_turn, self.manual_heading = None, self.sim.level_heading
         self.manual_heading = (self.manual_heading + deg) % 360
 
     def vs_by_hand(self, fpm: float) -> None:
@@ -704,7 +706,7 @@ class World:
         gp_live = bool(gp is not None and gp.valid and getattr(nav, "cdi_source", "GPS") == "GPS")
         gp_dev = gp.vdev if gp is not None else 0.0
         if self.ap.roll_engaged or self.gps_follow:
-            self.hand_turn = 0
+            self.hand_turn = None
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
             # it works in altimeter feet: the selected and the held altitude are what the altimeter reads
             cmd = self.ap.update(
@@ -720,9 +722,11 @@ class World:
         elif self.gps_follow:
             self.sim.command(turn_rate=_STD_RATE_DPS)
             self.sim.follow_leg(nav)
-        elif self.hand_turn:                     # always 90 deg ahead, so it never rolls out by itself
-            self.manual_heading = self.sim.heading
-            self.sim.command(heading=self.sim.heading + 90 * self.hand_turn, turn_rate=_STD_RATE_DPS)
+        elif self.hand_turn is not None:
+            self.manual_heading = self.sim.heading           # hold whatever it comes level on
+            self.sim.command(turn=self.hand_turn)
+            if not self.hand_turn and not self.sim.state.turn_rate_dps:
+                self.hand_turn = None
         else:
             self.sim.command(heading=self.manual_heading, turn_rate=_STD_RATE_DPS)
 
