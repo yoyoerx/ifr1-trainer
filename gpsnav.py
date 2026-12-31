@@ -372,7 +372,7 @@ class FreqEntry:
 
 # the Airport Frequency page lists "ATIS, clearance delivery, ground control, tower, unicom, approach and departure"
 # (p.95) plus the CTAF the Nearest Airport page shows; ILS / LOC frequencies follow
-_COM_LISTING = (("ATIS", "ATIS"), ("CLNC", "CLEARANCE"), ("GND", "GROUND"), ("TWR", "TOWER"),
+_COM_LISTING = (("ATIS", "ATIS"), ("ASOS", "ASOS"), ("AWOS", "AWOS"), ("CLNC", "CLEARANCE"), ("GND", "GROUND"), ("TWR", "TOWER"),
                 ("CTAF", "CTAF"), ("UNICOM", "UNICOM"), ("APP", "APPROACH"), ("DEP", "DEPARTURE"))
 
 
@@ -392,7 +392,7 @@ def airport_frequencies(db, apt) -> list[FreqEntry]:
     out: list[FreqEntry] = []
     for use, label in _COM_LISTING:
         for mhz in apt.comms.get(use, []):
-            out.append(FreqEntry(label, mhz, "COM", "RX" if use == "ATIS" else ""))
+            out.append(FreqEntry(label, mhz, "COM", "RX" if use in ("ATIS", "ASOS", "AWOS") else ""))
     for ident, rwy in sorted(apt.runways.items()):
         if rwy.ils_ident:
             for n in db.vhf.get(rwy.ils_ident, [])[:1]:

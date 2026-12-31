@@ -30,7 +30,7 @@ reuse or renumber them.
 | Airspace, map and centers | F16, F62-F65, F68, F78 |
 | 530W (WAAS) | F55, F56, F58, F70 |
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
-| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90 |
 | `stack` layout | F29-F32, F35, F37, F72 |
 | Winds, ground contact, performance | F37, F39, F68, F71 |
 
@@ -1947,6 +1947,12 @@ Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27). With APR arm
 range and that of 27 (IHGR), at the far end of the runway, was not. The preference of F75 only chose between stations that are both in range.
 Now, with an approach loaded, the other localizers on its frequency at that airport count as off the air, as they are in reality,
 and the receiver shows nothing until the right one is in range.
+
+### F90 - ASOS and AWOS were missing from the airport frequencies
+
+Reported by the user 2026-12-30 for KHGR. The FAA's `FRQ.csv` has them ("HGR ASOS", 126.375), but the loader kept only the uses it
+knew and dropped these. They are now on the Airport Frequency, NAV/COM and nearest pages of every unit, receive only like ATIS (the
+GNS 430 guide, sec. 7.4, lists ATIS, ASOS and AWOS). An airport without a station of its own, such as 2W2, still shows none.
 
 ## Deferred in the first audit
 
