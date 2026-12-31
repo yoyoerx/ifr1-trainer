@@ -406,6 +406,27 @@ def test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair():
     assert hinted._station.ident == "ISGC"
 
 
+def test_the_other_runway_end_is_off_the_air_before_the_expected_localizer_is_in_range():
+    """F89: KHGR 111.9 is IHGR (RW27) and IUYK (RW09). Inbound to 27, IUYK's antenna is the nearer
+    one, so it alone was in range for the last mile and turned the autopilot onto the reciprocal."""
+    d = NavDatabase(source="test")
+    apt = Airport("KHGR", Point(39.7085, -77.7265), elev_ft=703, magvar_deg=-11.0)
+    d.add_airport(apt)
+    d.add_vhf(VhfNavaid("IHGR", Point(39.706506, -77.741906), 111.9, nav_class="ILSW",
+                        loc_bearing_deg=271.5, runway_ident="RW27", airport_ident="KHGR"))
+    d.add_vhf(VhfNavaid("IUYK", Point(39.710589, -77.710289), 111.9, nav_class="ILSW",
+                        loc_bearing_deg=91.5, runway_ident="RW09", airport_ident="KHGR"))
+    between, inside = Point(39.7251, -77.1795), Point(39.7586, -77.2150)
+
+    r = NavReceiver(active_mhz=111.9)
+    r.resolve(d, between)
+    assert r.station_ident == "IUYK"                # what happened in the flight
+    r.resolve(d, between, prefer_ident="IHGR")      # also lets go of a station already received
+    assert r.station_ident == "" and r.loc_course_deg is None
+    r.resolve(d, inside, prefer_ident="IHGR")
+    assert r.station_ident == "IHGR"
+
+
 # --------------------------------------------------------------------------- #
 # transponder
 # --------------------------------------------------------------------------- #

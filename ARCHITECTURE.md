@@ -153,7 +153,7 @@ driving X-Plane.
   (F71). While driving X-Plane, a touchdown on a runway hands the aircraft back.
 - **`radios.py` reception.** A VOR is limited by its service volume and line of sight, and a localizer to 25 nm and
   35° of the centreline. The locked station has hysteresis. The GNS passes the approach's own ident as a hint,
-  because the two ends of a runway can share a frequency (F75).
+  because the two ends of a runway can share a frequency; the other end then counts as off the air (F75, F89).
 - **`radios.py` localizer courses** are magnetic and are converted with the airport's variation, not the WMM's.
 - **`autopilot.py`** flies the GPS track or the localizer whatever the course knob says. The knob matters only on
   a VOR (F80). It works in indicated altitude: `World.tick` converts to and from the true altitude of `SimModel` with

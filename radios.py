@@ -30,6 +30,7 @@ _LOC_CONE_DEG = 35.0          # ... within this of the runway centreline (either
 # is the 3rd char of the ARINC 424 facility field (T terminal / L low / H high);
 # a High VOR is a stacked set of cylinders keyed on altitude.
 _SSV_TERMINAL_NM = 25.0
+_SAME_AIRPORT_NM = 5.0        # two localizers closer than this belong to one airport
 _SSV_LOW_NM = 40.0
 _SSV_HIGH = (                  # (min_alt_ft, radius_nm), highest floor first
     (45000, 100.0),
@@ -244,19 +245,28 @@ class NavReceiver:
             align_err = min(off, 180.0 - off)
             return (False, not_expected, align_err, d)
 
+        # F89: with the expected localizer known, another one on the same frequency at that airport is
+        # the other end of the runway (or another runway) and is off the air, also where the expected
+        # one is still out of range. Its antenna can be the nearer one, and was then received alone.
+        expected = [n for n in db.vhf.get(prefer_ident, ()) if _is_localizer(n) and abs(n.freq_mhz - f) < 0.005]
+
+        def _off_air(n) -> bool:
+            return (_is_localizer(n) and n.ident != prefer_ident
+                    and any(great_circle_nm(n.pos, e.pos) < _SAME_AIRPORT_NM for e in expected))
+
         best, best_key = None, (True, True, 0.0, 1e9)
         for lst in db.vhf.values():
             for n in lst:
                 if abs(n.freq_mhz - f) >= 0.005:
                     continue
-                if not _receivable(db, n, ac_pos, ac_alt_ft):
+                if _off_air(n) or not _receivable(db, n, ac_pos, ac_alt_ft):
                     continue
                 key = _key(n, ac_pos)
                 if key < best_key:
                     best, best_key = n, key
 
         cur = self._station
-        if (cur is not None and abs(cur.freq_mhz - f) < 0.005
+        if (cur is not None and abs(cur.freq_mhz - f) < 0.005 and not _off_air(cur)
                 and _receivable(db, cur, ac_pos, ac_alt_ft, hysteresis=True)):
             cur_key = _key(cur, ac_pos)
             # a strictly better `best` (real course data / the GNS-expected

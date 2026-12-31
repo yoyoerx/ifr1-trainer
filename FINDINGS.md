@@ -30,7 +30,7 @@ reuse or renumber them.
 | Airspace, map and centers | F16, F62-F65, F68, F78 |
 | 530W (WAAS) | F55, F56, F58, F70 |
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
-| Radios, idents and localizers | F40, F41, F48, F74, F75, F81 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89 |
 | `stack` layout | F29-F32, F35, F37, F72 |
 | Winds, ground contact, performance | F37, F39, F68, F71 |
 
@@ -1939,6 +1939,14 @@ Reported in flight 2026-12-30: 2,800 ft selected, 3,050 ft on the altimeter. Two
 
 The altitude beside the heading dial on `stack`, the one on `gps`, the hand-flown altitude of the `n7153w` altimeter and
 the transponder's flight level follow the same rule. The GNS, glideslope, terrain and X-Plane use true altitude.
+
+### F89 - NAV APR turned toward the wrong end of the runway
+
+Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27). With APR armed on 111.90 the aircraft was on a steady heading of
+300 and then turned right to 046. KHGR uses 111.90 at both runway ends. Between 26 and 25 nm the antenna of runway 09 (IUYK) was in
+range and that of 27 (IHGR), at the far end of the runway, was not. The preference of F75 only chose between stations that are both in range.
+Now, with an approach loaded, the other localizers on its frequency at that airport count as off the air, as they are in reality,
+and the receiver shows nothing until the right one is in range.
 
 ## Deferred in the first audit
 

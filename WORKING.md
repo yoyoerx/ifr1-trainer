@@ -64,6 +64,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F89: far out on an ILS, the receiver no longer locks onto the localizer of the opposite runway end.
 - **2026-12-31** — F88: the autopilot holds the altitude the altimeter shows, and the air pressure comes from the nearest cached METAR.
 - **2026-12-31** — F86, F87: the GNS 430 map shows lakes, rivers, borders, roads, railroads and towns, with the Map Setup window
   and Auto Zoom. `--terrain` adds the unit's TERRAIN option.
