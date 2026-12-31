@@ -18,7 +18,8 @@ import pygame
 
 from gns430_font import FONTS
 from gpsnav import airport_frequencies
-from guide_pages import AUX_ITEMS, FIELD_TYPES, WPT_PROC_KIND, public_use
+from gns430_map import MapPages
+from guide_pages import AUX_ITEMS, FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
 from navmath import arc_points, great_circle_nm, initial_bearing, norm360, reciprocal
 
 W, H = 240, 128
@@ -75,8 +76,7 @@ _REGIONS = {"K1": "NW USA", "K2": "SW USA", "K3": "NC USA", "K4": "SC USA", "K5"
             "K7": "SE USA", "K": "USA", "PA": "ALASKA", "P": "PACIFIC", "C": "CANADA", "M": "MEXICO", "T": "CARIBBEAN"}
 _AIRSPACE_STATUS = {"inside": "Inside of airspace", "near_ahead": "Ahead < 2nm", "near": "Within 2nm",
                     "ahead": "Ahead"}
-# the largest map range each kind of symbol still shows at, and the declutter level (CLR key) that removes it
-_MAP_LIMIT = {"Small": (20.0, 2), "Medium": (50.0, 3), "Large": (200.0, 3), "vor": (150.0, 2), "ndb": (15.0, 1)}
+_RUNWAY_NM = 5.0                      # airports are drawn as runways up to this map range
 
 
 def approach_name(ident: str) -> tuple[str, bool]:
@@ -108,11 +108,12 @@ def lat_lon(p) -> tuple[str, str]:
     return part(p.lat, "N", "S", 3), part(p.lon, "E", "W", "03").replace(" ", "")
 
 
-class Screen430:
+class Screen430(MapPages):
     def __init__(self):
         self.s = pygame.Surface((W, H))
         self._glyphs: dict = {}
         self._near: tuple | None = None
+        self._map_init()
         self._dither = pygame.Surface((W, H), pygame.SRCALPHA)
         for y in range(H):
             for x in range(y % 2, W, 2):
@@ -332,6 +333,13 @@ class Screen430:
     def _annunciators(self, sc) -> None:
         for y0, y1 in ((87, 97), (97, 109), (109, 119)):
             self.box(0, y0, 54, y1)
+        if sc.gns.terrain is not None:
+            text, how = sc.gns.terrain.status()
+            if text:
+                on = how != "caution" or self.blink
+                fill = {"fail": YELLOW, "white": WHITE}.get(how, YELLOW)
+                pygame.draw.rect(self.s, fill if on else BLACK, (1, 88, 53, 9))
+                self.label(text, 28, 89, BLACK if on else YELLOW, "c")
         nav = sc.nav
         scale = getattr(nav, "cdi_scale_nm", None)
         mode = "" if scale is None else ("ENR" if scale > 1.0 else ("TERM" if scale > .95 else "APR"))
@@ -420,13 +428,16 @@ class Screen430:
             self._nearest(sc, page)
         else:
             {"Default NAV": self._default_nav, "Map": self._map_page, "NAV/COM": self._navcom,
-             "Position": self._position, "Satellite Status": self._satellites, "VNAV": self._vnav,
+             "TERRAIN": self._terrain_page, "Position": self._position, "Satellite Status": self._satellites, "VNAV": self._vnav,
              "Flight Plan": self._flight_plan, "Flight Plan Catalog": self._catalog,
              "Airport": self._airport, "Airport Runway": self._runway, "Airport Freq": self._airport_freq,
              }.get(page, self._waypoint)(sc)
 
     def _windows(self, sc) -> None:
         g = sc.gns
+        if g.terrain is not None and g.terrain.popup and g.terrain.alert is not None:
+            self._terrain_popup(g.terrain.alert)
+            return
         if g._leg_confirm is not None:
             wps, row = g.fpl.waypoints, g._leg_confirm["row"]
             self.window(62, 17, 232, 101)
@@ -516,7 +527,7 @@ class Screen430:
         if name == "VSR":
             st = g.vnav_status(getattr(own, "altitude_ft", None), gs)
             return (f"{st.required_vs_fpm:.0f}" if st.valid and st.required_vs_fpm is not None else "____"), "fm"
-        return "_____", "ft"                       # ESA, MSA: the trainer has no terrain data
+        return "_____", "ft"                       # ESA, MSA: not worked out by the trainer
 
     def _tag(self, wp) -> str:
         """The small letters after an approach waypoint."""
@@ -733,15 +744,21 @@ class Screen430:
     # -- map ------------------------------------------------------------------------
     def _map_page(self, sc) -> None:
         g, s = sc.gns, self.s
-        full = not g.map_data_on
-        rect = pygame.Rect(55, 0, 185 if full else 129, 119)
+        full, setup = not g.map_data_on, g.map_setup
+        rect = pygame.Rect(55, 0, 82 if setup is not None else 185 if full else 129, 119)
         pan = g.map_pan
         rng = sc.map_range_nm
         centre, up = (pan["centre"], pan["up"]) if pan else (sc.own.pos, g.map_up_deg())
+        centre, up = self._hold("Map", getattr(sc, "ident_t", 0.0) or 0.0, centre, up, rng, pan is not None)
         proj = self.chart(sc, rect, centre, up, rng, level=g.map_declutter, own=True)
+        if g.map_orientation != "North up":
+            self._north_arrow(rect.x + 13, 33 if pan else 14, up)
         if pan:
             self._pointer(sc, g, pan, proj, rect)
-        self._range(rng, 68, 104, f"-{g.map_declutter}" if g.map_declutter else "")
+        self._range(rng, 68, 104, f"-{g.map_declutter}" if g.map_declutter else "", land=g.map_values["land"])
+        if setup is not None:
+            self._map_setup(sc)
+            return
         if full:
             return
         pygame.draw.rect(s, BLUE, (185, 0, 55, 119))
@@ -755,11 +772,13 @@ class Screen430:
                 self.label(self._tag(g.dto.target if g.dto is not None else g.fpl.to_wp), 217, y + 4, MAGENTA)
             self.value(*self.data(sc, name), 213, y + 15, align="c")
 
-    def _range(self, rng: float, x: int, y: int, suffix: str = "") -> None:
+    def _range(self, rng: float, x: int, y: int, suffix: str = "", *, land: bool = True) -> None:
+        if land and self.land and rng < OVERZOOM_NM * 0.999:
+            self.text("E", "overzoom" if rng >= NO_LAND_NM * 0.999 else "no map", x - 12, y + 8, WHITE)
         if rng < 0.4:
             text, unit = f"{rng * 6076.115:.0f}", "FT"
         else:
-            text, unit = (f"{rng:.1f}" if rng < 5 and rng % 1 else f"{rng:.0f}"), "NM"
+            text, unit = (f"{rng:.1f}" if rng < 9.9 else f"{rng:.0f}"), "NM"
         x = self.text("S", text, x, y, WHITE)
         self.unit(unit, x, y, WHITE)
         self.label(suffix, x + 8, y, WHITE)
@@ -769,8 +788,14 @@ class Screen430:
         x, y = proj(pan["at"])
         self.icon("pointer", x, y, WHITE)                # the panning arrow, tip at the point
         ent = g.map_pointer_entry()
-        name = ent.ident if ent is not None else ""
-        if name:
+        name = ent.ident if ent is not None else self._land_under((x, y), rect) or "MAP CURSOR"
+        if g.map_measure:                                # a dotted line from the first point (Figure 3-21)
+            self._dashes(s, [proj(pan["from"]), (x, y)], YELLOW, 1, 2)
+        if g.map_measure and pan["from"] == sc.own.pos:
+            pygame.draw.rect(s, BLACK, (x, y + 11, 13, 14))
+            self.text("E", "ENT", x, y + 11, WHITE)
+            self.text("E", "REF", x, y + 18, WHITE)
+        elif name != "MAP CURSOR":
             w = self.width("E", name)
             pygame.draw.rect(s, BLACK, (x - w - 5, y - 11, w + 5, 11))
             pygame.draw.rect(s, WHITE, (x - w - 5, y - 11, w + 5, 11), 1)
@@ -785,23 +810,29 @@ class Screen430:
         self.text("E", lat, rect.right - 3, 1, GREEN, "r")
         self.text("E", lon, rect.right - 3, 10, GREEN, "r")
 
-    def _nearby(self, db, centre, rng: float) -> list:
-        """Airports and navaids around ``centre``; looked up again only once the map has moved on."""
+    def _nearby(self, sc, centre, rng: float, *, fields: bool = True) -> list:
+        """Airports and navaids around ``centre``; looked up again only once the map has moved on. ``fields`` False =
+        without the small airports, for the TERRAIN page."""
+        g, db = sc.gns, sc.db
+        key = (db, rng, fields, tuple(g.map_values.values()))
         if self._near is not None:
-            d, c, r, found = self._near
-            if d is db and r == rng and great_circle_nm(c, centre) < rng * 0.1:
+            k, c, found = self._near
+            if k[0] is db and k[1:] == key[1:] and great_circle_nm(c, centre) < rng * 0.1:
                 return found
         found: list = []
-        if db is not None and rng <= 200:
+        if db is not None and rng <= 200 and g.map_values["aviation"]:
             reach = rng * 0.95
             for a in db.nearest_airports(centre, 60, max_nm=reach):
-                if public_use(a) and rng <= _MAP_LIMIT[a.size_class][0]:
+                if public_use(a) and g.map_shows(a.size_class, rng) and (fields or a.size_class != "Small"):
                     found.append((a, a.size_class))
             found = found[:18]
-            if rng <= _MAP_LIMIT["vor"][0]:
-                navs = db.nearest_navaids(centre, 12, max_nm=reach, ndb=rng <= _MAP_LIMIT["ndb"][0])
+            ndb = g.map_shows("ndb", rng)
+            if ndb or g.map_shows("vor", rng):
+                navs = db.nearest_navaids(centre, 12, max_nm=reach, ndb=ndb)
                 found += [(n, "ndb" if hasattr(n, "freq_khz") else "vor") for n in navs]
-        self._near = (db, centre, rng, found)
+            if g.map_shows("int", rng) and rng <= 35:
+                found += [(w, "int") for w in db.nearest_waypoints(centre, 15, max_nm=reach)]
+        self._near = (key, centre, found)
         return found
 
     def chart(self, sc, rect, centre, up: float, rng: float, *, level: int = 0, own: bool = False, legs=None,
@@ -811,7 +842,7 @@ class Screen430:
         s, g = self.s, sc.gns
         rect = pygame.Rect(rect)
         s.set_clip(rect)
-        pygame.draw.rect(s, BLACK, rect)
+        self._land_layer(g, rect, centre, up, rng, level)
         k = rect.h / max(rng, 1e-6)
         cx, cy = rect.center
 
@@ -821,14 +852,14 @@ class Screen430:
             return round(cx + d * math.sin(a)), round(cy - d * math.cos(a))
 
         db = sc.db
-        if level < 2 and nearby and db is not None and rng <= 200:
+        if nearby and db is not None and rng <= 200 and g.map_values["aviation"]:
             for aw in db.airspaces:
-                if aw.rings and aw.near(centre, rng):
+                if aw.rings and g.map_shows(f"class_{aw.cls.lower()}", rng, level) and aw.near(centre, rng):
                     for ring in aw.rings:
                         self._outline([proj(p) for p in ring], aw.cls == "D")
         active = g.fpl.active if g.dto is None and legs is None else -1
         wps = g.fpl.waypoints if legs is None else legs
-        for i in range(1, len(wps)):
+        for i in range(1, len(wps) if legs is not None or g.map_shows("fpl_line", rng) else 0):
             hot = i == active and getattr(sc.nav, "valid", False)
             a, b = wps[i - 1], wps[i]
             pts = [proj(p) for p in (arc_points(b.arc_centre, a.pos, b.pos, b.arc_turn) if b.arc_centre else (a.pos, b.pos))]
@@ -836,34 +867,44 @@ class Screen430:
                 pygame.draw.lines(s, MAGENTA if hot else WHITE, False, pts, 2)
         if g.dto is not None and legs is None:
             pygame.draw.line(s, MAGENTA, proj(g.dto.origin), proj(g.dto.target.pos), 2)
-        taken: list = []
+        taken: list = [pygame.Rect(66, 103, 40, 9)] if own else []            # the range at the lower left
         to = (sc.nav.to_ident if getattr(sc.nav, "valid", False) else "") if legs is None else ""
         marks = [*wps] + ([g.dto.target] if g.dto is not None and legs is None else [])
         names = set()
-        for w in marks:
+        runways = rng <= _RUNWAY_NM * 1.001
+        for w in marks if legs is not None or g.map_shows("fpl_wpt", rng) else ():
             x, y = proj(w.pos)
             if not rect.collidepoint(x, y) or w.ident in names:
                 continue
             names.add(w.ident)
             ent = db.airport(w.ident) if db is not None else None
             if ent is not None:
+                if runways:
+                    self._runways(ent, proj, taken)
                 self._airport_icon(ent, x, y, up)
             elif w.kind == "vor":
                 self.icon("vortac", x - 4, y - 3, CYAN)
             else:
                 self.icon("int", x - 4, y - 3, CYAN)
-            self._name(w.ident, x, y, MAGENTA if w.ident == to else WHITE, taken, rect, force=True)
-        for ent, kind in reversed(self._nearby(db, centre, rng) if nearby else []):
+            size = "Med" if ent is not None and ent.size_class == "Large" else g.map_text["fpl_wpt"]
+            self._name(w.ident, x, y, MAGENTA if w.ident == to else WHITE, taken, rect, force=True, size=size)
+        for ent, kind in reversed(self._nearby(sc, centre, rng) if nearby else []):
             x, y = proj(ent.pos)
-            if level >= _MAP_LIMIT[kind][1] or ent.ident in names or not rect.collidepoint(x, y):
+            if not g.map_shows(kind, rng, level) or ent.ident in names or not rect.collidepoint(x, y):
                 continue
             if kind == "ndb":
                 self.icon("ndb", x - 4, y - 4, MAGENTA)
             elif kind == "vor":
                 self.icon(self._vor_icon(ent), x - 4, y - 3, CYAN)
+            elif kind == "int":
+                self.icon("int", x - 4, y - 3, CYAN)
             else:
+                if runways:
+                    self._runways(ent, proj, taken)
                 self._airport_icon(ent, x, y, up)
-            self._name(ent.ident, x, y, WHITE, taken, rect)
+            self._name(ent.ident, x, y, WHITE, taken, rect, size=g.map_text[kind])
+        if nearby:
+            self._land_names(g, rect, taken)
         if own:
             x, y = proj(sc.own.pos)
             a = math.radians(getattr(sc.own, "track_deg", 0.0) - up)
@@ -888,18 +929,47 @@ class Screen430:
                 pygame.draw.line(self.s, GREEN, a, (a[0] + (b[0] - a[0]) * n, a[1] + (b[1] - a[1]) * n))
             run += seg
 
-    def _name(self, ident: str, x: int, y: int, color, taken: list, rect, *, force: bool = False) -> None:
-        w = self.width("E", ident)
-        for r in (pygame.Rect(x - w // 2, y - 13, w, 8), pygame.Rect(x + 6, y - 3, w, 8),
-                  pygame.Rect(x - w // 2, y + 6, w, 8), pygame.Rect(x - w - 6, y - 3, w, 8)):
+    def _name(self, ident: str, x: int, y: int, color, taken: list, rect, *, force: bool = False, size: str = "Small",
+              font: str = "", over: bool = False, backed: bool = False) -> bool:
+        """An identifier or name beside its symbol, where there is room; ``over`` = on the spot itself. False = left out."""
+        if size == "None":
+            return False
+        font = font or {"Small": "E", "Med": "S"}[size]
+        w = self.width(font, ident)
+        spots = [pygame.Rect(x - w // 2, y - 13, w, 8), pygame.Rect(x + 6, y - 3, w, 8),
+                 pygame.Rect(x - w // 2, y + 6, w, 8), pygame.Rect(x - w - 6, y - 3, w, 8)]
+        for r in [pygame.Rect(x - w // 2, y - 4, w, 8), *spots] if over else spots:
             if r.collidelist(taken) < 0 and rect.contains(r):
                 break
         else:
             if not force:
-                return
-            r = pygame.Rect(x - w // 2, y - 13, w, 8)
+                return False
+            r = spots[0]
         taken.append(r)
-        self.text("E", ident, r.x, r.y, color)
+        if backed:
+            pygame.draw.rect(self.s, BLACK, r.inflate(2, 2))
+        self.text(font, ident, r.x, r.y, color)
+        return True
+
+    def _runways(self, apt, proj, taken: list) -> None:
+        """An airport close in: its runways, with their numbers in white boxes off the ends."""
+        s = self.s
+        pairs = self._runway_pairs(apt.runways.values())
+        for a, b in pairs:
+            if b is not None:
+                pygame.draw.line(s, WHITE, proj(a.threshold), proj(b.threshold), 3)
+        for a, b in pairs:
+            for r, far in ((a, b), (b, a)):
+                if r is None or far is None:
+                    continue
+                (x, y), (fx, fy) = proj(r.threshold), proj(far.threshold)
+                n = math.hypot(x - fx, y - fy) or 1.0
+                w = self.width("E", r.number)
+                box = pygame.Rect(round(x + 10 * (x - fx) / n) - w // 2 - 1, round(y + 9 * (y - fy) / n) - 4, w + 3, 9)
+                if n > 12 and box.collidelist(taken) < 0:
+                    taken.append(box)
+                    pygame.draw.rect(s, WHITE, box)
+                    self.text("E", r.number, box.x + 2, box.y + 1, BLACK)
 
     @staticmethod
     def _vor_icon(n) -> str:
@@ -1518,11 +1588,11 @@ class Screen430:
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "CDI / Alarms": self._cdi_alarms, "Units / Mag Var": self._units}[g.aux_open](sc)
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Units / Mag Var": self._units}[g.aux_open](sc)
             return
         self.title(page.upper())
         self.box(60, 11, 232, 114)
-        items, on = AUX_ITEMS[page], g.cursor.cursor_on
+        items, on = g.aux_items(page), g.cursor.cursor_on
         top = max(0, min(g.aux_sel - 4, len(items) - 5)) if on else 0
         for k, (name, there) in enumerate(items[top:top + 5]):
             y = 19 + 19 * k

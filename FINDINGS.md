@@ -1892,6 +1892,39 @@ city, use and fuel, and navaid pages the city, from NASR `APT_BASE` and `NAV_BAS
 Guesses, since the guide does not give them: the full list of map range steps, the range at which small airports, VORs and
 NDBs leave the map, and the region name of FAA region K5.
 
+### F86 - The 430's map had no land on it
+
+The Pilot's Guide (sec. 3.4) has a background map of "lakes, rivers, coastlines, highways, railways, and towns". The trainer showed
+aviation data on black.
+
+| Part | Guide | Now |
+|---|---|---|
+| Land | sec. 3.4, all map figures | Water filled blue, rivers blue, state lines dashed white, freeways double cyan lines (single on wide ranges), other roads single, railroads with small crosses, highway shields, towns and lakes named (`landmap.py`, `gns430_map.py`) |
+| overzoom, no map | sec. 3.4, Figure 3-9 | Below 10 nm "overzoom"; below 1 nm "no map", and the land goes |
+| CLR | Figures 3-10, 3-14 to 3-16 | -1 removes roads, railroads and towns, -2 airspace and state lines, -3 the rest but the flight plan. Before, small airports and VORs left at -2, but the figure at 10-2 shows both |
+| Map Setup | Table 3-4, Figures 3-17 to 3-19 | Its own window with groups, ranges and text sizes. "Setup Map?" used to open only the orientation |
+| Auto Zoom | sec. 3.4 | The range that shows the active waypoint, down to 1 nm |
+| Map pointer | sec. 3.4 | Names roads, lakes, rivers and towns; "MAP CURSOR" on an open spot; dotted line and ENT REF when measuring |
+| Airports close in | Figures 3-8, 3-9 | Drawn as runways with numbers at 5 nm and below. Large airports have bold names |
+
+The map moves once a second. Guesses, since the guide does not give them: every default range in Map Setup (chosen to match the
+figures), and the 1 nm limit of "no map". Not simulated: the groups Weather, Traffic and Airspace, user waypoints and the wind vector.
+
+### F87 - TERRAIN, for a 430 that has it
+
+Sec. 3.5 and 11. An option (`--terrain`), because not every unit has it. The page (120 and 360 degree views, seven ranges), its menu,
+the colors (Table 11-1), the obstacle symbols, the annunciator and pop-up window (Tables 11-2 and 11-3), the clearance by phase of flight
+(Table 11-4), the landing inhibit and the premature descent curve (Figure 11-5) follow the guide.
+
+Not in the guide, so chosen here:
+- **How far ahead it looks**: 60 seconds for an advisory, 30 for a caution, along the present track and vertical speed.
+- **Phase of flight** without an approach loaded: within 5 nm of a public runway, descending is Approach, climbing is Departure.
+- **Close to a runway** the grid's half-mile cells, which hold their highest point, stand in for the clearance of Table 11-4, and
+  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this.
+
+Checked by flying 3 degree approaches, departures and a 1,000 ft level pass at every runway of 24 airports with the real data. The ones on open
+ground gave no alert; the alerts left were at mountain airports and those with a hill under the approach (KASE, KEGE, KCBE, KSFO 1L).
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
@@ -1912,7 +1945,7 @@ What was left out of the first audit, and its state now. Gaps that are still ope
 
 ## Not applicable to this trainer
 
-TAWS / TERRAIN pages, TIS / GTS traffic, weather data link, FDE/RAIM pages,
+TIS / GTS traffic, weather data link, FDE/RAIM pages,
 Satellite Status page, checklists, fuel planning sensors, the instrument-panel
 self-test page, crossfill to a second unit. These are out of scope per
 `ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).

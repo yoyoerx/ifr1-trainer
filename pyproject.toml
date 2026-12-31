@@ -30,17 +30,17 @@ octavi-trainer = "main:cli"
 # flat layout: a handful of top-level modules plus two data packages
 py-modules = [
     "main", "config", "ifr1", "navmath", "gpsnav", "gns530", "gns430",
-    "guide_pages", "gns430_screen", "gns430_font", "gns430_bezel",
+    "guide_pages", "gns430_screen", "gns430_map", "gns430_font", "gns430_bezel",
     "instruments", "sim_model", "radios", "autopilot", "render", "photo_panel", "photo_controls", "ident_audio",
     "xplane_feed", "xplane_drive", "flightlog", "gdl90_out", "foreflight_discovery", "wmm", "scoring",
-    "windsaloft", "wx_auto",
+    "windsaloft", "wx_auto", "landmap", "terrain",
 ]
 
 [tool.setuptools.packages.find]
 include = ["datasrc*", "navdata*", "faa2xp*", "batc*"]
 
 [tool.setuptools.package-data]
-"*" = ["assets/fonts/*", "assets/instruments/**/*", "assets/panels/**/*", "assets/wmm/*"]
+"*" = ["assets/fonts/*", "assets/instruments/**/*", "assets/panels/**/*", "assets/wmm/*", "assets/basemap/*"]
 batc = ["index.html", "link.ps1", "ofp_skeleton.json"]
 
 [tool.pytest.ini_options]

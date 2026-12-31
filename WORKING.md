@@ -5,7 +5,7 @@ each fix (F1 onward). Finished task lists are in `archive/`.
 
 `[ ]` open · `[x]` done · `[-]` decided against
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 ## Status
 
@@ -20,7 +20,7 @@ into it.
 
 Built and tested by the test suite, but not yet confirmed in use:
 
-- [ ] GNS 430: compare with the unit in the airplane
+- [ ] GNS 430: compare with the unit in the airplane: the land map, how far out each kind shows, and whether it has TERRAIN
 - [ ] `stack` and `n7153w`: a playtest round of their own
 - [ ] `--xplane-drive`: a flight with X-Plane 12 itself
 - [ ] NAV Morse idents: listen on real speakers
@@ -36,7 +36,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 **GNS**
 - [ ] 530: the Position page shows the Default NAV page, and Direct-To has no course field (the 430 has both)
 - [ ] Direct-To: no search by facility or city name
-- [ ] 430: no user waypoints, map basemap or terrain; several AUX items are greyed out
+- [ ] 430: no user waypoints, special-use airspace or wind vector on the map; several AUX items are greyed out
 - [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
 - [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
 
@@ -64,6 +64,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F86, F87: the GNS 430 map shows lakes, rivers, borders, roads, railroads and towns, with the Map Setup window
+  and Auto Zoom. `--terrain` adds the unit's TERRAIN option.
 - **2026-12-30** — F85: the GNS 430 follows its own Pilot's Guide: screen at 240 x 128 pixels, page groups, menus, map
   pointer, Direct-to page, procedure pages and front panel.
 - **2026-12-30** — `n7153w`: the heading indicator drifts, and its knob spins the card to reset it.

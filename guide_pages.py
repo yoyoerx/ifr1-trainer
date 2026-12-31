@@ -26,6 +26,8 @@ PAGES_400: dict[str, list[str]] = {
     "FPL": ["Flight Plan", "Flight Plan Catalog"],
 }
 KNOB_GROUPS_400 = 4
+# a unit with TERRAIN installed has its page after the map (sec. 3.5)
+PAGES_400_TERRAIN = {**PAGES_400, "NAV": [*PAGES_400["NAV"][:2], "TERRAIN", *PAGES_400["NAV"][2:]]}
 
 _FT = 1.0 / 6076.115
 # "23 different range settings from 500 feet to 2000 nautical miles" (sec. 3.4), top to bottom of the map
@@ -43,6 +45,45 @@ NAV_FIELDS = ("DIS", "DTK", "BRG", "GS", "TRK", "ETE")
 MAP_FIELDS = ("WPT", "DTK", "DIS", "GS")
 ORIENTATIONS = ("DTK up", "North up", "Track up")
 
+# The Map Setup window (Table 3-4). A row is a setting: (key, its two-line label, "on"/"range"/..., first value, first text
+# size or None when it has no name to show, how many presses of CLR leave it on the map). A range is the widest map range it
+# shows at, 0 = Off. The guide gives no factory values: these follow its screen pictures. Not here, since the trainer
+# has nothing behind them: Weather, Traffic, Airspace (special use), user waypoints and the wind vector.
+MAP_SETUP: dict[str, tuple[tuple, ...]] = {
+    "Map": (("orientation", ("ORIEN", "TATN"), "orientation", "Track up", None, 9),
+            ("autozoom", ("AUTO", "ZOOM"), "on", False, None, 9),
+            ("land", ("LAND", "DATA"), "on", True, None, 9),
+            ("aviation", ("AVTN", "DATA"), "on", True, None, 9)),
+    "Line": (("fpl_line", ("ACTV", "FPL"), "range", 2000.0, None, 9),
+             ("lat_lon", ("LAT/", "LON"), "range", 0.0, None, 1)),
+    "Waypoint": (("fpl_wpt", ("FPL", "WPTS"), "range", 2000.0, "Small", 9),),
+    "Airport": (("Large", ("LARGE", "APT"), "range", 200.0, "Med", 3), ("Medium", ("MEDUM", "APT"), "range", 50.0, "Small", 3),
+                ("Small", ("SMALL", "APT"), "range", 20.0, "Small", 3)),
+    "NAVAID": (("vor", ("VOR", ""), "range", 150.0, "Small", 3), ("ndb", ("NDB", ""), "range", 15.0, "Small", 1),
+               ("int", ("INT", ""), "range", 0.0, "Small", 1)),
+    "Control": (("class_b", ("CLASS", "B"), "range", 200.0, None, 2), ("class_c", ("CLASS", "C"), "range", 200.0, None, 2),
+                ("class_d", ("TOWER", "ZONE"), "range", 100.0, None, 2)),
+    "City": (("city_l", ("LARGE", "CITY"), "range", 500.0, "Small", 1), ("city_m", ("MEDUM", "CITY"), "range", 10.0, "Small", 1),
+             ("city_s", ("SMALL", "CITY"), "range", 5.0, "Small", 1)),
+    "Road": (("freeway", ("FREE", "WAY"), "range", 200.0, None, 1), ("national", ("NATL", "HWY"), "range", 50.0, None, 1),
+             ("local_hwy", ("LOCAL", "HWY"), "range", 15.0, None, 1),
+             ("local_road", ("LOCAL", "ROAD"), "range", 10.0, None, 1)),
+    "Other": (("states", ("STATE", "PROV"), "range", 2000.0, None, 2),
+              ("water", ("RIVER", "LAKE"), "range", 200.0, "Small", 3),
+              ("rail", ("RAIL", "ROAD"), "range", 10.0, None, 1)),
+}
+_SETTINGS = {row[0]: row for rows in MAP_SETUP.values() for row in rows}
+TEXT_SIZES = ("None", "Small", "Med")
+OVERZOOM_NM = 10.0                  # "overzoom" below this range (the guide shows it at 5 and 3.5, not at 10) ...
+NO_LAND_NM = 1.0                    # ... and "no map", without the land, below this one
+
+
+def range_text(nm: float) -> str:
+    if not nm:
+        return "Off"
+    return f"{nm * 6076.115:.0f}ft" if nm < 0.4 else f"{nm:g}nm"
+
+
 # AUX pages are lists of further pages (sec. 10); False = the trainer has no data for it, shown greyed out
 AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
     "Flight Planning": (("Fuel Planning", False), ("Trip Planning", True),
@@ -54,6 +95,7 @@ AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
                 ("Position Format", False), ("Date / Time", False)),
     "Setup 2": (("Display", False), ("Nearest Airport Criteria", False), ("COM Configuration", False)),
 }
+_TERRAIN_VERSIONS = ("Terrain Database Versions", True)
 WPT_PROC_KIND = {"Airport Approach": "approach", "Airport Arrival": "star", "Airport Departure": "sid"}
 
 _IDENT_CELLS = 5                    # the identifier field of the waypoint windows
@@ -72,13 +114,68 @@ class GuidePages:
         self.map_range_nm = 20.0                 # set by the caller, which owns the RNG key
         self.map_declutter = 0                   # 0..3, the CLR key on the Map page
         self.map_data_on = True
-        self.map_orientation = "Track up"
+        self._map_defaults()
+        self.map_setup: dict | None = None       # Setup Map?: {"group", "sel": 0 = GROUP, "col", "list": None | row}
+        self._zoom_hold: str | None = None       # the RNG key was pressed: no auto zoom while this is the active waypoint
         self.map_pan: dict | None = None         # {"at": pointer, "centre": middle of the map, "up": true deg}
         self.map_measure = False                 # Measure Dist?: distances are from the first pointer position
+        self.terrain = None                      # terrain.TerrainUnit on a unit that has TERRAIN
         self.aux_sel = 0
         self.aux_open = ""                       # the AUX list item now open
         self.closest_point: dict | None = None   # Closest Point of FPL? window: {"ident", "brg", "dis"}
         self._idents: dict[str, list[str]] = {}
+
+    def aux_items(self, page: str) -> tuple[tuple[str, bool], ...]:
+        return AUX_ITEMS[page] + ((_TERRAIN_VERSIONS,) if page == "Utility" and self.terrain is not None else ())
+
+    def turn_range(self, rng: float, step: int) -> float:
+        """RNG pressed: the new map range. The TERRAIN page has a range of its own."""
+        if self.terrain is not None and self.cursor.page_name == "TERRAIN":
+            self.terrain.step_range(step)
+            return rng
+        self._zoom_hold = self._nav.to_ident if self._nav.valid else None      # auto zoom waits for the next waypoint
+        return self.variant.step_range(rng, step)
+
+    # -- TERRAIN (sec. 3.5 and 11): only on a unit that has it, see terrain.py ----
+    def update_terrain(self, alt_ft: float, vs_fpm: float, dt: float | None = None) -> None:
+        if self.terrain is None or self._pos is None:
+            return
+        near = self._terrain_runway()
+        nav = self._nav
+        scale = getattr(nav, "cdi_scale_nm", None)
+        if self._approach_active and scale is not None and scale <= 0.95 or (near is not None and near < 5.0 and vs_fpm < 0):
+            phase = "APR"
+        elif near is not None and near < 5.0 and vs_fpm > 200.0:
+            phase = "DEP"
+        else:
+            phase = "TERM" if (scale is not None and scale <= 1.0) or (near is not None and near < 5.0) else "ENR"
+        self.terrain.update(self._pos, self._track, self._gs, alt_ft, vs_fpm, phase, near, dt,
+                            page_shown=self.cursor.page_name == "TERRAIN")
+
+    def _terrain_runway(self) -> float | None:
+        """Distance to the nearest runway threshold of the destination, or of an airport close by."""
+        found = [a for a in self.db.nearest_airports(self._pos, 8, max_nm=6.0) if a.runways and public_use(a)]
+        last = self.dto.target if self.dto is not None and self.dto.fpl_index < 0 else \
+            (self.fpl.waypoints[-1] if self.fpl.waypoints else None)
+        if last is not None:
+            dest = self.db.airport(last.ident) or self.db.airport(self._proc_airport or "")
+            if dest is not None:
+                found.append(dest)
+        return min((great_circle_nm(self._pos, r.threshold) for a in found for r in a.runways.values()), default=None)
+
+    def _terrain_popup_event(self, pressed: tuple) -> None:
+        """The alert window: ENT goes to the TERRAIN page, CLR stays; either acknowledges (sec. 11.3)."""
+        if "ENT" in pressed:
+            self._close_windows()
+            self._guide_page_changed()
+            self.cursor.go_to("NAV", "TERRAIN")
+        if set(pressed) & {"ENT", "CLR"}:
+            self.terrain.acknowledge()
+
+    def _terrain_event(self, pressed: tuple) -> bool:
+        if "CLR" in pressed:
+            self.terrain.aviation = not self.terrain.aviation
+        return bool(set(pressed) & {"CLR", "ENT", "KNOB"})
 
     # -- Spell'N'Find: complete an identifier from the database (sec. 4.1) ----
     def _ident_list(self, kind: str | None) -> list[str]:
@@ -192,6 +289,10 @@ class GuidePages:
         elif page == "Map":
             self._open_menu(["Setup Map?", "Measure Dist?", f"Data Fields {'Off' if self.map_data_on else 'On'}?",
                              "Change Fields?", "Restore Defaults?"], [] if self.map_data_on else [3])
+        elif page == "TERRAIN":
+            t = self.terrain
+            self._open_menu([f"{'Enable' if t.inhibited else 'Inhibit'} Terrain?", f"View {120 if t.wide else 360}°?",
+                             f"{'Hide' if t.aviation else 'Show'} Aviation Data?"])
         elif page == "VNAV":
             self._open_menu(["Restore Defaults?"])
         elif page == "Flight Plan":
@@ -227,23 +328,28 @@ class GuidePages:
         if menu.sel in menu.disabled or not choice:
             return
         kinds = {"Approach?": "approach", "Arrival?": "star", "Departure?": "sid"}
-        if menu.title == "ORIENTATION":
-            self.map_orientation = choice
-        elif choice == "Cancel Direct-To NAV?":
+        if choice == "Cancel Direct-To NAV?":
             self.cancel_direct_to()
             self._dto_dialog = None
         elif choice == "Change Fields?":
             self.field_edit = {"page": page, "sel": 0, "type": None}
         elif choice == "Restore Defaults?":
             if page == "Map":
-                self.map_fields, self.map_data_on, self.map_orientation = list(MAP_FIELDS), True, "Track up"
+                self.map_fields, self.map_data_on = list(MAP_FIELDS), True
+                self._map_defaults()
             elif page == "VNAV":
                 self._clear_vnav()
             else:
                 self.nav_fields = list(NAV_FIELDS)
+        elif choice.endswith(" Terrain?"):
+            self.terrain.inhibited = choice.startswith("Inhibit")
+            self.terrain.alert = None
+        elif choice.startswith("View "):
+            self.terrain.wide = choice.startswith("View 360")
+        elif choice.endswith(" Aviation Data?"):
+            self.terrain.aviation = choice.startswith("Show")
         elif choice == "Setup Map?":
-            self._open_menu(list(ORIENTATIONS), title="ORIENTATION")
-            self._fpl_menu.sel = ORIENTATIONS.index(self.map_orientation)
+            self.map_setup = {"group": "Map", "sel": 0, "col": 0, "list": None}
         elif choice == "Measure Dist?":
             self._start_pan(measure=True)
         elif choice.startswith("Data Fields"):
@@ -287,7 +393,82 @@ class GuidePages:
         along = max(0.0, min(great_circle_nm(a, b), along_track_nm(a, b, self._pos)))
         return {"ident": wps[i - 1].ident, "brg": initial_bearing(a, b), "dis": along}
 
-    # -- map: pointer, declutter (sec. 3.4) --------------------------------
+    # -- map: setup, auto zoom, pointer, declutter (sec. 3.4) --------------
+    def _map_defaults(self) -> None:
+        self.map_values = {key: row[3] for key, row in _SETTINGS.items()}
+        self.map_text = {key: row[4] for key, row in _SETTINGS.items() if row[4] is not None}
+
+    @property
+    def map_orientation(self) -> str:
+        return self.map_values["orientation"]
+
+    @map_orientation.setter
+    def map_orientation(self, value: str) -> None:
+        self.map_values["orientation"] = value
+
+    def map_shows(self, key: str, rng: float, level: int = 0) -> bool:
+        """Whether the map shows this kind of thing at this range and declutter level."""
+        return level < _SETTINGS[key][5] and rng <= self.map_values[key] * 1.001
+
+    def map_setup_cells(self) -> list[tuple[int, int]]:
+        """The places the large knob goes in the Map Setup window: (row, column); row 0 is GROUP, column 1 a text size."""
+        rows = MAP_SETUP[self.map_setup["group"]]
+        return [(0, 0)] + [(i, c) for i, r in enumerate(rows, 1) for c in range(1 if r[4] is None else 2)]
+
+    def map_setup_options(self) -> tuple[str, list[str], int]:
+        """The list for the field under the cursor: title, options, the one now set."""
+        w = self.map_setup
+        if w["sel"] == 0:
+            names = list(MAP_SETUP)
+            return "MAP SETUP", names, names.index(w["group"])
+        key, _, kind = MAP_SETUP[w["group"]][w["sel"] - 1][:3]
+        now = self.map_values[key]
+        if w["col"]:
+            return "TEXT", list(TEXT_SIZES), TEXT_SIZES.index(self.map_text[key])
+        if kind == "orientation":
+            return "ORIENTATION", list(ORIENTATIONS), ORIENTATIONS.index(now)
+        if kind == "on":
+            return "ON / OFF", ["Off", "On"], int(now)
+        steps = [0.0, *self.variant.map_ranges]
+        return "RANGE", [range_text(r) for r in steps], steps.index(now)
+
+    def _map_setup_event(self, pressed: tuple, outer: int, inner: int) -> None:
+        w = self.map_setup
+        if w["list"] is None:
+            if set(pressed) & {"KNOB", "CLR", "MNU"}:
+                self.map_setup = None
+            elif outer:
+                cells = self.map_setup_cells()
+                i = max(0, min(len(cells) - 1, cells.index((w["sel"], w["col"])) + outer))
+                w["sel"], w["col"] = cells[i]
+            elif inner:
+                w["list"] = self.map_setup_options()[2]
+            return
+        _, options, _ = self.map_setup_options()
+        w["list"] = max(0, min(len(options) - 1, w["list"] + inner + outer))
+        if "ENT" in pressed:
+            i = w["list"]
+            if w["sel"] == 0:
+                w["group"] = options[i]
+            else:
+                key, _, kind = MAP_SETUP[w["group"]][w["sel"] - 1][:3]
+                if w["col"]:
+                    self.map_text[key] = TEXT_SIZES[i]
+                else:
+                    self.map_values[key] = options[i] if kind == "orientation" else bool(i) if kind == "on" \
+                        else (0.0, *self.variant.map_ranges)[i]
+        if set(pressed) & {"ENT", "CLR", "KNOB"}:
+            w["list"] = None
+
+    def auto_range(self) -> float | None:
+        """Auto Zoom: the range that just shows the active waypoint, never under 1 nm; None = leave the range alone."""
+        nav = self._nav
+        if not (self.variant.native and self.map_values["autozoom"] and nav.valid and nav.dist_nm is not None) \
+                or self.map_pan is not None or self._zoom_hold == nav.to_ident:
+            return None
+        self._zoom_hold = None
+        return next((r for r in self.variant.map_ranges if r >= max(1.0, nav.dist_nm * 2.2)), self.variant.map_ranges[-1])
+
     def map_up_deg(self) -> float:
         """The true direction at the top of the Map page."""
         if self.map_orientation == "North up":
@@ -343,11 +524,16 @@ class GuidePages:
         if self.field_edit is not None:
             self._field_event(pressed, outer, inner)
             return True
+        if self.map_setup is not None:
+            self._map_setup_event(pressed, outer, inner)
+            return True
         if "MNU" in pressed:
             self._guide_menu(page)
             return True
         if page == "Map":
             return self._map_event(pressed, outer, inner)
+        if page == "TERRAIN":
+            return self._terrain_event(pressed)
         if page in AUX_ITEMS:
             return self._aux_event(page, pressed, outer, inner)
         if page in WPT_PROC_KIND and self.cursor.cursor_on:
@@ -420,7 +606,7 @@ class GuidePages:
         self._open_wpt_page(page, ent)
 
     def _aux_event(self, page: str, pressed: tuple, outer: int, inner: int) -> bool:
-        items = AUX_ITEMS[page]
+        items = self.aux_items(page)
         if self.aux_open:
             if set(pressed) & {"CLR", "ENT", "KNOB"}:
                 self.aux_open = ""
@@ -442,7 +628,7 @@ class GuidePages:
 
     def _guide_page_changed(self) -> None:
         """After the knobs turned to another page: nothing of the old one stays open."""
-        self.aux_sel, self.aux_open = 0, ""
+        self.aux_sel, self.aux_open, self.map_setup = 0, "", None
         if self.map_pan is not None:
             self._stop_pan()
         if self.cursor.group_name == "WPT" and not self.wpt_entry.ident():
@@ -473,7 +659,7 @@ class GuidePages:
     @property
     def knobs_edit(self) -> bool:
         """The knobs are in a window or moving the cursor, not turning pages (the keyboard's arrows then turn them)."""
-        return self.window_open or self.field_edit is not None or self.map_pan is not None or self.cursor.cursor_on
+        return self.window_open or self.field_edit is not None or self.map_setup is not None or self.map_pan is not None or self.cursor.cursor_on
 
     def _close_windows(self) -> None:
         self._proc_dialog = self._leg_confirm = self._remove_confirm = self._restart_confirm = None
@@ -523,5 +709,5 @@ def direct_origin(target: Point, pos: Point, course: float) -> Point:
     return destination(target, reciprocal(course), max(0.1, great_circle_nm(pos, target)))
 
 
-__all__ = ["PAGES_400", "KNOB_GROUPS_400", "MAP_RANGES_NM", "FIELD_TYPES", "NAV_FIELDS", "MAP_FIELDS", "ORIENTATIONS",
+__all__ = ["PAGES_400", "PAGES_400_TERRAIN", "MAP_SETUP", "range_text", "KNOB_GROUPS_400", "MAP_RANGES_NM", "FIELD_TYPES", "NAV_FIELDS", "MAP_FIELDS", "ORIENTATIONS",
            "AUX_ITEMS", "WPT_PROC_KIND", "GuidePages", "direct_origin", "public_use"]

@@ -46,12 +46,15 @@ the table above:
 | FPL | Opens the flight plan; press it again to go back to the page you were on |
 | PROC | Opens Procedures; press it again to close. FPL, PROC and VNAV also close any other window |
 | CLR | Map page: removes detail in four steps. Elsewhere it closes a window or deletes a highlighted waypoint. Only **holding** it goes to Default NAV |
-| CRSR on the Map page | Map pointer: large knob left/right, small knob up/down. ENT opens what is under it, DCT goes there, even to an open spot (`+MAP`). CLR ends it |
-| MENU | Every page has its own menu: change the data fields, measure a distance, map direction, flight plan options |
+| CRSR on the Map page | Map pointer: large knob left/right, small knob up/down. It names what it is on, also roads, rivers, lakes and towns. ENT opens an airport or navaid, DCT goes there, even to an open spot (`+MAP`). CLR ends it |
+| MENU | Every page has its own menu: change the data fields, measure a distance, set up the map, flight plan options |
+| Setup Map? (Map page menu) | Small knob: pick a group, such as Road or City. Large knob: move to a setting. Small knob again: pick its value, ENT to accept. A range is the widest map it shows on, so `Off` hides it. CLR closes |
+| TERRAIN page (with `--terrain`) | MENU: inhibit the alerts, 120° or 360° view, aviation data. CLR also turns the aviation data on and off, and RNG steps from 1 to 100 nm |
+| TERRAIN ALERT window | ENT opens the TERRAIN page, CLR stays where you are |
 | DCT page | The small knob spells and the unit fills in the rest of the identifier. The large knob goes on to FPL (a waypoint of the plan), NRST (a nearby airport), CRS (your own course) and Activate? |
 | ILS, LOC and similar approaches | "NOT APPROVED FOR GPS" asks Yes or No before loading |
 | Yes? or No? windows | Either knob moves between them, ENT answers |
-| RNG | The unit's own ranges, 500 ft to 2000 nm |
+| RNG | The unit's own ranges, 500 ft to 2000 nm. With Auto Zoom on (Setup Map?, group Map) the unit picks the range; pressing RNG stops that until the next waypoint |
 
 ### Radio, transponder and autopilot modes
 

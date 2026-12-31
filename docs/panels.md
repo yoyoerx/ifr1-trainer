@@ -41,12 +41,36 @@ doesn't: the trainer's own Weather, Charts and Nav Data pages. Use the tabs of t
 
 For [the keys](controls.md#gns-430), see the controls guide. These parts of the real unit are not simulated:
 
-- Lakes, roads, cities and state lines on the map, terrain, traffic and weather overlays
+- Traffic and weather overlays, special-use airspace and the wind vector on the map
 - User waypoints, and flight plan crossfill
 - The AUX items and menu options shown in grey, such as Fuel Planning and Checklists
 - Real satellites: the Satellite Status page shows made-up ones
 
-Private airfields are left off the map and the nearest list. 
+Private airfields are left off the map and the nearest list.
+
+The map shows lakes, rivers, coasts, borders, roads, railroads and towns, as the unit's own "basemap" does. Setup Map? on
+the page menu sets how far out each kind shows, and CLR removes them in steps. Below 10 nm the map says "overzoom", because the
+land is then drawn larger than its accuracy, and below 1 nm "no map". The land covers the United States in detail and Canada and
+Mexico roughly. It comes with the trainer: nothing to download.
+
+### TERRAIN
+
+Some GNS 430s have the TERRAIN option and some do not. `--terrain` (or `terrain = true` in the settings file) gives the
+trainer's 430 that option; without it the page and the alerts are absent, as on a unit that lacks it. To see which one an
+airplane has, count the NAV pages: a unit with TERRAIN has 7, with TERRAIN right after the map.
+
+- The page colors the ground by your altitude: **red** is above you or less than 100 ft below, **yellow** is 100 to 1000 ft
+  below, black is lower. Obstacles use the same colors, on ranges up to 10 nm.
+- A yellow `TERRAIN` at the lower left is an alert. It is steady for an advisory (about a minute ahead) and flashes for a caution
+  (about half a minute). On other pages a window comes up too. Red crosses mark where the path meets the ground.
+- `TOO LOW - TERRAIN` means you are well under a normal approach path.
+- `TER INHB`: alerts inhibited on the page menu. `TER N/A`: outside the data. `TER FAIL`: no terrain data.
+
+The ground heights come with the trainer. The obstacles need one download, see [nav data](nav-data.md#downloading-a-cycle). The
+trainer has the highest ground of each half-mile cell, and no finer airport data as the unit has, so an alert close to rising ground
+can come earlier than in the airplane. **For training only.**
+
+
 ## `stack`
 
 The window is larger on this panel (1360 x 860) and goes back when you leave it.

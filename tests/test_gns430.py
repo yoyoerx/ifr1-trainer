@@ -17,8 +17,8 @@ import main as main_mod  # noqa: E402
 import sim_model  # noqa: E402
 from gns430 import Gns430  # noqa: E402
 from gns430_font import FONTS  # noqa: E402
-from gns430_screen import Screen430  # noqa: E402
-from guide_pages import AUX_ITEMS, MAP_FIELDS, NAV_FIELDS, PAGES_400, public_use  # noqa: E402
+from gns430_screen import LAKE, Screen430  # noqa: E402
+from guide_pages import AUX_ITEMS, MAP_FIELDS, MAP_SETUP, NAV_FIELDS, PAGES_400, public_use  # noqa: E402
 from ifr1 import Event, Mode  # noqa: E402
 from navdata.model import (Airport, LegType, NavDatabase, NdbNavaid, Procedure, ProcedureLeg, Runway,  # noqa: E402
                            VhfNavaid, Waypoint)
@@ -357,3 +357,97 @@ def test_the_map_draws_at_every_range_and_declutter_level(g, screen):
     assert len(pics) > 1
     key(g, "KNOB")
     screen(g)
+
+
+# -- Setup Map? and the land (sec. 3.4) --------------------------------------
+def setup_map(g, group):
+    to(g, "Map")
+    key(g, "MNU")
+    key(g, "ENT")                                       # "Setup Map?" is the first option
+    names = list(MAP_SETUP)
+    key(g, inner=1)                                     # opens the list of groups
+    key(g, inner=names.index(group) - names.index(g.map_setup["group"]))
+    key(g, "ENT")
+    assert g.map_setup["group"] == group and g.map_setup["list"] is None
+
+
+def test_setup_map_changes_the_orientation(g):
+    setup_map(g, "Map")
+    key(g, outer=1)
+    key(g, inner=1)
+    key(g, inner=-1)
+    key(g, "ENT")
+    assert g.map_orientation == "North up"
+    key(g, "KNOB")
+    assert g.map_setup is None
+
+
+def test_setup_map_sets_a_range_and_a_text_size(g):
+    setup_map(g, "City")
+    key(g, outer=1)
+    key(g, inner=1)
+    key(g, inner=-100)                                  # the top of the list
+    key(g, "ENT")
+    assert g.map_values["city_l"] == 0.0 and not g.map_shows("city_l", 5.0)
+    key(g, outer=1)
+    key(g, inner=1)
+    key(g, inner=1)
+    key(g, "ENT")
+    assert g.map_text["city_l"] == "Med"
+    key(g, "CLR")
+    key(g, "MNU")
+    key(g, outer=4)
+    assert g._fpl_menu.current == "Restore Defaults?"
+    key(g, "ENT")
+    assert g.map_values["city_l"] == 500.0 and g.map_text["city_l"] == "Small"
+
+
+def test_clr_takes_roads_first_then_airspace_then_the_rest(g):
+    """The pictures of Figures 3-10 and 3-14 to 3-16: at -1 no roads or towns, at -2 no airspace, water still there."""
+    left = lambda level: {k for k in ("freeway", "city_l", "class_b", "water", "Large", "fpl_line")          # noqa: E731
+                          if g.map_shows(k, 5.0, level)}
+    assert left(0) - left(1) == {"freeway", "city_l"}
+    assert left(1) - left(2) == {"class_b"}
+    assert left(3) == {"fpl_line"}
+
+
+def test_auto_zoom_follows_the_distance_and_waits_after_the_range_key(g):
+    assert g.auto_range() is None
+    g.map_values["autozoom"] = True
+    assert g._nav.dist_nm < g.auto_range() < 5 * g._nav.dist_nm
+    assert g.turn_range(100.0, -1) == 50.0
+    assert g.auto_range() is None                       # until the next waypoint
+    g._zoom_hold = "OTHER"
+    assert g.auto_range() is not None
+
+
+def draw_map(rng, pos, **values):
+    pygame.init()
+    pygame.display.set_mode((64, 64))
+    unit = Gns430(NavDatabase(source="test"))
+    unit.map_values.update(values)
+    unit.map_range_nm = rng
+    unit.map_orientation = "North up"
+    to(unit, "Map")
+    sim = sim_model.SimModel(pos=pos, heading_deg=0.0, tas_kt=110)
+    nav, panel, own = main_mod.step_once(unit, sim, 0.1, autopilot=True, magvar=-11.0)
+    s = Screen430()
+    s.draw(Scene(own=own, nav=nav, panel=panel, gns=unit, db=unit.db, magvar=-11.0, radios=RadioStack(), t=600.0,
+                 map_range_nm=rng))
+    return unit, s
+
+
+def test_the_map_has_the_land_and_land_data_off_removes_it():
+    chesapeake = Point(38.6, -76.45)
+    blue = lambda s: sum(tuple(s.s.get_at((x, y)))[:3] == LAKE for x in range(56, 184) for y in range(0, 118))   # noqa: E731
+    assert blue(draw_map(50.0, chesapeake)[1]) > 2000
+    assert blue(draw_map(50.0, chesapeake, land=False)[1]) == 0
+    assert blue(draw_map(0.5, chesapeake)[1]) == 0      # "no map" this close in
+
+
+def test_the_map_pointer_names_a_road():
+    unit, s = draw_map(10.0, Point(39.4, -77.4))
+    assert any(name == "I-70" for name, _, _ in s._layer_shapes)
+    name, pts, _ = next(x for x in s._layer_shapes if x[0] == "I-270")
+    on = next(p for p in pts if 5 < p[0] < 120 and 25 < p[1] < 110)
+    assert s._land_under((on[0] + 55, on[1]), pygame.Rect(55, 0, 129, 119)).startswith(("I-", "US-", "MD-"))

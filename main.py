@@ -95,6 +95,7 @@ import sim_model as simmod
 import windsaloft
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot
 from radios import RadioStack
+from terrain import Obstacles, TerrainUnit
 import radios as radios_mod
 
 
@@ -209,6 +210,8 @@ def parse_args(argv=None) -> Config:
                    help="run a second GNS unit (the other of 530/430) as FMS2, e.g. a real "
                         "530/430 stack: --unit 530 --dual puts a 530 on FMS1, a 430 on FMS2. "
                         "Implies --layout dual unless --layout is also given.")
+    p.add_argument("--terrain", action="store_true", default=S,
+                   help="the GNS 430 has the TERRAIN option: its page, colors and alerts (not every 430 has it)")
     p.add_argument("--no-device", dest="no_device", action="store_true", default=S)
     p.add_argument("--manual", action="store_true", default=S,
                    help="start with GPS-follow off")
@@ -339,6 +342,20 @@ class Frame:
         self.panel2 = panel2          # FMS2's own CDI panel (--dual), else None
 
 
+def _load_obstacles() -> Obstacles:
+    """The newest cached FAA obstacle file, for --terrain."""
+    from datasrc.airac import cycle_from_ident
+    from datasrc.faa import cache_dir, cached_cycles, default_data_root
+    root = default_data_root()
+    for ident in reversed(cached_cycles(root)):
+        path = cache_dir(root, cycle_from_ident(ident)) / "obstacles.csv"
+        if path.exists():
+            return Obstacles.load(path)
+    print("note: no obstacles cached, so the TERRAIN page shows the ground only "
+          "(run: python -m datasrc.faa update --kinds cifp,nasr,obstacles)")
+    return Obstacles()
+
+
 class World:
     def __init__(self, cfg: Config):
         self.db = navdata.load()
@@ -346,7 +363,16 @@ class World:
         unit = getattr(cfg, "unit", "530")
         unit_cls = (gns430_mod.Gns430 if unit == "430"
                     else gns530_mod.Gns530W if unit == "530w" else gns530_mod.Gns530)
-        self.gns = unit_cls(self.db, today=date.today())
+        has_430 = unit == "430" or getattr(cfg, "dual", False)
+        if getattr(cfg, "terrain", False) and not has_430:
+            print("note: --terrain is an option of the GNS 430; add --unit 430 or --dual")
+        obstacles = _load_obstacles() if getattr(cfg, "terrain", False) and has_430 else None
+
+        def make(cls):
+            if obstacles is None or cls is not gns430_mod.Gns430:
+                return cls(self.db, today=date.today())
+            return cls(self.db, today=date.today(), terrain=TerrainUnit(obstacles=obstacles))
+        self.gns = make(unit_cls)
         if cfg.plan:
             missing = self.gns.load_flight_plan(cfg.plan)
             if missing:
@@ -361,7 +387,7 @@ class World:
         self.gns2 = None
         if getattr(cfg, "dual", False):
             unit2_cls = gns530_mod.Gns530 if unit_cls is gns430_mod.Gns430 else gns430_mod.Gns430
-            self.gns2 = unit2_cls(self.db, today=date.today())
+            self.gns2 = make(unit2_cls)
             if cfg.plan:
                 self.gns2.load_flight_plan(cfg.plan)
         self._appr_tuned = False
@@ -561,6 +587,11 @@ class World:
         else:
             self.sim.command(altitude=self.sim.altitude, clear_vs=True)
 
+    def _update_terrain(self, st, dt: float) -> None:
+        for unit in (self.gns, self.gns2):
+            if unit is not None and unit.terrain is not None:
+                unit.update_terrain(st.altitude_ft, getattr(st, "vs_fpm", 0.0) or 0.0, dt)
+
     def tick(self, dt: float) -> Frame:
         self.t += dt
         if self.ident_timer > 0.0:
@@ -587,6 +618,7 @@ class World:
             self._apply_tunes()
             if self.gns2 is not None:          # FMS2: stays live, doesn't drive AP/instruments
                 self.gns2.update(st.pos, st.track_deg, st.gs_kt, dt)
+            self._update_terrain(st, dt)
             n1 = instr.nav_head(self.radios.nav1, st.pos, st.altitude_ft, st.gs_kt, self.magvar)
             n2 = instr.nav_head(self.radios.nav2, st.pos, st.altitude_ft, st.gs_kt, self.magvar)
             own_i = instr.Ownship(st.pos, st.track_deg, st.heading_deg, st.gs_kt,
@@ -607,6 +639,7 @@ class World:
         self._apply_tunes()
         if self.gns2 is not None:              # FMS2: stays live, doesn't drive AP/instruments
             self.gns2.update(st.pos, st.track_deg, st.gs_kt, dt)
+        self._update_terrain(st, dt)
         n1 = instr.nav_head(self.radios.nav1, st.pos, st.altitude_ft, st.gs_kt, self.magvar)
         n2 = instr.nav_head(self.radios.nav2, st.pos, st.altitude_ft, st.gs_kt, self.magvar)
 
@@ -1160,6 +1193,7 @@ def run(cfg: Config) -> int:
                 photo.handle(e)
 
         photo.tick()
+        ui["map_range"] = w.gns.auto_range() or ui["map_range"]
 
         # `stack` and `n7153w` need meaningfully more screen than the other
         # three comfortably share (1000x640) - resize only on an
@@ -1567,11 +1601,12 @@ def _native_key(k, g) -> bool:
     import pygame
     from ifr1 import Event, Mode
 
-    lists = g._proc_dialog is not None or g._fpl_menu is not None
+    lists = g._proc_dialog is not None or g._fpl_menu is not None or \
+        (g.map_setup is not None and g.map_setup["list"] is not None)
     turns = {pygame.K_LEFT: (-1, 0), pygame.K_RIGHT: (1, 0),
              pygame.K_UP: (-1, 0) if lists else (0, 1), pygame.K_DOWN: (1, 0) if lists else (0, -1)}
     keys = {pygame.K_RETURN: "ENT", pygame.K_KP_ENTER: "ENT", pygame.K_BACKSPACE: "CLR"}
-    if g.window_open or g._fpl_edit is not None or g.map_pan is not None:
+    if g.window_open or g._fpl_edit is not None or g.map_pan is not None or g.map_setup is not None:
         keys[pygame.K_ESCAPE] = "CLR"                       # with only a cursor on, ESC still quits
     if k in turns:
         g.handle_event(Event(mode=Mode.FMS1, outer=turns[k][0], inner=turns[k][1]))
@@ -1723,9 +1758,9 @@ def _on_key(e, w: World, ui: dict) -> None:
     elif k == pygame.K_PERIOD:
         w.set_ias_target(w.ias_target + _IAS_STEP_KT)
     elif k == pygame.K_LEFTBRACKET:
-        ui["map_range"] = g.variant.step_range(ui["map_range"], 1)
+        ui["map_range"] = g.turn_range(ui["map_range"], 1)
     elif k == pygame.K_RIGHTBRACKET:
-        ui["map_range"] = g.variant.step_range(ui["map_range"], -1)
+        ui["map_range"] = g.turn_range(ui["map_range"], -1)
     elif k == pygame.K_n:
         w.gps_follow = not w.gps_follow
     elif k == pygame.K_l:

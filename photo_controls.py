@@ -306,7 +306,7 @@ class PhotoControls:
         elif name == "gns:crsr:in":
             self._gns(press="KNOB")
         elif name in ("gns:rng-", "gns:rng+"):
-            self.ui["map_range"] = w.gns.variant.step_range(self.ui["map_range"], 1 if name[-1] == "+" else -1)
+            self.ui["map_range"] = w.gns.turn_range(self.ui["map_range"], 1 if name[-1] == "+" else -1)
         elif unit == "gns" and key in ("DCT", "MNU", "CLR", "ENT"):
             self._gns(press=key)
         elif unit == "gns" and key in ("CDI", "OBS", "MSG", "FPL", "PROC"):

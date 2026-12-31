@@ -1422,7 +1422,8 @@ class GpsNav(GuidePages):
         """Whether a window over the page owns the keys (every overlay `handle_event` checks first)."""
         return any(x is not None for x in (
             self._proc_dialog, self._leg_confirm, self._remove_confirm, self._restart_confirm,
-            self._dto_menu, self._dto_dialog, self._airspace_info, self._fpl_menu, self.closest_point))
+            self._dto_menu, self._dto_dialog, self._airspace_info, self._fpl_menu, self.closest_point)) \
+            or (self.terrain is not None and self.terrain.popup)
 
     @property
     def ent_opens_chart(self) -> bool:
@@ -1437,6 +1438,10 @@ class GpsNav(GuidePages):
         pressed = tuple(getattr(ev, "pressed", ()))
         outer = getattr(ev, "outer", 0)
         inner = getattr(ev, "inner", 0)
+
+        if self.terrain is not None and self.terrain.popup:
+            self._terrain_popup_event(pressed)
+            return
 
         # the PROC selector is a modal overlay - it owns every input
         if self._proc_dialog is not None:

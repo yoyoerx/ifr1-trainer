@@ -80,6 +80,7 @@ driving X-Plane.
 | `gns530.py`, `gns430.py` | Thin views of `gpsnav.GpsNav` that bind a `Variant` (530, 530W, 430). No logic. |
 | `guide_pages.py` | Mixed into `GpsNav`: the page set, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (`Variant.native`, now the 430). Pure. |
 | `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
+| `gns430_map.py` | Part of that screen: the land under the map, Map Setup, and the TERRAIN page. The land is drawn once a second and kept. |
 | `gns430_bezel.py` | The 430's front: keys, knobs and case. |
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
 | `ident_audio.py` | Plays the NAV idents `radios.py` keys, on pygame's mixer. |
@@ -88,6 +89,8 @@ driving X-Plane.
 | `sim_model.py` | Point-mass aircraft: turns, climb, wind, IAS hold. |
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
+| `landmap.py` | Reads the land map, `assets/basemap/land.bin`: tiles in three levels of detail, loaded as needed. |
+| `terrain.py` | The 430's TERRAIN option: elevation grid, obstacles, colors, look-ahead and too-low alerts (`TerrainUnit`). |
 | `wmm.py` | World Magnetic Model 2025, for variation and dip at the aircraft. |
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
@@ -110,8 +113,9 @@ driving X-Plane.
 |---|---|
 | `navdata/` | Parses the cached CIFP and NASR into `NavDatabase`. |
 | `datasrc/airac.py` | AIRAC cycle and date math. The only place it lives. |
-| `datasrc/faa.py` | Downloads CIFP, NASR and the optional `artcc` and `airspace` data, with a manifest. |
+| `datasrc/faa.py` | Downloads CIFP, NASR and the optional `artcc`, `airspace` and `obstacles` data, with a manifest. |
 | `datasrc/aff.py`, `datasrc/shp.py` | Parsers for the ARTCC site file and the Class Airspace shapefile. |
+| `datasrc/landmap_build.py`, `datasrc/terrain_build.py` | Make the two files in `assets/basemap/` from USGS and Natural Earth data. Run by hand, need shapely and numpy. |
 | `datasrc/wx.py` | METAR, TAF and winds aloft. |
 | `datasrc/dtpp.py` | Approach plate index and PDFs. |
 | `faa2xp/` | Installs the FAA cycle into X-Plane 12 (§5.4). |
@@ -124,7 +128,7 @@ driving X-Plane.
 - **One state machine for every unit.** 530, 530W and 430 differ only by `Variant` fields: screen size, rows,
   faceplate and the `waas` flag. If a change seems to need an `if` on the unit, it belongs in a field.
 - **`update(pos, track, gs, dt)`** returns a `NavState` snapshot. Altitude is not part of it: `vnav_status(alt)`
-  and `glidepath(alt)` are asked separately.
+  and `glidepath(alt)` are asked separately, and `update_terrain(alt, vs, dt)` runs the TERRAIN alerts.
 - **Procedures.** `load_procedure` turns every ARINC leg without a fix into a synthetic one (`_expand_leg`). DME
   and RF arcs are flown as circles (`arc_centre`, F45). Each leg is tagged with its procedure, so loading a second
   one of the same kind replaces the first (F67).
@@ -145,7 +149,7 @@ driving X-Plane.
 - **`main.py` approaches.** `_auto_vloc` switches the CDI from GPS to VLOC near the FAF once the right station is
   received. It tunes the frequency itself only when nobody is flying (GPS-follow on, autopilot off); otherwise it
   posts a "TUNE VLOC" reminder.
-- **`main.py` ground contact.** There is no terrain data. Near an airport, its field elevation is the ground
+- **`main.py` ground contact** does not use the terrain grid of `terrain.py`, which is too coarse to land on. Near an airport, its field elevation is the ground
   (F71). While driving X-Plane, a touchdown on a runway hands the aircraft back.
 - **`radios.py` reception.** A VOR is limited by its service volume and line of sight, and a localizer to 25 nm and
   35° of the centreline. The locked station has hysteresis. The GNS passes the approach's own ident as a hint,
@@ -320,6 +324,7 @@ be replaced cleanly.
 | Digital 7-/14-segment readouts (freqs, squawk, altitude, heading) | **DSEG7 / DSEG14 Classic** (keshikan) | **OFL-1.1** | **bundled** `assets/fonts/`; `Renderer.lcd()` — digits / `.` / `:` / `-` only |
 | **GNS 530 faceplate** (bezel outline, button/knob cutouts, engraved labels) | `allanglen/c172-flight-sim-panel` `parts/avionics/garmin-gns-530/faceplate.svg` | **Apache-2.0** | **bundled** `assets/instruments/garmin-gns-530/`; `render._load_bezel` recolours the laser-cut red to grey and draws it as the GPS-layout bezel; hand-drawn panel is the fallback |
 | **GNS 430 faceplate** | drawn by `gns430_bezel.py`, to the proportions of Figure 1-1 of its Pilot's Guide | MIT (this repo) | no asset file; `gpsnav.VARIANT_430.screen_frac` is `gns430_bezel.SCREEN` |
+| **Land map and terrain** (430 map and TERRAIN page) | USGS 1:1,000,000-scale layers and 100 m elevation; Natural Earth 1:10m | public domain | **bundled** `assets/basemap/`, sources in its `PROVENANCE.md` |
 | Six-pack faces (ASI, AI, ALT, TC, HI, VSI) | `sebmatton/jQuery-Flight-Indicators` (+ ports) | **GPL-3.0** *(README says MIT; the LICENSE file is GPLv3 — LICENSE wins)* | **not vendored** — gauges drawn as vectors; provenance noted for a possible later swap |
 | CDI / HSI / RMI faces; S-TEC / King bezels; radio faces | **FlightGear** (`Aircraft/Instruments-3d`) | **GPL-2.0** | visual reference only |
 
