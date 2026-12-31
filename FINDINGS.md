@@ -1920,7 +1920,9 @@ Not in the guide, so chosen here:
 - **How far ahead it looks**: 60 seconds for an advisory, 30 for a caution, along the present track and vertical speed.
 - **Phase of flight** without an approach loaded: within 5 nm of a public runway, descending is Approach, climbing is Departure.
 - **Close to a runway** the grid's half-mile cells, which hold their highest point, stand in for the clearance of Table 11-4, and
-  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this.
+  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this. Above 200 kt or
+  1,200 fpm down it is checked in full, since that is no approach: in a dive past KTHV at 300 kt on 2026-12-30 the trainer was
+  silent for most of the last minute and a half, and the last alert came 14 seconds before the ground.
 
 Checked by flying 3 degree approaches, departures and a 1,000 ft level pass at every runway of 24 airports with the real data. The ones on open
 ground gave no alert; the alerts left were at mountain airports and those with a hill under the approach (KASE, KEGE, KCBE, KSFO 1L).

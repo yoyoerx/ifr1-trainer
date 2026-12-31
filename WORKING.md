@@ -64,6 +64,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — TERRAIN keeps alerting in a dive or a fast low pass near an airport, and the flight log records its alerts.
 - **2026-12-31** — F90: airport frequency pages list ASOS and AWOS.
 - **2026-12-31** — F89: far out on an ILS, the receiver no longer locks onto the localizer of the opposite runway end.
 - **2026-12-31** — F88: the autopilot holds the altitude the altimeter shows, and the air pressure comes from the nearest cached METAR.

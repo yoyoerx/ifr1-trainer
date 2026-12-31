@@ -37,6 +37,7 @@ _DESCENDING_FPM = -300.0
 ADVISORY_S, CAUTION_S = 60.0, 30.0
 _PATH_HALF_WIDTH_NM = 0.15
 _MIN_GS_KT = 30.0
+_LANDING_GS_KT, _LANDING_FPM = 200.0, -1200.0       # faster, or steeper down, is no approach to a runway
 
 
 def pack_tile(cells) -> bytes:
@@ -207,7 +208,8 @@ def look_ahead(grid: TerrainGrid, obstacles: Obstacles, pos, track_deg: float, g
     level, descending = CLEARANCE_FT.get(phase, CLEARANCE_FT["ENR"])
     need = descending if vs_fpm < _DESCENDING_FPM else level
     reach = gs_kt * ADVISORY_S / 3600.0
-    if threshold_nm is not None and threshold_nm < 5.0:
+    landing = gs_kt <= _LANDING_GS_KT and vs_fpm >= _LANDING_FPM
+    if threshold_nm is not None and threshold_nm < 5.0 and landing:
         reach = min(reach, max(0.0, threshold_nm - 1.0))                # the runway itself is no obstacle
     n = max(1, math.ceil(reach / 0.25))
     hits: dict[str, list] = {"terrain": [], "obstacle": []}

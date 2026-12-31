@@ -220,6 +220,15 @@ def test_the_page_and_its_windows_draw(g, wide):
     screen.draw(scene(g))
 
 
+def test_a_dive_near_an_airport_is_not_taken_for_a_landing():
+    grid = tr.TerrainGrid.__new__(tr.TerrainGrid)
+    grid.elevation_ft = lambda p: 500
+    look = lambda gs, vs: tr.look_ahead(grid, tr.Obstacles(), HERE, 0.0, gs, 1100.0, vs, "APR", threshold_nm=1.8)  # noqa: E731
+    assert look(300.0, -1500.0).text == "TERRAIN AHEAD"
+    assert look(110.0, -2000.0).text == "TERRAIN AHEAD"
+    assert look(90.0, -500.0) is None                      # a normal base leg
+
+
 def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
     """The switch was read and then dropped before it got to the 430."""
     import main as main_mod
