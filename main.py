@@ -141,6 +141,7 @@ class Config:
         self.layout = str(c["layout"])
         self.unit = str(c["unit"])
         self.dual = bool(c.get("dual", False))
+        self.terrain = bool(c.get("terrain", False))
         self.headless = bool(c["headless"])
         self.flight_log = bool(c.get("flight_log", True))
         self.time_warp = int(c.get("time_warp", 1)) if int(c.get("time_warp", 1)) in TIME_WARP_LEVELS else 1
@@ -252,6 +253,8 @@ def parse_args(argv=None) -> Config:
         merged["layout"] = "dual"          # --dual's own default, unless --layout overrides it
     if merged.get("layout") == "n7153w" and "unit" not in cli and "unit" not in file_cfg:
         merged["unit"] = "430"             # what the aircraft has
+    if cli.get("terrain") and not merged.get("dual") and "unit" not in cli and "unit" not in file_cfg:
+        merged["unit"] = "430"             # the only unit with TERRAIN; on the default 530 nothing would show
     return Config(merged)
 
 
@@ -383,9 +386,9 @@ class World:
         unit_cls = (gns430_mod.Gns430 if unit == "430"
                     else gns530_mod.Gns530W if unit == "530w" else gns530_mod.Gns530)
         has_430 = unit == "430" or getattr(cfg, "dual", False)
-        if getattr(cfg, "terrain", False) and not has_430:
+        if cfg.terrain and not has_430:
             print("note: --terrain is an option of the GNS 430; add --unit 430 or --dual")
-        obstacles = _load_obstacles() if getattr(cfg, "terrain", False) and has_430 else None
+        obstacles = _load_obstacles() if cfg.terrain and has_430 else None
 
         def make(cls):
             if obstacles is None or cls is not gns430_mod.Gns430:

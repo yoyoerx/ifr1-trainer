@@ -55,6 +55,8 @@ Mexico roughly. It comes with the trainer: nothing to download.
 
 ### TERRAIN
 
+Only the 430 has this page here, not the 530. The page is third in the NAV group: `Home`, then two clicks of the small knob.
+
 Some GNS 430s have the TERRAIN option and some do not. `--terrain` (or `terrain = true` in the settings file) gives the
 trainer's 430 that option; without it the page and the alerts are absent, as on a unit that lacks it. To see which one an
 airplane has, count the NAV pages: a unit with TERRAIN has 7, with TERRAIN right after the map.
