@@ -53,7 +53,7 @@ DEFAULTS: dict[str, object] = {
     "layout": "gps",
     "unit": "530",
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2
-    "terrain": False,      # the GNS 430 has the TERRAIN option installed (terrain.py)
+    "terrain": False,      # the GPS units have the TERRAIN option installed (terrain.py)
     "no_device": False,
     "manual": False,
     "ap_course": "manual",  # the HSI pointer on GPS/ILS: as you set it ("manual") or slaved ("auto"); display only

@@ -9,8 +9,10 @@ call sites keep working.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
+from guide_pages import with_terrain
 from gpsnav import (
     DirectTo,
     FlightPlan,
@@ -40,13 +42,17 @@ __all__ = [
 class Gns530(GpsNav):
     """GpsNav bound to the GNS 530 faceplate / screen layout."""
 
-    def __init__(self, db, *, today: date | None = None):
-        super().__init__(db, today=today, variant=VARIANT_530)
+    VARIANT = VARIANT_530
+
+    def __init__(self, db, *, today: date | None = None, terrain=None):
+        """``terrain``: a `terrain.TerrainUnit`, for a unit with the TERRAIN option installed."""
+        v = self.VARIANT
+        super().__init__(db, today=today, variant=v if terrain is None else replace(v, pages=with_terrain(v.pages)))
+        self.terrain = terrain
 
 
-class Gns530W(GpsNav):
+class Gns530W(Gns530):
     """The WAAS/SBAS GNS 530W: the same faceplate and state machine, with LPV / L/VNAV vertical
     guidance, angular final-approach scaling and level-of-service annunciations (`Variant.waas`)."""
 
-    def __init__(self, db, *, today: date | None = None):
-        super().__init__(db, today=today, variant=VARIANT_530W)
+    VARIANT = VARIANT_530W

@@ -220,8 +220,17 @@ def test_the_page_and_its_windows_draw(g, wide):
     screen.draw(scene(g))
 
 
+def test_a_dive_near_an_airport_is_not_taken_for_a_landing():
+    grid = tr.TerrainGrid.__new__(tr.TerrainGrid)
+    grid.elevation_ft = lambda p: 500
+    look = lambda gs, vs: tr.look_ahead(grid, tr.Obstacles(), HERE, 0.0, gs, 1100.0, vs, "APR", threshold_nm=1.8)  # noqa: E731
+    assert look(300.0, -1500.0).text == "TERRAIN AHEAD"
+    assert look(110.0, -2000.0).text == "TERRAIN AHEAD"
+    assert look(90.0, -500.0) is None                      # a normal base leg
+
+
 def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
-    """The switch was read and then dropped before it got to the 430."""
+    """The switch was read and then dropped before it got to the unit."""
     import main as main_mod
     from navdata.model import Airport, NavDatabase
     db = NavDatabase(source="test")
@@ -229,6 +238,26 @@ def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
     monkeypatch.setattr(main_mod.navdata, "load", lambda *a, **k: db)
     monkeypatch.setattr(main_mod, "_load_obstacles", tr.Obstacles)
     pages = lambda *argv: main_mod.World(main_mod.parse_args([*argv, "--no-device"])).gns.variant.pages["NAV"]
-    for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"]):
+    for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"],
+                 ["--unit", "530w", "--dual", "--terrain"]):
         assert pages(*argv)[2] == "TERRAIN"
     assert "TERRAIN" not in pages("--layout", "n7153w")
+
+
+def test_ground_data_round_trips_and_blends(tmp_path):
+    n = 120
+    rows = [[25 + (c >= 60) for c in range(n)] for _ in range(n)]            # 100 ft, 120 ft east of 0.5
+    tr.write(tmp_path / "g.bin", {(39, -78): tr.pack_ground(rows)}, tr.GroundGrid.magic)
+    g = tr.GroundGrid(tmp_path / "g.bin")
+    assert g.elevation_ft(Point(39.5, -77.8)) == pytest.approx(100.0)
+    assert g.elevation_ft(Point(39.5, -77.5)) == pytest.approx(110.0)        # half way between the two
+    assert g.elevation_ft(Point(39.999, -77.001)) == pytest.approx(120.0)    # the edge of the data
+    assert g.elevation_ft(Point(45.0, -77.5)) is None
+    assert not tr.TerrainGrid(tmp_path / "g.bin")                            # the other file's reader refuses it
+
+
+def test_the_bundled_ground_matches_known_places():
+    g = tr.GroundGrid()
+    assert g.elevation_ft(Point(39.417, -77.374)) == pytest.approx(290, abs=40)       # Frederick
+    assert g.elevation_ft(Point(46.853, -121.760)) > 13500                             # Mount Rainier
+    assert g.elevation_ft(Point(36.25, -116.83)) < -200                                # Death Valley

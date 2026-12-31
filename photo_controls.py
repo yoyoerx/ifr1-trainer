@@ -464,7 +464,7 @@ class PhotoControls:
         unit, _, key = name.partition(":")
         a = self._audio
         if name == "screen":
-            return "GNS 430 screen", ("click: smaller" if self.ui.get("gns_zoom") else "click: enlarge") + \
+            return f"{w.gns.variant.name} screen", ("click: smaller" if self.ui.get("gns_zoom") else "click: enlarge") + \
                 "   wheel: small knob   Shift+wheel: large knob"
         if name.startswith("gns:cv"):
             rad = r.com1 if self.cv == "COM" else r.nav1

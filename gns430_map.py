@@ -1,4 +1,4 @@
-"""gns430_map.py - what the GNS 430's map shows of the land, its Map Setup window and its TERRAIN page.
+"""gns430_map.py - what the GNS 430's (and 530's) map shows of the land, its Map Setup window and its TERRAIN page.
 
 A part of `gns430_screen.Screen430`, which owns the surface and the fonts. The land comes from `landmap.py`, the ground and
 the obstacles from `terrain.py`. As on the rest of the screen, sizes and colors follow the Pilot's Guide pictures (190-00140-00
@@ -13,7 +13,7 @@ import pygame
 
 import landmap as lm
 import terrain as tr
-from guide_pages import MAP_SETUP, NO_LAND_NM, range_text
+from guide_pages import NO_LAND_NM, range_text
 from navmath import great_circle_nm, initial_bearing, norm360
 
 BLACK, WHITE = (2, 4, 10), (246, 248, 252)
@@ -102,27 +102,29 @@ class MapPages:
             return out
         return far
 
-    def _land_layer(self, g, rect, centre, up: float, rng: float, level: int) -> None:
+    def _land_layer(self, g, rect, centre, up: float, rng: float, level: int, scale: float, plain: bool = False) -> None:
         """Draw the land under the rest of the map. It is kept as a picture until the map moves."""
-        key = (tuple(rect), centre, round(up, 1), rng, level, tuple(g.map_values.values()), tuple(g.map_text.values()))
+        key = (tuple(rect), centre, round(up, 1), rng, scale, level, plain, tuple(g.map_values.values()), tuple(g.map_text.values()))
         if key != self._layer_key:
             self._layer_key = key
-            self._layer = self._draw_land(g, rect, centre, up, rng, level)
+            self._layer = self._draw_land(g, rect, centre, up, rng, level, scale, plain)
         self.s.blit(self._layer, rect)
 
-    def _draw_land(self, g, rect, centre, up: float, rng: float, level: int) -> pygame.Surface:
+    def _draw_land(self, g, rect, centre, up: float, rng: float, level: int, scale: float, plain: bool = False) -> pygame.Surface:
         pic = pygame.Surface(rect.size)
         pic.fill(BLACK)
         self._layer_names, self._layer_shapes = names, shapes = [], []
         if not self.land or not g.map_values["land"] or rng < NO_LAND_NM * 0.999:
             return pic
         area = pygame.Rect(0, 0, *rect.size)
-        proj = self._projector(area, centre, up, rng)
-        reach = 0.5 * math.hypot(rect.w, rect.h) / rect.h * rng / 60.0            # degrees to the farthest corner
+        proj = self._projector(area, centre, up, scale)
+        reach = 0.5 * math.hypot(rect.w, rect.h) / rect.h * scale / 60.0            # degrees to the farthest corner
         wide = reach / max(0.1, math.cos(math.radians(min(80.0, abs(centre.lat) + reach))))
         shown = {k for k, row in _ROW.items() if g.map_shows(row, rng, level)}
         if g.map_values["water"] and g.map_shows("water", 0.0, level):    # the wide ranges keep the sea and the great lakes
             shown |= lm.AREAS
+        if plain:                                         # the 530's Default NAV page: coasts, water and borders only
+            shown &= lm.AREAS | {lm.RIVER, lm.STATE, lm.BORDER}
         towns = []
         double = rng <= _DOUBLE_NM * 1.001
         freeways = []
@@ -146,7 +148,7 @@ class MapPages:
                     continue
                 if len(pts) > 2:
                     pygame.draw.polygon(pic, color, pts)
-                if kind == lm.LAKE and sh.name:
+                if kind == lm.LAKE and sh.name and not plain:
                     shapes.append((sh.name, pts, True))
                     if sh.name.endswith("RIVER"):         # the unit names lakes only; a river, under the pointer
                         continue
@@ -320,7 +322,7 @@ class MapPages:
         self.label("GROUP", 173, 15, CYAN, "r")
         self.box(176, 10, 238, 25)
         self.field("B", w["group"], 180, 13, on=w["sel"] == 0, width=self.width("B", w["group"]) + 4)
-        rows = MAP_SETUP[w["group"]]
+        rows = g.variant.map_setup[w["group"]]
         if any(r[2] == "range" for r in rows):
             self.label("RNG", 193, 29, CYAN, "c")
         if any(r[4] is not None for r in rows):
@@ -359,11 +361,11 @@ class MapPages:
     # -- TERRAIN (sec. 3.5 and 11) -----------------------------------------------------
     def _terrain_page(self, sc) -> None:
         g, s, t, own = sc.gns, self.s, sc.gns.terrain, sc.own
-        rect = pygame.Rect(55, 0, 185, 119)
+        rect = pygame.Rect(self.PANE, 0, self.SIZE[0] - self.PANE, self.FOOT)
         pygame.draw.rect(s, BLACK, rect)
         now = getattr(sc, "ident_t", 0.0) or 0.0
         pos, up = self._hold("TERRAIN", now, own.pos, getattr(own, "track_deg", 0.0), t.range_nm, False)
-        cx, cy, radius = (147, 60, 57) if t.wide else (147, 113, 106)
+        cx, cy, radius = self.TERRAIN[0 if t.wide else 1]
         k = radius / t.range_nm
         s.set_clip(rect)
         if t.available:
@@ -390,15 +392,8 @@ class MapPages:
         self._edged("ooooooooooo/" + "/".join(f"o{r}o" for r in _OWN.replace(".", "o").split("/")) + "/ooooooooooo", cx - 5, cy - 5,
                     CYAN, clear=True)
         s.set_clip(None)
-        self._backed("TERRAIN", 56, 1, CYAN)
-        self._backed("TRK", 157, 1, CYAN)
-        w = self.width("B", f"{round(t.alt_ft / 20.0) * 20:d}") + 11
-        pygame.draw.rect(s, BLACK, (240 - max(w, 40), 0, max(w, 40), 22))
-        self.text("S", "MSL", 206, 1, CYAN)
-        self.s.blit(self._bitmap("..#....../.#..###../#..#...#./#..#...../#..#.###./#..#...#./.#..###../..#......", CYAN), (229, 1))
-        self.s.blit(self._bitmap("#./.#/.#/.#/.#/.#/#.", CYAN), (237, 1))
-        self.value(f"{round(t.alt_ft / 20.0) * 20:d}", "ft", 233, 10, font="B")
-        x, y = (87, 95) if t.wide else (57, 109)
+        self._terrain_corner(t)
+        x, y = self.TERRAIN[2 if t.wide else 3]
         text = range_text(t.range_nm)[:-2]
         pygame.draw.rect(s, BLACK, (x - 1, y - 1, self.width("S", text) + 9, 10))
         color = CYAN if t.wide else WHITE
@@ -406,7 +401,19 @@ class MapPages:
         if t.failed or not t.available:
             words = ("TERRAIN", "HAS FAILED") if t.failed else ("TERRAIN", "NOT AVAILABLE")
             for i, line in enumerate(words):
-                self.text("C", line, 147, 42 + 16 * i, YELLOW, "c")
+                self.text("C", line, self.MID, self.FOOT // 2 - 17 + 16 * i, YELLOW, "c")
+
+    _GPS_G = ("..#....../.#..###../#..#...#./#..#...../#..#.###./#..#...#./.#..###../..#......", "#./.#/.#/.#/.#/.#/#.")
+
+    def _terrain_corner(self, t) -> None:
+        self._backed("TERRAIN", 56, 1, CYAN)
+        self._backed("TRK", 157, 1, CYAN)
+        w = self.width("B", f"{round(t.alt_ft / 20.0) * 20:d}") + 11
+        pygame.draw.rect(self.s, BLACK, (240 - max(w, 40), 0, max(w, 40), 22))
+        self.text("S", "MSL", 206, 1, CYAN)
+        self.s.blit(self._bitmap(self._GPS_G[0], CYAN), (229, 1))
+        self.s.blit(self._bitmap(self._GPS_G[1], CYAN), (237, 1))
+        self.value(f"{round(t.alt_ft / 20.0) * 20:d}", "ft", 233, 10, font="B")
 
     def _draw_ground(self, t, rect, pos, up: float, k: float, cx: int, cy: int) -> None:
         """The colored cells: a picture with one pixel a cell, scaled and turned under the page."""
@@ -499,12 +506,12 @@ class MapPages:
         for h, rel, _, _ in ticks:
             if h % 30 == 0:
                 x, y = at(rel, radius - 11)
-                if 60 < x < 234:
+                if self.PANE + 5 < x < self.SIZE[0] - 6:
                     name = {0: "N", 90: "E", 180: "S", 270: "W"}.get(h)
                     if name:
-                        w = self.width("B", name)
+                        w = self.width(self.LETTERS, name)
                         pygame.draw.rect(s, BLACK, (round(x) - w // 2 - 1, round(y) - 6, w + 2, 12))
-                        self.text("B", name, round(x), round(y) - 5, CYAN, "c")
+                        self.text(self.LETTERS, name, round(x), round(y) - 5, CYAN, "c")
                     else:
                         self._backed(str(h // 10), round(x), round(y) - 3, CYAN, "c")
 

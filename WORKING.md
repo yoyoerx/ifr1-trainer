@@ -34,9 +34,11 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] No key dials a COM or NAV frequency, or sets the transponder
 
 **GNS**
-- [ ] 530: the Position page shows the Default NAV page, and Direct-To has no course field (the 430 has both)
+- [ ] 530W: it has the 530's pages; the 500W guide shows some differently
+- [ ] The state machine and `render.py` still have the plain pages from before F85 and F92 (`Variant.native` off). No unit
+      uses them, only tests (`plain_unit` in `tests/conftest.py`): remove them
 - [ ] Direct-To: no search by facility or city name
-- [ ] 430: no user waypoints, special-use airspace or wind vector on the map; several AUX items are greyed out
+- [ ] No user waypoints, special-use airspace or wind vector on the map; several AUX items are greyed out
 - [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
 - [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
 
@@ -64,6 +66,12 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F93: with no approach loaded, the receiver stays on the localizer of the runway end being flown.
+- **2026-12-31** — F92: the GNS 530 and 530W follow the 530 Pilot's Guide as the 430 does: screen at 320 x 234 pixels, pages,
+  menus, windows, land map, Map Setup, front panel. `--terrain` works on every unit.
+- **2026-12-31** — F91: terrain is solid everywhere in the US, and a landing beyond the first part of a runway no longer counts as a crash.
+- **2026-12-31** — TERRAIN keeps alerting in a dive or a fast low pass near an airport, and the flight log records its alerts.
+- **2026-12-31** — F90: airport frequency pages list ASOS and AWOS.
 - **2026-12-31** — F89: far out on an ILS, the receiver no longer locks onto the localizer of the opposite runway end.
 - **2026-12-31** — `n7153w`: a TAXI / TAKEOFF / LAND button for simulator software that can do these by itself.
 - **2026-12-31** — F88: the autopilot holds the altitude the altimeter shows, and the air pressure comes from the nearest cached METAR.

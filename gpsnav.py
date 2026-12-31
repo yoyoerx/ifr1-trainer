@@ -51,7 +51,8 @@ from navmath import (
     reciprocal,
     turn_anticipation_nm,
 )
-from guide_pages import KNOB_GROUPS_400, MAP_RANGES_NM, PAGES_400, GuidePages, direct_origin, public_use
+from guide_pages import (AUX_ITEMS, AUX_ITEMS_500, KNOB_GROUPS_400, MAP_FIELDS, MAP_FIELDS_500, MAP_RANGES_NM, MAP_SETUP,
+                         MAP_SETUP_500, NAV_FIELDS,                         NAV_FIELDS_500, NAV_RANGES_NM, PAGES_400, PAGES_500, GuidePages, direct_origin, public_use)
 from navdata.model import Airspace, LegType, NavDatabase, Point
 
 try:  # ifr1 imports `hid`; keep gpsnav importable (and testable) without it
@@ -372,7 +373,7 @@ class FreqEntry:
 
 # the Airport Frequency page lists "ATIS, clearance delivery, ground control, tower, unicom, approach and departure"
 # (p.95) plus the CTAF the Nearest Airport page shows; ILS / LOC frequencies follow
-_COM_LISTING = (("ATIS", "ATIS"), ("CLNC", "CLEARANCE"), ("GND", "GROUND"), ("TWR", "TOWER"),
+_COM_LISTING = (("ATIS", "ATIS"), ("ASOS", "ASOS"), ("AWOS", "AWOS"), ("CLNC", "CLEARANCE"), ("GND", "GROUND"), ("TWR", "TOWER"),
                 ("CTAF", "CTAF"), ("UNICOM", "UNICOM"), ("APP", "APPROACH"), ("DEP", "DEPARTURE"))
 
 
@@ -392,7 +393,7 @@ def airport_frequencies(db, apt) -> list[FreqEntry]:
     out: list[FreqEntry] = []
     for use, label in _COM_LISTING:
         for mhz in apt.comms.get(use, []):
-            out.append(FreqEntry(label, mhz, "COM", "RX" if use == "ATIS" else ""))
+            out.append(FreqEntry(label, mhz, "COM", "RX" if use in ("ATIS", "ASOS", "AWOS") else ""))
     for ident, rwy in sorted(apt.runways.items()):
         if rwy.ils_ident:
             for n in db.vhf.get(rwy.ils_ident, [])[:1]:
@@ -510,8 +511,19 @@ class PageCursor:
             self.go_to_flight_plan()
 
     def go_to_vnav(self) -> None:
-        """Jump to the NAV / VNAV page (ALT bezel key)."""
-        self.go_to("NAV", "VNAV")
+        """Jump to the VNAV page (ALT bezel key), in the NAV group or, on a unit that has one, its own."""
+        group = "VNAV" if "VNAV" in self.pages else "NAV"
+        if group == "VNAV" and self.group_name not in ("VNAV", "FPL"):
+            self._before_fpl = (self.group, self.page)
+        self.go_to(group, "VNAV")
+
+    def vnav_key(self) -> None:
+        """VNAV key: as the FPL key, pressed again it goes back (a guess: the 530 guide does not say)."""
+        if self.group_name == "VNAV":
+            self.group, self.page = self._before_fpl or (0, 0)
+            self.cursor_on = False
+        else:
+            self.go_to_vnav()
 
 
 # --------------------------------------------------------------------------- #
@@ -752,11 +764,17 @@ class Variant:
     # vertical guidance and level-of-service annunciations (500W Series Pilot's Guide 190-00357-00).
     # The state machine reads this as a capability flag, not a fork of its logic.
     waas: bool = False
-    # A unit whose screen is drawn pixel for pixel (gns430_screen.py), with every window of its Pilot's Guide:
+    # A unit whose screen is drawn pixel for pixel (gns430_screen.py, gns530_screen.py), with every window of its Pilot's Guide:
     # its page set, menus, Direct-to page and map keys are those of guide_pages.GuidePages.
     native: bool = False
     knob_groups: int | None = None            # page groups the large knob reaches (None = all of ``pages``)
     map_ranges: tuple[float, ...] = ()        # the RNG key's steps, nm top to bottom (empty = a free zoom)
+    nav_ranges: tuple[float, ...] = ()        # the same for a map on the Default NAV page (empty = it has none)
+    nav_fields: tuple[str, ...] = NAV_FIELDS  # the data fields as delivered: Default NAV page ...
+    map_fields: tuple[str, ...] = MAP_FIELDS  # ... and Map page
+    aux_items: dict[str, tuple] = field(default_factory=lambda: AUX_ITEMS)      # the lists on the AUX pages
+    map_setup: dict[str, tuple] = field(default_factory=lambda: MAP_SETUP)      # the groups of the Map Setup window
+    full_menus: bool = False                  # a menu lists what does not apply now too, greyed out
 
     def step_range(self, rng: float, step: int) -> float:
         """The map range after one press of RNG: ``step`` +1 zooms out, -1 zooms in."""
@@ -774,21 +792,24 @@ VARIANT_530 = Variant(
     short="530",
     screen_rows=12,
     screen_px=(320, 234),
-    bezel_dir="garmin-gns-530",
-    bezel_aspect=165.0 / 120.0,
-    screen_frac=(0.163, 0.050, 0.838, 0.765),
+    bezel_dir="",                    # drawn by gns530_bezel
+    bezel_aspect=1080.0 / 782.0,
+    # as gns530_bezel.SCREEN, which draws this front
+    screen_frac=(0.1741, 0.0972, 0.8426, 0.7724),
+    pages=PAGES_500,
+    knob_groups=KNOB_GROUPS_400,
+    native=True,
+    map_ranges=MAP_RANGES_NM,
+    nav_ranges=NAV_RANGES_NM,
+    nav_fields=NAV_FIELDS_500,
+    map_fields=MAP_FIELDS_500,
+    aux_items=AUX_ITEMS_500,
+    map_setup=MAP_SETUP_500,
+    full_menus=True,
 )
 
-VARIANT_530W = Variant(
-    name="GNS 530W",
-    short="530",                    # same faceplate / softkey layout as the 530
-    screen_rows=12,
-    screen_px=(320, 234),
-    bezel_dir="garmin-gns-530",
-    bezel_aspect=165.0 / 120.0,
-    screen_frac=(0.163, 0.050, 0.838, 0.765),
-    waas=True,
-)
+# the same faceplate, keys and pages
+VARIANT_530W = replace(VARIANT_530, name="GNS 530W", waas=True)
 
 VARIANT_430 = Variant(
     name="GNS 430",
@@ -2205,6 +2226,11 @@ class GpsNav(GuidePages):
                     self._airspace_info = None
             elif btn == "CLR":
                 self._airspace_info = None
+
+    def _review_airspace(self, airspace) -> None:
+        """Open the Airspace Information Page from the map."""
+        if airspace is not None:
+            self._airspace_info = AirspaceInfo(airspace=airspace)
 
     def _open_wpt_page(self, page: str, entry) -> None:
         """ENT on a highlighted Nearest identifier "display[s] the Airport Location Page" / the waypoint's database

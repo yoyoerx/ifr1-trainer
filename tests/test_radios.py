@@ -392,7 +392,7 @@ def test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair():
 
     unhinted = NavReceiver(active_mhz=110.1)
     unhinted.resolve(d, on_19l_final)
-    assert unhinted._station.ident == "IIAD"                 # the (wrong) geometry-only pick
+    assert unhinted._station.ident == "ISGC"                 # F93: right without a hint too (was IIAD)
 
     hinted = NavReceiver(active_mhz=110.1)
     hinted.resolve(d, on_19l_final, prefer_ident="ISGC")
@@ -419,12 +419,48 @@ def test_the_other_runway_end_is_off_the_air_before_the_expected_localizer_is_in
     between, inside = Point(39.7251, -77.1795), Point(39.7586, -77.2150)
 
     r = NavReceiver(active_mhz=111.9)
-    r.resolve(d, between)
-    assert r.station_ident == "IUYK"                # what happened in the flight
+    r.resolve(d, between, prefer_ident="IUYK")
+    assert r.station_ident == "IUYK"
     r.resolve(d, between, prefer_ident="IHGR")      # also lets go of a station already received
     assert r.station_ident == "" and r.loc_course_deg is None
     r.resolve(d, inside, prefer_ident="IHGR")
     assert r.station_ident == "IHGR"
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_the_runway_end_being_flown_is_received_with_no_approach_loaded(duplicate):
+    """F93: positions and tracks from the flight log of 2026-12-30, ILS 27 at KHGR with nothing loaded
+    in the GNS. The receiver changed between IHGR and IUYK eight times."""
+    d = NavDatabase(source="test")
+    d.add_airport(Airport("KHGR", Point(39.7085, -77.7265), elev_ft=703, magvar_deg=-11.0))
+    for ident, pos, crs, rwy in (("IHGR", Point(39.706506, -77.741906), 271.5, "RW27"),
+                                 ("IUYK", Point(39.710589, -77.710289), 91.5, "RW09")):
+        if duplicate:                                # the course-less Section D record of the same antenna
+            d.add_vhf(VhfNavaid(ident, pos, 111.9, nav_class="ILSW"))
+        d.add_vhf(VhfNavaid(ident, pos, 111.9, nav_class="ILSW", loc_bearing_deg=crs, runway_ident=rwy,
+                            airport_ident="KHGR"))
+    r = NavReceiver(active_mhz=111.9)
+
+    def ident(lat, lon, track_mag):
+        r.resolve(d, Point(lat, lon), 4000.0, track_deg=norm360(track_mag - 11.0))
+        return r.station_ident
+
+    assert ident(39.7251, -77.1795, 324) == ""       # 27 is still out of range; 09 is not a substitute
+    for lat, lon, trk in ((39.7471, -77.3848, 282), (39.7394, -77.4849, 272), (39.7357, -77.5172, 272),
+                          (39.7301, -77.5600, 269), (39.7284, -77.5706, 269), (39.7162, -77.6669, 272),
+                          (39.7149, -77.6776, 271), (39.7074, -77.7526, 274), (39.7038, -77.7913, 273)):
+        assert ident(lat, lon, trk) == "IHGR"        # down final, over the runway, out the other side
+    assert ident(39.7300, -77.7419, 360) in ("", "IHGR")   # abeam the antennas, out of both beams
+    assert ident(39.7038, -77.7913, 273) == "IHGR"
+    assert ident(39.7003, -77.8600, 91) == "IUYK"    # turned back toward runway 09
+    assert ident(39.7070, -77.7600, 91) == "IUYK"
+    assert ident(39.7284, -77.5706, 91) == "IUYK"    # over the field and away to the east: no change
+    assert ident(39.7301, -77.5600, 180) == "IUYK"   # across the final of 27
+    assert ident(39.7271, -77.5820, 271) == "IHGR"   # inbound to 27
+    assert ident(39.7007, -77.8400, 91) == "IUYK"
+    ident(39.7760, -77.7300, 91)                     # downwind for 27, 4 nm abeam the field
+    assert r.loc_course_deg is None
+    assert ident(39.7900, -77.5600, 91) == "IHGR"    # ... and back in the beam on that side
 
 
 # --------------------------------------------------------------------------- #

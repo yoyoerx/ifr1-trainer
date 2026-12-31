@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pygame
 
@@ -23,9 +24,10 @@ _CASE, _EDGE, _LEGEND = (33, 34, 36), (70, 72, 75), (226, 228, 226)
 _KEY, _KEY_LIT, _KEY_EDGE = (52, 53, 56), (82, 84, 88), (14, 14, 15)
 
 
-def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
+def pen(size: tuple[int, int], wide: float, high: float, font_dir: Path) -> SimpleNamespace:
+    """A surface ``_SS`` times ``size`` and what draws on it, in a figure's own ``wide`` x ``high`` units. For both fronts."""
     w, h = size[0] * _SS, size[1] * _SS
-    k = w / W
+    k = w / wide
     s = pygame.Surface((w, h), pygame.SRCALPHA)
     fonts: dict[int, pygame.font.Font] = {}
 
@@ -33,14 +35,14 @@ def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
         return round(v * k)
 
     def rect(x, y, rw, rh):
-        return pygame.Rect(px(x), round(y * h / H), px(rw), round(rh * h / H))
+        return pygame.Rect(px(x), round(y * h / high), px(rw), round(rh * h / high))
 
     def text(t: str, x: float, y: float, height: float, color=_LEGEND, *, left: bool = False) -> None:
         n = max(6, px(height))
         if n not in fonts:
             fonts[n] = pygame.font.Font(str(font_dir / "B612-Bold.ttf"), n)
         img = fonts[n].render(t, True, color)
-        cx, cy = px(x), round(y * h / H)
+        cx, cy = px(x), round(y * h / high)
         s.blit(img, img.get_rect(midleft=(cx, cy)) if left else img.get_rect(center=(cx, cy)))
 
     def key(box) -> None:
@@ -52,10 +54,10 @@ def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
     def arrow(x, y, d, n=4.0, *, side: bool = False) -> None:
         pts = ((x + d * n, y), (x - d * n * .4, y - n), (x - d * n * .4, y + n)) if side else \
             ((x, y + d * n), (x - n, y - d * n * .6), (x + n, y - d * n * .6))
-        pygame.draw.polygon(s, _LEGEND, [(px(a), round(b * h / H)) for a, b in pts])
+        pygame.draw.polygon(s, _LEGEND, [(px(a), round(b * h / high)) for a, b in pts])
 
     def knob(x, y, r, teeth, shade) -> None:
-        c = (px(x), round(y * h / H))
+        c = (px(x), round(y * h / high))
         pygame.draw.circle(s, (12, 12, 13), (c[0], c[1] + px(1.5)), px(r + 1.5))
         pts = []
         for i in range(teeth * 2):
@@ -63,6 +65,13 @@ def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
             pts.append((c[0] + q * math.cos(a), c[1] + q * math.sin(a)))
         pygame.draw.polygon(s, shade, pts)
         pygame.draw.circle(s, tuple(min(255, v + 22) for v in shade), c, px(r - 3), max(1, px(.7)))
+
+    return SimpleNamespace(s=s, w=w, h=h, px=px, rect=rect, text=text, key=key, arrow=arrow, knob=knob)
+
+
+def draw(size: tuple[int, int], font_dir: Path, name: str = "GNS 430") -> pygame.Surface:
+    p = pen(size, W, H, font_dir)
+    s, w, h, px, rect, text, key, arrow, knob = p.s, p.w, p.h, p.px, p.rect, p.text, p.key, p.arrow, p.knob
 
     pygame.draw.rect(s, _EDGE, (0, 0, w, h), border_radius=px(9))
     pygame.draw.rect(s, _CASE, rect(2, 2, W - 4, H - 4), border_radius=px(8))
@@ -76,7 +85,7 @@ def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
         pygame.draw.line(s, _EDGE, rect(x, 80, 1, 1).topleft, rect(x + 19, 80, 1, 1).topleft, max(1, px(.8)))
     pygame.draw.circle(s, (8, 8, 9), (px(124), round(23 * h / H)), px(6))      # light sensor
     text("GARMIN", 38, 15, 11)
-    text("GNS 430", 571, 13, 9)
+    text(name, 571, 13, 9)
 
     for y, name, words in ((40, "C", ("VOL / SQ", 65)), (105, "V", ("VOL / ID", 129))):
         knob(55, y, 14, 18, (46, 47, 50))
@@ -120,4 +129,4 @@ def draw(size: tuple[int, int], font_dir: Path) -> pygame.Surface:
     return pygame.transform.smoothscale(s, size)
 
 
-__all__ = ["ASPECT", "SCREEN", "KEYS", "draw"]
+__all__ = ["ASPECT", "SCREEN", "KEYS", "draw", "pen"]

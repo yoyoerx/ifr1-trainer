@@ -20,8 +20,7 @@ started on it. `H` switches the NAV1 head between a round CDI and an HSI on `ste
 `--unit` picks the GPS:
 
 - `530` (default): GNS 530.
-- `430`: GNS 430 (not WAAS). Its screen, pages, menus and keys follow the
-  [GNS 430 Pilot's Guide](#the-gns-430) closely, so it differs from the 530 here.
+- `430`: GNS 430 (not WAAS).
 - `530w`: the WAAS GNS 530W, with LPV, L/VNAV, LNAV+V and LP+V glidepaths, angular scaling on
   approach and a 2 nm enroute CDI. `Y` simulates a loss of WAAS integrity.
 
@@ -33,13 +32,24 @@ FMS2 selector positions drive them. On the keyboard, `U` swaps which one the GNS
 NAV1 follows the GNS's CDI key: GPS course and deviation on GPS, the tuned receiver on VLOC. With
 `--dual`, NAV2 follows the second unit the same way.
 
-### The GNS 430
+### How close they are to the real units
 
-The screen is drawn at the real unit's 240 x 128 pixels and then enlarged. The page groups are the unit's own: NAV
-(6 pages), WPT (10), AUX (4) and NRST (8) on the large knob, and FPL (2) on the FPL key. What the 530 has and this
-doesn't: the trainer's own Weather, Charts and Nav Data pages. Use the tabs of the `stack` panel for weather and plates.
+Each unit's screen is drawn at its real pixels, 320 x 234 for the 530 and 530W and 240 x 128 for the 430, and then enlarged.
+Pages, menus, windows and keys follow the unit's own Pilot's Guide:
 
-For [the keys](controls.md#gns-430), see the controls guide. These parts of the real unit are not simulated:
+| Group | 530, 530W | 430 |
+|---|---|---|
+| NAV | Default NAV (a map), Map, NAV/COM, Satellite Status | Default NAV, Map, NAV/COM, Position, Satellite Status, VNAV |
+| WPT | 10 pages | 10 pages |
+| AUX | Flight Planning, Utility, Setup | 4 pages |
+| NRST | 8 pages | 8 pages |
+| FPL key | Active plan, catalog | the same |
+| VNAV key | VNAV | no such key |
+
+The 530W has the pages of the 530, with its WAAS guidance and annunciations. The real 530W differs in more details.
+
+For weather and approach plates, use the tabs of the `stack` panel: the real units have no such pages. For the keys, see the
+[controls guide](controls.md#the-pages-and-windows). These parts of the real units are not simulated:
 
 - Traffic and weather overlays, special-use airspace and the wind vector on the map
 - User waypoints, and flight plan crossfill
@@ -55,11 +65,11 @@ Mexico roughly. It comes with the trainer: nothing to download.
 
 ### TERRAIN
 
-Only the 430 has this page here, not the 530. The page is third in the NAV group: `Home`, then two clicks of the small knob.
+The page is third in the NAV group: `Home`, then two clicks of the small knob.
 
-Some GNS 430s have the TERRAIN option and some do not. `--terrain` (or `terrain = true` in the settings file) gives the
-trainer's 430 that option; without it the page and the alerts are absent, as on a unit that lacks it. To see which one an
-airplane has, count the NAV pages: a unit with TERRAIN has 7, with TERRAIN right after the map.
+Some units have the TERRAIN option and some do not. `--terrain` (or `terrain = true` in the settings file) gives the
+trainer's units that option, both of them with `--dual`; without it the page and the alerts are absent, as on a unit that
+lacks it. To see which one an airplane has, count the NAV pages: with TERRAIN a 430 has 7 and a 530 has 5, with TERRAIN right after the map.
 
 - The page colors the ground by your altitude: **red** is above you or less than 100 ft below, **yellow** is 100 to 1000 ft
   below, black is lower. Obstacles use the same colors, on ranges up to 10 nm.
@@ -124,7 +134,7 @@ the large one (or hold Shift for the large one); click the cap to push it. A sin
 turns when you click its left or right half, and Shift turns it ten times as fast.
 
 - **GMA 340**: COM1/COM2 listen buttons, NAV1/NAV2 (the Morse ident), COM1/COM2 MIC, TEST. The other keys have nothing to act on.
-- **GNS 430**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
+- **GNS**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
   on/off). The left knob tunes COM; push it for
   VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
 - **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL.

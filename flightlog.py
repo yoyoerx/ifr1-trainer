@@ -40,6 +40,7 @@ def snapshot(w, fr) -> dict[str, str]:
         leg = f"{nav.mode} {nav.from_ident or '-'}>{nav.to_ident}"
         if nav.dtk is not None:
             leg += f" DTK {_deg(nav.dtk - w.magvar)}"
+    unit = next((g.terrain for g in (w.gns, getattr(w, "gns2", None)) if getattr(g, "terrain", None) is not None), None)
     return {
         "flying": flying,
         "autopilot": ap.mode_line().removeprefix("AP").strip(),
@@ -54,6 +55,7 @@ def snapshot(w, fr) -> dict[str, str]:
         "altimeter setting": f"{w.baro_inhg:.2f}",
         "air pressure": f"{w.pressure_inhg:.2f}",
         "speed target": f"{w.ias_target:.0f}" if w._ias_managed else "off",
+        "terrain alert": unit.alert.text if unit is not None and unit.alert is not None else "none",
         "paused": w.ground_status or ("yes" if w.paused else "no"),
     }
 

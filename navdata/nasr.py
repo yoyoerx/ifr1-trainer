@@ -21,6 +21,8 @@ __all__ = ["merge_runways", "merge_comms", "load_frequencies", "faa_icao_crosswa
 
 # FREQ_USE (may be a space-joined combo) -> our category. Checked as substrings.
 _USE_MAP = [
+    ("ASOS", "ASOS"),          # "HGR ASOS", "DMW AWOS-3": first, since the airport's id is part of the text
+    ("AWOS", "AWOS"),
     ("ATIS", "ATIS"),
     ("LCL", "TWR"),
     ("GND", "GND"),

@@ -31,6 +31,8 @@ _LOC_CONE_DEG = 35.0          # ... within this of the runway centreline (either
 # a High VOR is a stacked set of cylinders keyed on altitude.
 _SSV_TERMINAL_NM = 25.0
 _SAME_AIRPORT_NM = 5.0        # two localizers closer than this belong to one airport
+_OPPOSED_DEG = 150.0          # ... and serve opposite landing directions if their courses differ by more
+_OVERHEAD_NM = 2.0            # passing over the antenna, where the beam is too narrow to stay in
 _SSV_LOW_NM = 40.0
 _SSV_HIGH = (                  # (min_alt_ft, radius_nm), highest floor first
     (45000, 100.0),
@@ -118,6 +120,7 @@ class NavReceiver:
     _resolved_alt: float | None = field(default=None, repr=False)
     _resolved_prefer_ident: str = field(default="", repr=False)
     _station: object = field(default=None, repr=False)   # the bound VhfNavaid
+    _last_loc: object = field(default=None, repr=False)  # localizer held while in its beam or over its antenna
 
     # -- tuning -----------------------------------------------------
     def swap(self) -> None:
@@ -161,7 +164,7 @@ class NavReceiver:
 
     # -- binding to nav data -------------------------------------
     def resolve(self, db, ac_pos: Point, ac_alt_ft: float = 1500.0, *,
-                prefer_ident: str = "") -> None:
+                prefer_ident: str = "", track_deg: float | None = None) -> None:
         """Bind the active frequency to a *receivable* station, re-evaluated as
         the aircraft moves.
 
@@ -176,6 +179,8 @@ class NavReceiver:
 
         ``prefer_ident``: the GNS's own expectation for the frequency it staged
         (`GpsNav.approach_ref`, e.g. "ISGC" for a loaded ILS 19L) - see F75.
+        ``track_deg``: the aircraft's true track, which tells the two ends of a
+        runway apart when no approach is loaded - see F93.
         """
         f = _round_khz(self.active_mhz)
         moved = (self._resolved_pos is None
@@ -250,8 +255,21 @@ class NavReceiver:
         # one is still out of range. Its antenna can be the nearer one, and was then received alone.
         expected = [n for n in db.vhf.get(prefer_ident, ()) if _is_localizer(n) and abs(n.freq_mhz - f) < 0.005]
 
+        # F93: with none expected, the end whose approach the aircraft is on is the one on the air.
+        on_freq = [n for lst in db.vhf.values() for n in lst if abs(n.freq_mhz - f) < 0.005 and _is_localizer(n)]
+        held = self._last_loc
+        if held is not None and not (_localizer_receivable(db, held, ac_pos)
+                                     or great_circle_nm(held.pos, ac_pos) < _OVERHEAD_NM):
+            self._last_loc = None                        # left the beam: nothing to hold on to
+        silent = [] if expected else _silent_ends(db, on_freq, ac_pos, track_deg, self._last_loc)
+
         def _off_air(n) -> bool:
-            return (_is_localizer(n) and n.ident != prefer_ident
+            if not _is_localizer(n):
+                return False
+            if any(n is s or (getattr(n, "loc_bearing_deg", None) is None and n.ident == s.ident
+                              and great_circle_nm(n.pos, s.pos) < _SAME_AIRPORT_NM) for s in silent):
+                return True
+            return (n.ident != prefer_ident
                     and any(great_circle_nm(n.pos, e.pos) < _SAME_AIRPORT_NM for e in expected))
 
         best, best_key = None, (True, True, 0.0, 1e9)
@@ -278,6 +296,8 @@ class NavReceiver:
                 best, best_key = cur, cur_key
 
         self._station = best
+        if getattr(best, "loc_bearing_deg", None) is not None:
+            self._last_loc = best
         self._bind(db, best)
 
     def _bind(self, db, station) -> None:
@@ -415,9 +435,10 @@ class RadioStack:
     audio: AudioPanel = field(default_factory=AudioPanel)
 
     def resolve(self, db, ac_pos: Point, ac_alt_ft: float = 1500.0, *,
-                nav1_prefer_ident: str = "", nav2_prefer_ident: str = "") -> None:
-        self.nav1.resolve(db, ac_pos, ac_alt_ft, prefer_ident=nav1_prefer_ident)
-        self.nav2.resolve(db, ac_pos, ac_alt_ft, prefer_ident=nav2_prefer_ident)
+                nav1_prefer_ident: str = "", nav2_prefer_ident: str = "",
+                track_deg: float | None = None) -> None:
+        self.nav1.resolve(db, ac_pos, ac_alt_ft, prefer_ident=nav1_prefer_ident, track_deg=track_deg)
+        self.nav2.resolve(db, ac_pos, ac_alt_ft, prefer_ident=nav2_prefer_ident, track_deg=track_deg)
 
 
 # --------------------------------------------------------------------------- #
@@ -425,6 +446,38 @@ class RadioStack:
 # --------------------------------------------------------------------------- #
 def _is_localizer(n) -> bool:
     return getattr(n, "is_localizer", (getattr(n, "nav_class", "") or "")[:1] == "I")
+
+
+def _silent_ends(db, locs, ac_pos: Point, track_deg: float | None, locked) -> list:
+    """Of localizers that share a frequency for opposite landing directions at one airport, those that
+    are off the air (F93). The end on the air is the one the aircraft is inbound to: on its front-course
+    side, and flying toward the runway. When neither is, as when climbing out after a missed approach, the
+    receiver holds the one it has until out of its beam, or else takes the one whose front-course side it is on."""
+    def _front(n) -> bool:
+        return abs(angle_diff(initial_bearing(n.pos, ac_pos), _course_true(db, n))) > 90.0
+
+    def _inbound(n) -> bool:
+        return _front(n) and (track_deg is None or abs(angle_diff(track_deg, _course_true(db, n))) < 90.0)
+
+    silent = []
+    locs = [n for n in locs if getattr(n, "loc_bearing_deg", None) is not None
+            and great_circle_nm(n.pos, ac_pos) <= _LOC_RANGE_NM + _SAME_AIRPORT_NM]
+    for i, a in enumerate(locs):
+        for b in locs[i + 1:]:
+            if (great_circle_nm(a.pos, b.pos) >= _SAME_AIRPORT_NM
+                    or abs(angle_diff(a.loc_bearing_deg, b.loc_bearing_deg)) < _OPPOSED_DEG):
+                continue
+            for test in (_inbound, lambda n: n is locked, _front):
+                if test(a) != test(b):
+                    silent.append(b if test(a) else a)
+                    break
+    return silent
+
+
+def _course_true(db, loc) -> float:
+    """A localizer's published course (magnetic) as a true bearing."""
+    apt = db.airport(getattr(loc, "airport_ident", "") or "")
+    return norm360(loc.loc_bearing_deg + (apt.magvar_deg if apt is not None else 0.0))
 
 
 def _receivable(db, n, ac_pos: Point, ac_alt_ft: float, *, hysteresis: bool = False) -> bool:

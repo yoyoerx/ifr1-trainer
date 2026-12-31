@@ -30,9 +30,9 @@ reuse or renumber them.
 | Airspace, map and centers | F16, F62-F65, F68, F78 |
 | 530W (WAAS) | F55, F56, F58, F70 |
 | Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
-| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90 |
 | `stack` layout | F29-F32, F35, F37, F72 |
-| Winds, ground contact, performance | F37, F39, F68, F71 |
+| Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
 
@@ -1920,7 +1920,9 @@ Not in the guide, so chosen here:
 - **How far ahead it looks**: 60 seconds for an advisory, 30 for a caution, along the present track and vertical speed.
 - **Phase of flight** without an approach loaded: within 5 nm of a public runway, descending is Approach, climbing is Departure.
 - **Close to a runway** the grid's half-mile cells, which hold their highest point, stand in for the clearance of Table 11-4, and
-  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this.
+  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this. Above 200 kt or
+  1,200 fpm down it is checked in full, since that is no approach: in a dive past KTHV at 300 kt on 2026-12-30 the trainer was
+  silent for most of the last minute and a half, and the last alert came 14 seconds before the ground.
 
 Checked by flying 3 degree approaches, departures and a 1,000 ft level pass at every runway of 24 airports with the real data. The ones on open
 ground gave no alert; the alerts left were at mountain airports and those with a hill under the approach (KASE, KEGE, KCBE, KSFO 1L).
@@ -1947,6 +1949,58 @@ Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27). With APR arm
 range and that of 27 (IHGR), at the far end of the runway, was not. The preference of F75 only chose between stations that are both in range.
 Now, with an approach loaded, the other localizers on its frequency at that airport count as off the air, as they are in reality,
 and the receiver shows nothing until the right one is in range.
+
+### F90 - ASOS and AWOS were missing from the airport frequencies
+
+Reported by the user 2026-12-30 for KHGR. The FAA's `FRQ.csv` has them ("HGR ASOS", 126.375), but the loader kept only the uses it
+knew and dropped these. They are now on the Airport Frequency, NAV/COM and nearest pages of every unit, receive only like ATIS (the
+GNS 430 guide, sec. 7.4, lists ATIS, ASOS and AWOS). An airport without a station of its own, such as 2W2, still shows none.
+
+### F91 - Terrain is solid everywhere, and a long landing was a crash
+
+Requested by the user 2026-12-30, after flying into the ground near KTHV. Until now only the elevation of an airport within 8 nm counted (F71),
+so away from airports the aircraft could fly through a mountain.
+
+- **The ground** is `assets/basemap/ground.bin`, the average height of cells of 15 or 30 arc-seconds, blended between cells. The file of the
+  TERRAIN page has the highest point of each cell and would put walls in valleys. Against 2,289 runway thresholds the new one is within
+  about 50 ft for nine in ten. Sharp peaks come out low (Rainier 14,206 ft, Denali 19,385).
+- **Near a runway** the field elevation counts, up to a quarter mile from it, and the terrain takes over by 1 nm.
+- **Starting below the ground** (the default 5,000 ft in the Rockies) raises the start and says so.
+- **The runway test used the magnetic bearing as a true one.** Where the variation is large, touching down past the first part of
+  the runway was off to its side: the middle of 8,948 of 14,835 runways counted as CRASHED. It now uses the true bearing.
+
+Checked with the real data: 191 published approaches at 30 airports, half of them in the mountains (KASE, KEGE, KTEX, KJAC), clear the ground all
+the way at their published altitudes. Obstacles are not solid.
+
+### F92 - The 530 now follows its own guide, as the 430 does
+
+Requested by the user 2026-12-31: carry the work of F85 to F87 over to the 530. The reference is the GNS 530(A) Pilot's Guide and
+Reference, 190-00181-00 Rev. H. The 530 and 530W are now `Variant.native`, so what they share with the 430 is the same code.
+
+| Part | Guide | Now |
+|---|---|---|
+| Screen | all figures | 320 x 234 pixels, with its own letters and layouts (`gns530_screen.py`) and the VLOC Ident window (sec. 9.1) |
+| Page groups | sec. 3, 7, 8, 10, 11 | NAV 4 pages, WPT 10, AUX 3, NRST 8; FPL and VNAV are groups of their own on their keys. The trainer's Weather, Charts and Nav Data pages are gone, as the unit has none |
+| Default NAV | sec. 3.3, Figure 1-18 | A look-ahead map with compass arc, CDI and four data fields; its own range, 5 to 200 nm, and Auto Zoom. No roads or towns, as in the figures |
+| Menus | sec. 5, 6 | Everything the page can do is listed; what does not apply now is grey |
+| Flight plan | sec. 5, 6 | With cumulative distance, approach titles and hold lines; the Procedures page lists what is loaded |
+| Map Setup | Figure 3-18 | The 430's settings in fewer groups |
+| TERRAIN | sec. 3.5, 12 | On every unit with `--terrain`, which used to switch to the 430 |
+| Front | Figure 1-1 | Drawn by `gns530_bezel.py` |
+
+For both units: with the map pointer on an open spot, ENT offers "Review Airspace?" for the airspace around it, which is
+drawn with a heavy outline (sec. 3.4).
+
+CDI scales, sequencing and approach logic did not change. Guesses, since the guide does not give them: the VNAV key pressed again goes
+back, as the FPL key does, and the range steps of the Default NAV map. The 530W has the pages of the 530.
+
+### F93 - NAV1 changed between the two runway ends with no approach loaded
+
+Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27 tuned by hand): 111.90 changed between IHGR (27) and IUYK (09) eight
+times down one final. F75 and F89 need the approach to be loaded in the GNS; without one the choice was by beam alignment and distance,
+which cannot tell the two ends of a runway apart. In reality only one is on the air. Now it is the one the aircraft is inbound to (on
+its front-course side and flying toward the runway). Climbing out after a missed approach the receiver holds the one it has; once out of its beam
+it takes the one for the side of the airport it is on. A loaded approach still decides first.
 
 ## Deferred in the first audit
 

@@ -55,7 +55,7 @@ __all__ = [
 
 CIFP_FILENAME = "FAACIFP18"
 # bump when the model / parser output shape changes so stale pickles are ignored
-_CACHE_SCHEMA = 9   # airports gained city/use/fuel and navaids a city - stale pickles lack them
+_CACHE_SCHEMA = 10   # airports gained ASOS and AWOS frequencies - stale pickles lack them
 
 
 def _cache_path(cdir: Path, cifp_path: Path, *, areas, comms: bool) -> Path:

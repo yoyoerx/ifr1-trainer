@@ -55,8 +55,10 @@ python -m batc                                     # flight planner for BeyondAT
 With the autopilot off, the aircraft follows the GPS flight plan by itself. `N` turns that off so that you steer
 with `←`/`→`; `--manual` starts that way. `A` turns the autopilot on and `F1`-`F6` pick its modes.
 
-**Touching the ground ends the flight.** Within 8 nm of an airport, reaching field elevation freezes the trainer
-and shows **LANDED** (on a runway) or **CRASHED** (anywhere else). Restart it to fly again. This does not apply
+**Touching the ground ends the flight.** The ground is solid everywhere in the US, hills and mountains included: the trainer
+freezes and shows **LANDED** (on a runway) or **CRASHED** (anywhere else). Restart it to fly again. The heights are averages over
+about a quarter mile, so sharp peaks are lower than in reality. Towers and buildings are not solid. A flight that would start
+below the ground starts 1,500 to 2,000 ft above it instead. This does not apply
 while X-Plane is flying the aircraft. When the trainer is flying X-Plane's aircraft, a runway touchdown
 [hands it back to X-Plane](docs/beyondatc.md#flying-x-planes-aircraft).
 
@@ -73,7 +75,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--manual` | off | Start with GPS-follow off |
 | `--unit 530\|430\|530w` | 530 | [GPS unit](docs/panels.md#gps-units) |
 | `--dual` | off | Add a second unit |
-| `--terrain` | off | The GNS 430 has the [TERRAIN option](docs/panels.md#terrain): its page and alerts. Picks the 430 if `--unit` is not given |
+| `--terrain` | off | The GPS units have the [TERRAIN option](docs/panels.md#terrain): its page and alerts |
 | `--layout NAME` | gps | [Panel](docs/panels.md): `gps`, `steam`, `stack`, `dual` or `n7153w` |
 | `--ap-course manual\|auto` | manual | [What the course pointer shows](docs/controls.md#the-course-knob---ap-course) |
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |

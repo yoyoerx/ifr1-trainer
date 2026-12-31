@@ -210,7 +210,7 @@ RED = (235, 90, 80)
 
 WIN_W, WIN_H = 1000, 640
 GNS_W = 430                    # left column: the 530 unit
-GNS_W_NATIVE = 560             # ... and a 430, whose 240 x 128 screen must not be drawn smaller than it is
+GNS_W_NATIVE = 560             # ... with a screen drawn at its own pixels, which must not be made smaller than it is
 MAP_MARGIN = 12
 
 # "stack" layout: everything relevant to instrument flight on one page (see
@@ -299,8 +299,8 @@ class Renderer:
         # after `draw()` to route a click (tab / AP-bug +- / etc.) back into
         # `ui`/`w`. Not populated by any other layout.
         self._stack_hit: dict[str, pygame.Rect] = {}
-        self._bezels430: dict = {}
-        self._screen430 = None              # gns430_screen.Screen430, made when a 430 is first drawn
+        self._fronts: dict = {}                # the drawn fronts, by unit and size
+        self._screens: dict = {}               # gns430_screen.Screen430 / gns530_screen.Screen530, made when first drawn
         # PLATE tab: rasterized approach-plate pages, keyed by pdf path ->
         # pygame.Surface. Populated off-thread by main._open_stack_plate;
         # `_draw_stack_plate` only ever reads this cache, never fetches.
@@ -825,7 +825,7 @@ class Renderer:
         self._stack_hit["gns_zoom"] = slot
         if sc.gns_zoom:
             zoom = pp.rect(photo_panel.ZOOM)
-            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * (128 / 240 if getattr(self._variant(sc), "native", False) else 0.72))))
+            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * self._screen_shape(sc))))
             zoom.bottom = pp.rect(photo_panel.ZOOM).bottom
             if getattr(sc.photo, "linked", False):       # leave the taxi / takeoff / land button in reach
                 zoom.bottom = pp.rect(photo_panel.BUTTON).top - 14
@@ -919,6 +919,11 @@ class Renderer:
     def _variant(self, sc: Scene):
         return sc.variant or getattr(sc.gns, "variant", None) or VARIANT_530
 
+    def _screen_shape(self, sc: Scene) -> float:
+        """Height over width of the unit's own screen."""
+        w, h = self._variant(sc).screen_px
+        return h / w
+
     def _gns_w(self, sc: Scene) -> int:
         """Width of the unit's column in the gps and dual layouts."""
         units = [self._variant(sc), getattr(sc.gns2, "variant", None) if sc.layout == "dual" else None]
@@ -993,7 +998,7 @@ class Renderer:
         if bh > h:            # box is short (stacked dual layout) - fit by height instead
             bh = h
             bw = int(round(bh * aspect))
-        bezel = None if no_bezel else self._bezel430((bw, bh)) if getattr(var, "native", False) else _load_bezel((bw, bh), _bezel_svg(var))
+        bezel = None if no_bezel else self._drawn_front((bw, bh), var) if getattr(var, "native", False) else _load_bezel((bw, bh), _bezel_svg(var))
 
         if bezel is not None:
             pygame.draw.rect(self.surf, (12, 14, 17), (x0, y0, w, h))
@@ -1006,7 +1011,7 @@ class Renderer:
             pygame.draw.rect(self.surf, PANEL, (x0, y0, w, h), border_radius=8)
             pygame.draw.rect(self.surf, EDGE, (x0, y0, w, h), width=1, border_radius=8)
             sw, sh = w - 24, h - 150
-            scr = pygame.Rect(x0 + 12, y0 + 12, sw, min(sh, round(sw * 128 / 240)) if getattr(var, "native", False) else sh)
+            scr = pygame.Rect(x0 + 12, y0 + 12, sw, min(sh, round(sw * self._screen_shape(sc))) if getattr(var, "native", False) else sh)
         self._gns_screen(sc, scr, rows, freq)
         if bezel is None:
             self._bezel_labels(sc, x0, scr.bottom + 22, w)
@@ -1079,19 +1084,27 @@ class Renderer:
         elif getattr(sc.gns, "_airspace_info", None) is not None:
             self._airspace_info_page(sc, scr)
 
-    def _bezel430(self, size: tuple[int, int]) -> pygame.Surface:
-        if size not in self._bezels430:
-            import gns430_bezel
-            self._bezels430[size] = gns430_bezel.draw(size, _FONT_DIR).convert_alpha()
-        return self._bezels430[size]
+    def _drawn_front(self, size: tuple[int, int], var) -> pygame.Surface:
+        key = (var.short, size)
+        if key not in self._fronts:
+            if var.short == "430":
+                import gns430_bezel as front
+            else:
+                import gns530_bezel as front
+            self._fronts[key] = front.draw(size, _FONT_DIR, var.name).convert_alpha()
+        return self._fronts[key]
 
     def _native_screen(self, sc: Scene, dst: pygame.Rect) -> None:
-        """A 430's own 240 x 128 pixels (`gns430_screen.py`) scaled into ``dst``: whole
+        """The unit's own 240 x 128 or 320 x 234 pixels (`gns430_screen.py`, `gns530_screen.py`) scaled into ``dst``: whole
         pixel blocks first, so that they stay sharp, then smoothly to the exact size."""
-        if self._screen430 is None:
-            from gns430_screen import Screen430
-            self._screen430 = Screen430()
-        img = self._screen430.draw(sc)
+        short = self._variant(sc).short
+        if short not in self._screens:
+            if short == "430":
+                from gns430_screen import Screen430 as Screen
+            else:
+                from gns530_screen import Screen530 as Screen
+            self._screens[short] = Screen()
+        img = self._screens[short].draw(sc)
         w, h = img.get_size()
         if not 0.9 < dst.w * h / (dst.h * w) < 1.1:          # another shape of box: keep the screen's own
             pygame.draw.rect(self.surf, (0, 0, 0), dst)

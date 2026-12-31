@@ -23,15 +23,16 @@ seconds longer while the trainer builds its own copy.
 | `nasr` | Frequencies, runway surface and lighting, Flight Service outlets | yes |
 | `artcc` | Center sites and frequencies, for the Nearest ARTCC page | no |
 | `airspace` | Class B, C and D boundaries for the map, the Nearest Airspace page and airspace alerts (about 150 MB) | no |
-| `obstacles` | Towers and other obstacles of 200 ft or more, for the [TERRAIN page](panels.md#terrain) of the GNS 430 (about 21 MB). The FAA renews it daily; the trainer uses the newest one you have, also from an earlier cycle | no |
+| `obstacles` | Towers and other obstacles of 200 ft or more, for the [TERRAIN page](panels.md#terrain) (about 21 MB). The FAA renews it daily; the trainer uses the newest one you have, also from an earlier cycle | no |
 
 With `airspace` cached, the message page warns when you are near, heading into or inside Class B, C or D.
 These alerts cannot be turned off.
 
 ## Land map and terrain
 
-These come with the trainer, in `assets/basemap/`, and do not expire: `land.bin` (water, borders, roads, railroads, towns) and
-`terrain.bin` (the highest ground in each 30 arc-second cell). Their sources are listed in
+These come with the trainer, in `assets/basemap/`, and do not expire: `land.bin` (water, borders, roads, railroads, towns),
+`terrain.bin` (the highest ground in each 30 arc-second cell, for TERRAIN) and `ground.bin` (the average ground, which the aircraft
+can hit). Their sources are listed in
 [PROVENANCE.md](../assets/basemap/PROVENANCE.md). `python -m datasrc.landmap_build` and `python -m datasrc.terrain_build` remake
 them; there is normally no reason to.
 

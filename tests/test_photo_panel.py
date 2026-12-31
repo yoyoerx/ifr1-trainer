@@ -111,7 +111,7 @@ def test_command_line_picks_the_430_unless_told_otherwise(tmp_path, monkeypatch)
     assert main_mod.parse_args(["--layout", "n7153w"]).unit == "430"
     assert main_mod.parse_args(["--layout", "n7153w", "--unit", "530"]).unit == "530"
     assert main_mod.parse_args(["--layout", "steam"]).unit == "530"
-    assert main_mod.parse_args(["--terrain"]).unit == "430"        # the only unit that has it
+    assert main_mod.parse_args(["--terrain"]).unit == "530"        # every unit can have it
     assert main_mod.parse_args(["--terrain", "--unit", "530"]).unit == "530"
 
 
