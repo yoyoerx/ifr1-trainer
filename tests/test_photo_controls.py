@@ -340,8 +340,12 @@ def test_airspeed_and_attitude_knobs(rig, monkeypatch):
     ias = w.ias_target
     roll(c, "tas", -500, monkeypatch)
     assert c.tas_factor == pc._TAS_F[0] and w.ias_target == ias        # stops, and is not the speed set-point
-    c.tas_factor = pp.true_airspeed_factor(w.sim.altitude, w.sim.oat_c)
-    assert "set" in c.describe("tas")[1]
+    w.pressure_inhg, w.baro_inhg = 29.42, 29.50                       # pressure altitude 500 ft above the true one
+    pa = w.sim.altitude + 500
+    assert f"Pressure altitude {pa:,.0f} ft" in c.describe("tas")[0]
+    assert f"turn until {pa / 1000:.1f} " in c.describe("tas")[1]
+    c.tas_factor = pp.true_airspeed_factor(pa, w.sim.oat_c)
+    assert c.describe("tas")[1].startswith("set")
     roll(c, "bar", 4, monkeypatch)
     assert c.bar_deg == pytest.approx(1.0)
     press(c, "bar", dx=-15)

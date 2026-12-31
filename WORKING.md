@@ -66,6 +66,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — `n7153w`: the true-airspeed knob's tooltip gives the pressure altitude to set, not the true altitude.
 - **2026-12-31** — F93: with no approach loaded, the receiver stays on the localizer of the runway end being flown.
 - **2026-12-31** — F92: the GNS 530 and 530W follow the 530 Pilot's Guide as the 430 does: screen at 320 x 234 pixels, pages,
   menus, windows, land map, Map Setup, front panel. `--terrain` works on every unit.
