@@ -210,7 +210,7 @@ def parse_args(argv=None) -> Config:
                         "530/430 stack: --unit 530 --dual puts a 530 on FMS1, a 430 on FMS2. "
                         "Implies --layout dual unless --layout is also given.")
     p.add_argument("--terrain", action="store_true", default=S,
-                   help="the GNS 430 has the TERRAIN option: its page, colors and alerts (not every 430 has it)")
+                   help="the GPS units have the TERRAIN option: its page, colors and alerts (not every unit has it)")
     p.add_argument("--no-device", dest="no_device", action="store_true", default=S)
     p.add_argument("--manual", action="store_true", default=S,
                    help="start with GPS-follow off")
@@ -251,8 +251,6 @@ def parse_args(argv=None) -> Config:
         merged["layout"] = "dual"          # --dual's own default, unless --layout overrides it
     if merged.get("layout") == "n7153w" and "unit" not in cli and "unit" not in file_cfg:
         merged["unit"] = "430"             # what the aircraft has
-    if cli.get("terrain") and not merged.get("dual") and "unit" not in cli and "unit" not in file_cfg:
-        merged["unit"] = "430"             # the only unit with TERRAIN; on the default 530 nothing would show
     return Config(merged)
 
 
@@ -383,13 +381,10 @@ class World:
         unit = getattr(cfg, "unit", "530")
         unit_cls = (gns430_mod.Gns430 if unit == "430"
                     else gns530_mod.Gns530W if unit == "530w" else gns530_mod.Gns530)
-        has_430 = unit == "430" or getattr(cfg, "dual", False)
-        if cfg.terrain and not has_430:
-            print("note: --terrain is an option of the GNS 430; add --unit 430 or --dual")
-        obstacles = _load_obstacles() if cfg.terrain and has_430 else None
+        obstacles = _load_obstacles() if cfg.terrain else None
 
         def make(cls):
-            if obstacles is None or cls is not gns430_mod.Gns430:
+            if obstacles is None:
                 return cls(self.db, today=date.today())
             return cls(self.db, today=date.today(), terrain=TerrainUnit(obstacles=obstacles))
         self.gns = make(unit_cls)

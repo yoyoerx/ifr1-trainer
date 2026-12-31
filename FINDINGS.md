@@ -1972,6 +1972,28 @@ so away from airports the aircraft could fly through a mountain.
 Checked with the real data: 191 published approaches at 30 airports, half of them in the mountains (KASE, KEGE, KTEX, KJAC), clear the ground all
 the way at their published altitudes. Obstacles are not solid.
 
+### F92 - The 530 now follows its own guide, as the 430 does
+
+Requested by the user 2026-12-31: carry the work of F85 to F87 over to the 530. The reference is the GNS 530(A) Pilot's Guide and
+Reference, 190-00181-00 Rev. H. The 530 and 530W are now `Variant.native`, so what they share with the 430 is the same code.
+
+| Part | Guide | Now |
+|---|---|---|
+| Screen | all figures | 320 x 234 pixels, with its own letters and layouts (`gns530_screen.py`) and the VLOC Ident window (sec. 9.1) |
+| Page groups | sec. 3, 7, 8, 10, 11 | NAV 4 pages, WPT 10, AUX 3, NRST 8; FPL and VNAV are groups of their own on their keys. The trainer's Weather, Charts and Nav Data pages are gone, as the unit has none |
+| Default NAV | sec. 3.3, Figure 1-18 | A look-ahead map with compass arc, CDI and four data fields; its own range, 5 to 200 nm, and Auto Zoom. No roads or towns, as in the figures |
+| Menus | sec. 5, 6 | Everything the page can do is listed; what does not apply now is grey |
+| Flight plan | sec. 5, 6 | With cumulative distance, approach titles and hold lines; the Procedures page lists what is loaded |
+| Map Setup | Figure 3-18 | The 430's settings in fewer groups |
+| TERRAIN | sec. 3.5, 12 | On every unit with `--terrain`, which used to switch to the 430 |
+| Front | Figure 1-1 | Drawn by `gns530_bezel.py` |
+
+For both units: with the map pointer on an open spot, ENT offers "Review Airspace?" for the airspace around it, which is
+drawn with a heavy outline (sec. 3.4).
+
+CDI scales, sequencing and approach logic did not change. Guesses, since the guide does not give them: the VNAV key pressed again goes
+back, as the FPL key does, and the range steps of the Default NAV map. The 530W has the pages of the 530.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.

@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 
-from guide_pages import PAGES_400_TERRAIN
+from guide_pages import with_terrain
 from gpsnav import (
     DirectTo,
     FlightPlan,
@@ -41,6 +41,6 @@ class Gns430(GpsNav):
 
     def __init__(self, db, *, today: date | None = None, terrain=None):
         """``terrain``: a `terrain.TerrainUnit`, for a unit with the TERRAIN option installed."""
-        super().__init__(db, today=today,
-                         variant=VARIANT_430 if terrain is None else replace(VARIANT_430, pages=PAGES_400_TERRAIN))
+        v = VARIANT_430
+        super().__init__(db, today=today, variant=v if terrain is None else replace(v, pages=with_terrain(v.pages)))
         self.terrain = terrain

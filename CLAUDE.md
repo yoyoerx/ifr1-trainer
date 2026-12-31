@@ -67,7 +67,7 @@ Key structural points to internalize before making changes:
   Direct-To, sequencing/turn-anticipation, holds, OBS, CDI source/scale, PROC
   selector, VNAV, flight-plan catalog, MNU menu) lives here, variant-independent.
   `gns530.py`/`gns430.py` are *thin* `Variant` subclasses that differ only in
-  screen height/row count/faceplate and the WAAS flag — **the state machine must never fork per
+  screen, page set, fields and the WAAS flag — **the state machine must never fork per
   variant**; if a change seems to need a 530/430 branch, it belongs in a
   `Variant` field, not an `if`.
 - **Pure-function modules have no I/O and are the easiest to test in

@@ -230,7 +230,7 @@ def test_a_dive_near_an_airport_is_not_taken_for_a_landing():
 
 
 def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
-    """The switch was read and then dropped before it got to the 430."""
+    """The switch was read and then dropped before it got to the unit."""
     import main as main_mod
     from navdata.model import Airport, NavDatabase
     db = NavDatabase(source="test")
@@ -238,7 +238,8 @@ def test_the_option_reaches_the_unit_from_the_command_line(monkeypatch):
     monkeypatch.setattr(main_mod.navdata, "load", lambda *a, **k: db)
     monkeypatch.setattr(main_mod, "_load_obstacles", tr.Obstacles)
     pages = lambda *argv: main_mod.World(main_mod.parse_args([*argv, "--no-device"])).gns.variant.pages["NAV"]
-    for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"]):
+    for argv in (["--layout", "n7153w", "--terrain"], ["--unit", "430", "--terrain"], ["--terrain"],
+                 ["--unit", "530w", "--dual", "--terrain"]):
         assert pages(*argv)[2] == "TERRAIN"
     assert "TERRAIN" not in pages("--layout", "n7153w")
 

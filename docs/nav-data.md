@@ -23,7 +23,7 @@ seconds longer while the trainer builds its own copy.
 | `nasr` | Frequencies, runway surface and lighting, Flight Service outlets | yes |
 | `artcc` | Center sites and frequencies, for the Nearest ARTCC page | no |
 | `airspace` | Class B, C and D boundaries for the map, the Nearest Airspace page and airspace alerts (about 150 MB) | no |
-| `obstacles` | Towers and other obstacles of 200 ft or more, for the [TERRAIN page](panels.md#terrain) of the GNS 430 (about 21 MB). The FAA renews it daily; the trainer uses the newest one you have, also from an earlier cycle | no |
+| `obstacles` | Towers and other obstacles of 200 ft or more, for the [TERRAIN page](panels.md#terrain) (about 21 MB). The FAA renews it daily; the trainer uses the newest one you have, also from an earlier cycle | no |
 
 With `airspace` cached, the message page warns when you are near, heading into or inside Class B, C or D.
 These alerts cannot be turned off.

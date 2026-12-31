@@ -466,6 +466,7 @@ def gp(db):
     return g
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_menu_lists_only_the_available_kinds(gp):
     assert gp.begin_proc_select()
     d = gp._proc_dialog
@@ -480,6 +481,7 @@ def test_proc_key_with_no_destination_airport_posts_a_message(g):
     assert any("NO DESTINATION" in m for m in g.messages)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_select_loads_an_approach_with_its_transition(gp):
     """Pilot's Guide p.61 step 5: after picking the transition, the wizard
     stops at a "Load?"/"Activate?" choice before actually loading - it
@@ -504,6 +506,7 @@ def test_proc_select_loads_an_approach_with_its_transition(gp):
     assert gp.fpl.to_wp.ident != "ALFA"              # loaded only - not activated
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     """The actual playtest complaint: activating a just-selected procedure
     took a separate PROC-menu round trip after loading. Per the Pilot's
@@ -525,6 +528,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     assert not gp.suspended
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_select_vectors_loads_only_the_final_segment(gp):
     gp.begin_proc_select()
     gp.handle_event(_fms(pressed=("ENT",)))          # SELECT APPROACH
@@ -554,6 +558,7 @@ def test_proc_select_clr_steps_back_one_level_then_closes(gp):
     assert gp._proc_dialog is None
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_select_loadact_back_skips_to_proc_when_trans_had_no_choices(gp):
     """A SID has no named transition here, so TRANS is skipped straight to
     LOADACT - CLR from there must go back to PROC, not a TRANS step that was
@@ -620,6 +625,7 @@ def test_activate_approach_resumes_from_the_approachs_copy_of_a_repeated_fix(gp)
     assert gp.dto.fpl_index == iaf
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_proc_menu_lists_activate_approach_before_activate_vtf(gp):
     """Pilot's Guide p.62: "Activate Approach?" is the option described and
     keyed to first ("To activate an approach ... highlight 'Activate
@@ -653,6 +659,7 @@ def test_load_procedure_replaces_a_previously_loaded_approach_of_the_same_kind(g
     assert any(w.proc_ident == "R05" for w in gp.fpl.waypoints)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_remove_approach_offered_only_when_one_is_loaded(gp):
     _to_fpl_page(gp)
     gp.handle_event(_fms(pressed=("MNU",)))
@@ -664,6 +671,7 @@ def test_mnu_remove_approach_offered_only_when_one_is_loaded(gp):
     assert "REMOVE ARRIVAL" not in gp._fpl_menu.options   # no STAR loaded
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_remove_approach_shows_a_confirmation_then_removes_it(gp):
     """Pilot's Guide p.58: "A confirmation window appears listing the
     procedure you are about to remove. With 'Yes?' highlighted, press ENT."."""
@@ -682,6 +690,7 @@ def test_mnu_remove_approach_shows_a_confirmation_then_removes_it(gp):
     assert not gp._approach_active
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_clr_on_any_leg_of_a_loaded_procedure_removes_the_whole_procedure(gp):
     """Pilot's Guide p.59: highlighting the procedure's title (or, as
     modelled here, any of its legs) and pressing CLR removes the entire
@@ -869,6 +878,7 @@ def test_clr_alone_does_not_cancel_an_active_direct_to(g):
     assert g.dto is not None                           # unaffected
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_menu_cancel_direct_to_nav_resumes_the_nearest_leg(g):
     """Pilot's Guide sec.3 p.47-48: DCT > MENU > "Cancel Direct-To NAV?" >
     ENT is the documented way to cancel an active Direct-To; if a flight
@@ -999,6 +1009,7 @@ def test_direct_to_seed_is_blank_once_the_plan_is_flown(g):
     assert g._dto_dialog.ident() == ""                   # not the last waypoint
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_direct_to_page_types_a_new_identifier(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     g.update(Point(40.0, -74.0), 0.0, 120.0)
@@ -1063,6 +1074,7 @@ def test_group_switch_remembers_the_page_it_was_on(g):
     assert g.cursor.group_name == "WPT" and g.cursor.page == 2
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_wpt_page_knob_types_an_identifier(g):
     g.cursor.group = list(PAGE_GROUPS).index("WPT")
     g.cursor.page = PAGE_GROUPS["WPT"].index("VOR")
@@ -1091,6 +1103,7 @@ def test_wpt_page_lookup_is_filtered_by_its_own_category(db):
     assert g.lookup("ALFA") is not None                           # unfiltered (e.g. DTO) still resolves
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_flight_plan_page_ent_inserts_before_the_selected_row(g):
     """Pilot's Guide sec.5.1: 'turn the large right knob to select the point
     to add the new waypoint - if an existing waypoint is highlighted, the
@@ -1109,6 +1122,7 @@ def test_flight_plan_page_ent_inserts_before_the_selected_row(g):
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR", "DELT"]
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_flight_plan_page_clr_opens_remove_waypoint_confirmation_then_ent_deletes(g):
     # Pilot's Guide sec.4 p.49: CLR pops a "REMOVE WAYPOINT" confirmation
     # window first - it doesn't delete immediately.
@@ -1126,6 +1140,7 @@ def test_flight_plan_page_clr_opens_remove_waypoint_confirmation_then_ent_delete
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "CHAR"]
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_flight_plan_page_clr_confirmation_can_be_cancelled(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     _to_fpl_page(g)
@@ -1147,6 +1162,7 @@ def _to_catalog_page(g):
     g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan Catalog")
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_invert_flight_plan_reverses_and_reactivates(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
     g.fpl.activate_leg(2)
@@ -1159,6 +1175,7 @@ def test_mnu_invert_flight_plan_reverses_and_reactivates(g):
     assert g.fpl.active == 1
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_delete_flight_plan_clears_it(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_fpl_page(g)
@@ -1168,6 +1185,7 @@ def test_mnu_delete_flight_plan_clears_it(g):
     assert len(g.fpl.waypoints) == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_cancels_without_acting(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_fpl_page(g)
@@ -1177,6 +1195,7 @@ def test_mnu_cancels_without_acting(g):
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO"]
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_copy_flight_plan_stores_it_in_the_first_empty_catalog_slot(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     _to_fpl_page(g)
@@ -1189,6 +1208,7 @@ def test_mnu_copy_flight_plan_stores_it_in_the_first_empty_catalog_slot(g):
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_catalog_page_recalls_a_stored_plan_as_the_active_plan(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     assert g.catalog_store(0)
@@ -1201,6 +1221,7 @@ def test_catalog_page_recalls_a_stored_plan_as_the_active_plan(g):
     assert g.cursor.page_name == "Flight Plan"                   # jumps to review it
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_catalog_page_ent_on_an_empty_slot_is_a_no_op(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_catalog_page(g)
@@ -1210,6 +1231,7 @@ def test_catalog_page_ent_on_an_empty_slot_is_a_no_op(g):
     assert g.cursor.page_name == "Flight Plan Catalog"              # did not jump
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_catalog_page_clr_deletes_the_selected_slot(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     g.catalog_store(0)
@@ -1266,6 +1288,7 @@ def test_catalog_sort_alphabetizes_by_comment_and_packs_empties_last(g):
     assert all(c is None for c in comments[3:])
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_sort_catalog_from_the_catalog_page(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     g.catalog_store(1, comment="BRAVO PLAN")
@@ -1301,6 +1324,7 @@ def _to_vnav_page(g):
     g.cursor.page = PAGE_GROUPS["NAV"].index("VNAV")
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_vnav_field_and_target_selection(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
     g.update(ALFA, 0.0, 120.0)                    # active leg ALFA->BRAVO
@@ -1321,6 +1345,7 @@ def test_vnav_field_and_target_selection(g):
     assert g.vnav.vs_fpm == pytest.approx(100.0)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_vnav_ent_arms_only_once_a_target_is_picked_and_clr_clears(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     g.update(ALFA, 0.0, 120.0)
@@ -1434,6 +1459,7 @@ def test_page_group_knob_does_not_wrap(g):
     assert g.cursor.group == len(list(PAGE_GROUPS)) - 1     # clamped at the end
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_page_knob_does_not_wrap(g):
     g.handle_event(Event(mode=Mode.FMS1, inner=-1))
     assert g.cursor.page == 0
@@ -1558,6 +1584,7 @@ def test_cdi_alarms_fixed_scale_caps_the_auto_value(g):
     assert ns.cdi_scale_nm == pytest.approx(1.0)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_cdi_alarms_cycles_through_auto_and_fixed_choices(g):
     assert g.cdi_alarm_max_nm is None                     # Auto by default
     g.cursor.group = list(PAGE_GROUPS).index("AUX")
@@ -1634,6 +1661,7 @@ def test_cancel_direct_to_resumes_on_the_closest_leg(g):
 # --------------------------------------------------------------------------- #
 # CLR-when-idle -> Default NAV, and message peek -- FINDINGS F7 / F8
 # --------------------------------------------------------------------------- #
+@pytest.mark.usefixtures("plain_unit")
 def test_clr_when_idle_jumps_to_default_nav(g):
     g.handle_event(Event(mode=Mode.FMS1, outer=1))          # move off NAV group
     assert g.cursor.group_name != "NAV"
@@ -1706,6 +1734,7 @@ def test_wx_station_idents_empty_with_no_plan_and_no_position(wx_db):
     assert g.wx_station_idents() == []
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_wx_sel_scrolls_with_outer_knob_and_clamps(wx_db):
     g = Gns530(wx_db)
     g.load_flight_plan(["KBOS", "MID1", "KJFK"])
@@ -1720,6 +1749,7 @@ def test_wx_sel_scrolls_with_outer_knob_and_clamps(wx_db):
     assert g.wx_sel == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_wx_sel_resets_when_cursor_re_enters_the_page(wx_db):
     g = Gns530(wx_db)
     g.load_flight_plan(["KBOS", "MID1", "KJFK"])
@@ -1740,6 +1770,7 @@ def _to_charts_page(g):
     g.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_chart_airport_sel_scrolls_with_outer_knob_and_clamps(wx_db):
     g = Gns530(wx_db)
     g.load_flight_plan(["KBOS", "MID1", "KJFK"])
@@ -1754,6 +1785,7 @@ def test_chart_airport_sel_scrolls_with_outer_knob_and_clamps(wx_db):
     assert g.chart_airport_sel == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_chart_sel_scrolls_with_inner_knob_unclamped(wx_db):
     """gpsnav doesn't know how many charts an airport has (that's datasrc.dtpp's
     job) so chart_sel is left unclamped here - render/main clamp it defensively."""
@@ -1767,6 +1799,7 @@ def test_chart_sel_scrolls_with_inner_knob_unclamped(wx_db):
     assert g.chart_sel == 103
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_chart_sel_resets_when_the_airport_selection_changes(wx_db):
     g = Gns530(wx_db)
     g.load_flight_plan(["KBOS", "MID1", "KJFK"])
@@ -1779,6 +1812,7 @@ def test_chart_sel_resets_when_the_airport_selection_changes(wx_db):
     assert g.chart_sel == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_chart_sel_resets_when_cursor_re_enters_the_page(wx_db):
     g = Gns530(wx_db)
     g.load_flight_plan(["KBOS", "MID1", "KJFK"])
@@ -1791,6 +1825,7 @@ def test_chart_sel_resets_when_cursor_re_enters_the_page(wx_db):
     assert g.chart_airport_sel == 0 and g.chart_sel == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_ent_on_the_charts_page_does_not_raise_gpsnav_has_no_io():
     """_page_ent has no branch for Charts on purpose - the real fetch+open
     action is intercepted in main.route_event, not gpsnav.py."""
@@ -2041,6 +2076,7 @@ def test_dct_on_the_first_waypoint_row_is_a_plain_direct_to(g):
     assert g._dto_dialog is None and g._leg_confirm is None
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_mnu_activate_leg_option_on_a_highlighted_fpl_waypoint(g):
     """Pilot's Guide sec.4 (manual p.55): highlight the destination waypoint, press
     MENU, select "Activate Leg?", ENT, then ENT again on the confirmation window."""
@@ -2448,6 +2484,7 @@ def test_airport_frequency_page_lists_com_then_ils_and_tunes_each_radio(fdb):
     assert g.wpt_field == 0
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_vor_page_frequency_field_tunes_vloc_and_ent_on_the_identifier_stays_direct_to(db):
     g = Gns530(db)
     _on_page(g, "WPT", "VOR")

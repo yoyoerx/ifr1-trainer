@@ -313,6 +313,7 @@ def test_drawing_with_the_mouse_over_each_control(rig):
     assert pygame.image.tobytes(s, "RGB") == before
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeypatch):
     from gns530 import Gns530
     from gpsnav import PAGE_GROUPS

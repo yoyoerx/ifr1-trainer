@@ -232,6 +232,7 @@ def test_draw_wpt_and_nrst_pages(db):
     Renderer(surf).draw(sc)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_remove_waypoint_confirmation_page(db):
     from ifr1 import Event, Mode
     from gns530 import PAGE_GROUPS
@@ -248,6 +249,7 @@ def test_draw_remove_waypoint_confirmation_page(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_remove_approach_confirmation_and_restart_approach_pages(db):
     from ifr1 import Event, Mode
     from navdata.model import LegType, Procedure, ProcedureLeg
@@ -330,6 +332,7 @@ def test_draw_ground_status_banner(db):
     Renderer(surf).draw(sc3)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_flight_plan_page(db):
     sc = _scene(db)
     sc.gns.cursor.group = list(__import__("render").PAGE_GROUPS).index("NAV") \
@@ -386,6 +389,7 @@ def test_map_draws_every_new_nearby_symbol_kind_without_error(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_flight_plan_page_scrolls_to_keep_the_cursor_visible(db, monkeypatch):
     """Reported directly: a long flight plan (KBOS PVD KJFK plus the KJFK
     I22R approach's legs) never showed its later waypoints on the Flight
@@ -440,6 +444,7 @@ def test_draw_map_page_inside_the_screen(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_aux_pages(db):
     from gns530 import PAGE_GROUPS
     sc = _scene(db)
@@ -451,6 +456,7 @@ def test_draw_aux_pages(db):
         assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_aux_weather_page_with_no_cached_data(db):
     from gns530 import PAGE_GROUPS
     d = NavDatabase(source="test")
@@ -469,6 +475,7 @@ def test_draw_aux_weather_page_with_no_cached_data(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_aux_weather_page_shows_a_cached_metar_and_taf(db, tmp_path, monkeypatch):
     from gns530 import PAGE_GROUPS
     from datasrc import wx
@@ -533,6 +540,7 @@ def test_wrap_splits_long_text_to_fit_the_given_width():
         assert r.f_sm.size(line)[0] <= 150 or " " not in line
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_aux_charts_page_with_no_cached_index(db):
     from gns530 import PAGE_GROUPS
     d = NavDatabase(source="test")
@@ -548,6 +556,7 @@ def test_draw_aux_charts_page_with_no_cached_index(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_aux_charts_page_lists_a_cached_index(db, tmp_path, monkeypatch):
     from gns530 import PAGE_GROUPS
     from datasrc import dtpp
@@ -686,6 +695,7 @@ def test_open_selected_chart_opens_the_selected_pdf(db, monkeypatch):
     assert any("OPENED" in m for m in w.gns.peek_messages())
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_vnav_page(db):
     from gns530 import PAGE_GROUPS
     sc = _scene(db)
@@ -700,6 +710,7 @@ def test_draw_vnav_page(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_draw_flight_plan_catalog_page_and_mnu_popup(db):
     from ifr1 import Event, Mode
     from gns530 import PAGE_GROUPS
@@ -997,6 +1008,7 @@ def test_on_key_c_does_not_cancel_direct_to(db):
     assert w.gns.dto is not None                     # unaffected by a bare CLR
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_menu_cancel_direct_to_nav_resumes_the_closest_leg(db):
     """F73: DCT > MENU > "Cancel Direct-To NAV?" > ENT is the Pilot's Guide's
     documented way to cancel an active Direct-To (sec.3 p.47-48) - it drops
@@ -1022,6 +1034,7 @@ def test_menu_cancel_direct_to_nav_resumes_the_closest_leg(db):
     assert w.gns.fpl.to_wp.ident == "BRAVO"            # resumed the nearest leg
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_menu_on_dto_page_clr_backs_out_without_cancelling(db):
     """CLR (or a second MNU) on the Direct-to Options menu backs out to the
     Select Direct-to Waypoint Page without cancelling anything."""
@@ -1069,6 +1082,7 @@ def test_on_key_enter_tunes_a_listed_frequency(db, enter):
     assert w.gns.pop_tune_requests() == [("VLOC", 113.0, "VOR")]
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
     w = _bare_world(db)
     ui = {}
@@ -1088,6 +1102,7 @@ def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
     assert g.cursor.page_name == "Flight Plan"
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeypatch):
     w = _bare_world(db)
     ui = {}
@@ -1104,6 +1119,7 @@ def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeyp
     assert done == [False] and w.gns._restart_confirm is None and opened == [w.gns]
 
 
+@pytest.mark.usefixtures("plain_unit")
 @pytest.mark.parametrize("window", ["direct-to", "proc"])
 def test_ifr1_ent_in_a_window_over_the_charts_page_does_not_open_a_chart(db, monkeypatch, window):
     """F83: ENT belongs to the window; only with none open does it open the plate."""
@@ -1140,6 +1156,7 @@ def test_on_key_f_and_w_swap_standby_and_active(db, key, shift, radio):
         assert (rx.active_mhz, rx.standby_mhz) == ((standby, active) if name == radio else (active, standby))
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
     second = gns530_mod.Gns530(db)
     w = _bare_world(db, gns2=second)
@@ -1537,6 +1554,7 @@ def test_fms_obs_bezel_key_arms_a_hold_exit_instead_of_obs(db):
     assert not w.gns.obs_active                          # ...not OBS mode
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_route_event_fms_proc_key_opens_and_owns_the_selector(db):
     from ifr1 import Event, Mode
     from navdata.model import Airport, Procedure, ProcedureLeg, LegType
@@ -2438,6 +2456,7 @@ def test_nav1_crs_knob_leaves_gps_alone_outside_gps_obs_mode(db):
     assert w.gns.obs_course == pytest.approx(100.0)
 
 
+@pytest.mark.usefixtures("plain_unit")
 def test_gps_obs_readouts_agree_in_magnetic(db):
     """The GNS screen's "OBS ###" and the bezel hint under it must show the
     same (magnetic) number - the bezel used to print the raw true course."""

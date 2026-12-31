@@ -19,7 +19,7 @@ import pygame
 from gns430_font import FONTS
 from gpsnav import airport_frequencies
 from gns430_map import MapPages
-from guide_pages import AUX_ITEMS, FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
+from guide_pages import FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
 from navmath import arc_points, great_circle_nm, initial_bearing, norm360, reciprocal
 
 W, H = 240, 128
@@ -109,7 +109,25 @@ def lat_lon(p) -> tuple[str, str]:
 
 
 class Screen430(MapPages):
+    # what differs in a screen of another size (gns530_screen.py)
+    SIZE = (W, H)
+    fonts = FONTS                       # by use: S labels, E map text, B page text, C big values
+    PANE, MID, FOOT = 55, 147, 119      # the page: its left edge, its middle, the line under it
+    TOP = 0                             # the y of a title
+    ROW_H = {"B": 12, "C": 14, "S": 9}  # a highlighted row of each font
+    # windows: title y, its underline y, first row y, row pitch, most rows of a page menu
+    LIST = (8, 17, 23, 14, 6)
+    OVERZOOM = OVERZOOM_NM
+    RANGE_CENTRED = False               # the map range is centred on its place, not begun there
+    KEEPS_GROUP = False                 # the bottom line stays that of the page under a Direct-to or message window
+    TAB = "  "                          # between the columns of a list; a tab is a fixed column
+    INSET = 1                           # of the pointer's figures at the top of the map
+    # the TERRAIN page: the airplane and the ring's radius, 360 and 120 degree view; the range's place in both
+    TERRAIN = ((147, 60, 57), (147, 113, 106), (87, 95), (57, 109))
+    LETTERS = "B"                       # the font of N, E, S and W on a compass
+
     def __init__(self):
+        W, H = self.SIZE
         self.s = pygame.Surface((W, H))
         self._glyphs: dict = {}
         self._near: tuple | None = None
@@ -134,9 +152,12 @@ class Screen430(MapPages):
         return img
 
     def width(self, font: str, text: str) -> int:
-        _, space, glyphs = FONTS[font]
+        _, space, glyphs = self.fonts[font]
         w = 0
         for c in text:
+            if c == "\t":
+                w = 51
+                continue
             g = glyphs.get(c)
             w += space if g is None else g[0] + max(map(len, g[2].split("/"))) + g[1] + 1
         return max(0, w - 1)
@@ -144,21 +165,21 @@ class Screen430(MapPages):
     def text(self, font: str, text: str, x: int, y: int, color=GREEN, align: str = "l", grey: bool = False) -> int:
         """Draw ``text``; returns the x after it. ``align``: l, c or r of ``x``. ``grey``: a disabled option."""
         text = str(text)
-        _, space, glyphs = FONTS[font]
-        if any(c not in glyphs and c != " " for c in text):
-            text = "".join(c if c in glyphs or c == " " else (c.upper() if c.upper() in glyphs else " ") for c in text)
+        _, space, glyphs = self.fonts[font]
+        if any(c not in glyphs and c not in " \t" for c in text):
+            text = "".join(c if c in glyphs or c in " \t" else (c.upper() if c.upper() in glyphs else " ") for c in text)
         x = int(x) - {"l": 0, "c": self.width(font, text) // 2, "r": self.width(font, text) - 1}[align]
         x0 = x
         for c in text:
             g = glyphs.get(c)
             if g is None:
-                x += space
+                x = x0 + 51 if c == "\t" else x + space
                 continue
             img = self._bitmap(g[2], color)
             self.s.blit(img, (x + g[0], y))
             x += g[0] + img.get_width() + g[1] + 1
         if grey:
-            r = pygame.Rect(x0, y, x - x0, FONTS[font][0]).clip(self.s.get_rect())
+            r = pygame.Rect(x0, y, x - x0, self.fonts[font][0]).clip(self.s.get_rect())
             for yy in range(r.top, r.bottom):
                 for xx in range(r.left + (yy + r.left) % 2, r.right, 2):
                     self.s.set_at((xx, yy), BLACK if font != "B" or color == GREEN else BLUE)
@@ -188,13 +209,13 @@ class Screen430(MapPages):
         self.text("S", text, x, y, color, align)
 
     def title(self, text: str, y: int = 0) -> None:
-        self.text("S", text, 148, y, WHITE, "c")
+        self.text("S", text, self.MID + 1, y + self.TOP, WHITE, "c")
 
     def field(self, font: str, text: str, x: int, y: int, *, on: bool = False, width: int = 0) -> None:
         """Green text, or with the cursor on it a flashing green block with black text."""
         if on and self.blink:
             w = width or self.width(font, text) + 3
-            pygame.draw.rect(self.s, GREEN, (x - 2, y - 1, w + 1, 14 if font == "C" else 12))
+            pygame.draw.rect(self.s, GREEN, (x - 2, y - 1, w + 1, self.ROW_H[font]))
             self.text(font, text, x, y, BLACK)
         else:
             self.text(font, text, x, y)
@@ -205,14 +226,15 @@ class Screen430(MapPages):
         if not buf.ident():
             if on and self.blink:
                 pygame.draw.rect(self.s, GREEN, (x - 1, y - 1, cells * 8 + 1, 11))
+            low = y + self.ROW_H["B"] - 1
             for i in range(cells):
-                pygame.draw.line(self.s, GREEN, (x + i * 8, y + 11), (x + i * 8 + 6, y + 11))
+                pygame.draw.line(self.s, GREEN, (x + i * 8, low), (x + i * 8 + 6, low))
             return
         for i, c in enumerate("".join(buf.chars).rstrip().ljust(min(cells, buf.cursor + 1))):
             hot = on and i == buf.cursor and self.blink
             w = self.width(font, c) if c != " " else 6
             if hot:
-                pygame.draw.rect(self.s, GREEN, (x - 1, y - 1, w + 2, 14 if font == "C" else 12))
+                pygame.draw.rect(self.s, GREEN, (x - 1, y - 1, w + 2, self.ROW_H[font]))
             if c != " ":
                 self.text(font, c, x, y, BLACK if hot else GREEN)
             x += w + 1
@@ -236,7 +258,7 @@ class Screen430(MapPages):
         s = self.s
         if dim:
             clip = s.get_clip()
-            s.set_clip((55, 0, W - 55, 119))
+            s.set_clip((self.PANE, 0, self.SIZE[0] - self.PANE, self.FOOT))
             s.blit(self._dither, (0, 0))
             s.set_clip(clip)
         pygame.draw.rect(s, BLUE, (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
@@ -253,28 +275,34 @@ class Screen430(MapPages):
                     s.set_at((x1 - i, y), BLACK)
         pygame.draw.rect(s, WHITE, (x0, y0, x1 - x0 + 1, y1 - y0 + 1), 1)
         if title:
-            self.label(title, x0 + 9 if left else (x0 + x1) // 2, y0 + 8, CYAN, "l" if left else "c")
-            pygame.draw.line(s, BLACK, (x0 + 8, y0 + 17), (x1 - 8, y0 + 17))
-            pygame.draw.line(s, CYAN, (x0 + 8, y0 + 18), (x1 - 8, y0 + 18))
+            self.label(title, x0 + 9 if left else (x0 + x1) // 2, y0 + self.LIST[0], CYAN, "l" if left else "c")
+            self._rule(x0, x1, y0 + self.LIST[1])
+
+    def _rule(self, x0: int, x1: int, y: int) -> None:
+        """The engraved line across a window."""
+        pygame.draw.line(self.s, BLACK, (x0 + 8, y), (x1 - 8, y))
+        pygame.draw.line(self.s, CYAN, (x0 + 8, y + 1), (x1 - 8, y + 1))
 
     def menu(self, title: str, options, sel: int, *, disabled=frozenset(), x1: int | None = None, y0: int | None = None,
-             rows: int = 6, tags=None) -> None:
+             rows: int = 0, tags=None) -> None:
         """A list window: a page menu in the middle, or (``x1``, ``y0`` given) a field's own list."""
         options = list(options)
         tags = tags or {}
-        shown = min(rows, len(options)) or 1
+        _, _, first, pitch, most = self.LIST
+        high, mid, low = self.ROW_H["B"], self.FOOT // 2, self.FOOT - 1
+        shown = min(rows or most, len(options)) or 1
         more = len(options) > shown
         w = max([self.width("B", o) + tags.get(i, 0) for i, o in enumerate(options)] + [self.width("S", title)]) + 18
         w = max(w + (8 if more else 0), 56)
-        h = 23 + 14 * shown + 7
-        x0 = max(56, 147 - w // 2) if x1 is None else max(56, x1 - w)
-        y0 = max(1, min(60 - h // 2, 118 - h)) if y0 is None else max(1, min(y0, 118 - h))
+        h = first + pitch * shown + 7
+        x0 = max(self.PANE + 1, self.MID - w // 2) if x1 is None else max(self.PANE + 1, x1 - w)
+        y0 = max(1, min(mid + 1 - h // 2, low - h)) if y0 is None else max(1, min(y0, low - h))
         self.window(x0, y0, x0 + w, y0 + h, title, dim=x1 is None, left=x1 is not None)
         top = max(0, min(sel - shown + 1 if sel >= shown else 0, len(options) - shown))
         for i in range(top, min(len(options), top + shown)):
-            y = y0 + 23 + 14 * (i - top)
+            y = y0 + first + pitch * (i - top)
             if i == sel and i not in disabled:
-                pygame.draw.rect(self.s, WHITE, (x0 + 8, y - 1, w - 16 - (6 if more else 0), 12))
+                pygame.draw.rect(self.s, WHITE, (x0 + 8, y - 1, w - 16 - (6 if more else 0), high))
                 self.text("B", options[i], x0 + 9, y, BLUE)
             else:
                 self.text("B", options[i], x0 + 9, y, CYAN if i in disabled else WHITE, grey=i in disabled)
@@ -283,22 +311,21 @@ class Screen430(MapPages):
             elif tags.get(i):
                 self.unit("gps", x0 + 11 + self.width("B", options[i]), y, BLUE if i == sel else WHITE)
         if more:
-            self.scrollbar(x0 + w - 10, y0 + 23, y0 + h - 8, top, shown, len(options))
+            self.scrollbar(x0 + w - 10, y0 + first, y0 + h - 8, top, shown, len(options))
 
     def question(self, title: str, lines, no: bool, *, y0: int = 26) -> None:
+        first, pitch, high, mid = self.LIST[2] - 1, self.LIST[3] - 1, self.ROW_H["B"], self.MID
         w = max([self.width("B", t) for t in lines] + [self.width("S", title), 70]) + 20
-        x0, y1 = 147 - w // 2, y0 + 45 + 13 * len(lines)
-        self.window(x0, y0, x0 + w, y1, title)
+        x0, y = mid - w // 2, y0 + first + 1 + pitch * len(lines)
+        self.window(x0, y0, x0 + w, y + 10 + high, title)
         for i, t in enumerate(lines):
-            self.text("B", t, 147, y0 + 22 + 13 * i, WHITE, "c")
-        y = y0 + 23 + 13 * len(lines)
-        pygame.draw.line(self.s, BLACK, (x0 + 8, y), (x0 + w - 8, y))
-        pygame.draw.line(self.s, CYAN, (x0 + 8, y + 1), (x0 + w - 8, y + 1))
+            self.text("B", t, mid, y0 + first + pitch * i, WHITE, "c")
+        self._rule(x0, x0 + w, y)
         yes_w, or_w, no_w = (self.width("B", t) for t in ("Yes?", " or ", "No?"))
-        x = 147 - (yes_w + or_w + no_w) // 2
+        x = mid - (yes_w + or_w + no_w) // 2
         for t, tw, hot in (("Yes?", yes_w, not no), (" or ", or_w, False), ("No?", no_w, no)):
             if hot:
-                pygame.draw.rect(self.s, WHITE, (x - 1, y + 4, tw + 2, 12))
+                pygame.draw.rect(self.s, WHITE, (x - 1, y + 4, tw + 2, high))
             self.text("B", t, x, y + 5, BLUE if hot else WHITE)
             x += tw
 
@@ -405,10 +432,10 @@ class Screen430(MapPages):
                 i for i, p in enumerate(names) if WPT_PROC_KIND.get(p) == dlg.kind))
             self._proc_page(sc, dlg.airport, dlg.kind, dlg)
         elif dto is not None:
-            self._bottom(sc, "DRCT", 1, 0)
+            self._bottom(sc, *((group, len(cur.pages[group]), cur.page) if self.KEEPS_GROUP else ("DRCT", 1, 0)))
             self._direct_to(sc, dto)
         elif sc.show_messages:
-            self._bottom(sc, "MSG", 1, 0)
+            self._bottom(sc, *((group, len(cur.pages[group]), cur.page) if self.KEEPS_GROUP else ("MSG", 1, 0)))
             self._messages(sc)
         elif g._airspace_info is not None:
             self._bottom(sc, group, len(cur.pages[group]), cur.page)
@@ -422,7 +449,7 @@ class Screen430(MapPages):
     def _page(self, sc, page: str) -> None:
         if page in WPT_PROC_KIND:
             self._proc_page(sc, sc.gns.wpt_entry.ident(), WPT_PROC_KIND[page], None)
-        elif page in AUX_ITEMS:
+        elif page in sc.gns.variant.aux_items:
             self._aux(sc, page)
         elif page.startswith("Nearest"):
             self._nearest(sc, page)
@@ -474,7 +501,7 @@ class Screen430(MapPages):
             self.box(151, 81, 205, 97)
             self.value(f"{c['dis']:.2f}", "nm", 178, 83, align="c", font="B")
         elif g.field_edit is not None and g.field_edit["type"] is not None:
-            self.menu("SELECT FIELD TYPE", [f"{a}  - {b}" for a, b in FIELD_TYPES], g.field_edit["type"])
+            self.menu("SELECT FIELD TYPE", [f"{a}{self.TAB}- {b}" for a, b in FIELD_TYPES], g.field_edit["type"])
 
     def _remove_window(self, g, rc: dict) -> None:
         kind, wps, no = rc["kind"], g.fpl.waypoints, bool(rc.get("no"))
@@ -643,7 +670,7 @@ class Screen430(MapPages):
             if v % 5 == 0:
                 pygame.draw.line(s, CYAN, (x, 21 if v % 10 == 0 else 23, ), (x, 26))
             if v % 90 == 0:
-                img = pygame.transform.scale(self._bitmap(FONTS["C"][2]["NESW"[v // 90 % 4]][2], GREEN), (12, 18))
+                img = pygame.transform.scale(self._bitmap(self.fonts["C"][2]["NESW"[v // 90 % 4]][2], GREEN), (12, 18))
                 s.blit(img, (x - 6, 4))
             elif v % 30 == 0:
                 self.text("S", f"{v % 360:03d}", x + 1, 8, GREEN, "c")
@@ -675,11 +702,11 @@ class Screen430(MapPages):
             self.value(self.mag(sc, initial_bearing(near[0].pos, own.pos)), "dm", 189, 103, font="B")
             self.value(f"{great_circle_nm(near[0].pos, own.pos):.1f}", "nm", 231, 103, font="B")
 
-    def _lat_lon(self, p, x: int, y: int) -> None:
+    def _lat_lon(self, p, x: int, y: int, step: int = 12) -> None:
         """Latitude over longitude, figures lined up as on the unit."""
         for i, t in enumerate(lat_lon(p)):
-            self.text("B", t[0], x, y + 12 * i)
-            self.text("B", t[1:].strip(), x + 71, y + 12 * i, GREEN, "r")
+            self.text("B", t[0], x, y + step * i)
+            self.text("B", t[1:].strip(), x + (71 if step == 12 else 80), y + step * i, GREEN, "r")
 
     def _satellites(self, sc) -> None:
         """The trainer has no GPS receiver: a slowly turning made-up constellation, always with a good fix."""
@@ -735,11 +762,11 @@ class Screen430(MapPages):
             if st.valid and d is not None:
                 self.text("B", f"{text} in {hms(st.time_to_tod_min)}" if d > 0 else "At VNAV profile", 64, 108, WHITE)
 
-    def _cursor_value(self, text: str, unit: str, x: int, y: int, on: bool) -> None:
-        w = self.width("B", text)
+    def _cursor_value(self, text: str, unit: str, x: int, y: int, on: bool, font: str = "B") -> None:
+        w = self.width(font, text)
         if on and self.blink:
-            pygame.draw.rect(self.s, GREEN, (x - 3 - w, y - 1, w + 9, 14))
-        self.value(text, unit, x, y, BLACK if on and self.blink else GREEN, font="B")
+            pygame.draw.rect(self.s, GREEN, (x - 3 - w, y - 1, w + 9, max(14, self.ROW_H[font])))
+        self.value(text, unit, x, y, BLACK if on and self.blink else GREEN, font=font)
 
     # -- map ------------------------------------------------------------------------
     def _map_page(self, sc) -> None:
@@ -773,12 +800,14 @@ class Screen430(MapPages):
             self.value(*self.data(sc, name), 213, y + 15, align="c")
 
     def _range(self, rng: float, x: int, y: int, suffix: str = "", *, land: bool = True) -> None:
-        if land and self.land and rng < OVERZOOM_NM * 0.999:
-            self.text("E", "overzoom" if rng >= NO_LAND_NM * 0.999 else "no map", x - 12, y + 8, WHITE)
+        if land and self.land and rng < self.OVERZOOM * 0.999:
+            self.text("E", "overzoom" if rng >= NO_LAND_NM * 0.999 else "no map", x - (18 if self.RANGE_CENTRED else 12), y + 8, WHITE)
         if rng < 0.4:
             text, unit = f"{rng * 6076.115:.0f}", "FT"
         else:
             text, unit = (f"{rng:.1f}" if rng < 9.9 else f"{rng:.0f}"), "NM"
+        if self.RANGE_CENTRED:
+            x -= self.width("S", text) // 2
         x = self.text("S", text, x, y, WHITE)
         self.unit(unit, x, y, WHITE)
         self.label(suffix, x + 8, y, WHITE)
@@ -786,11 +815,16 @@ class Screen430(MapPages):
     def _pointer(self, sc, g, pan: dict, proj, rect) -> None:
         s = self.s
         x, y = proj(pan["at"])
-        self.icon("pointer", x, y, WHITE)                # the panning arrow, tip at the point
         ent = g.map_pointer_entry()
+        aw = g.map_pointer_airspace() if ent is None and not g.map_measure else None
+        s.set_clip(rect)
+        for ring in aw.rings if aw is not None else ():  # the airspace that ENT would show, in a heavy line
+            pygame.draw.lines(s, GREEN, True, [proj(p) for p in ring], 2)
+        s.set_clip(None)
         name = ent.ident if ent is not None else self._land_under((x, y), rect) or "MAP CURSOR"
         if g.map_measure:                                # a dotted line from the first point (Figure 3-21)
             self._dashes(s, [proj(pan["from"]), (x, y)], YELLOW, 1, 2)
+        self.icon("pointer", x, y, WHITE)                # the panning arrow, tip at the point
         if g.map_measure and pan["from"] == sc.own.pos:
             pygame.draw.rect(s, BLACK, (x, y + 11, 13, 14))
             self.text("E", "ENT", x, y + 11, WHITE)
@@ -804,8 +838,8 @@ class Screen430(MapPages):
         pygame.draw.line(s, CYAN, (rect.x, 19), (rect.right - 1, 19))
         ref = pan["from"] if g.map_measure else sc.own.pos
         lat, lon = lat_lon(pan["at"])
-        self.text("E", name, 56, 1, GREEN)
-        x = self.text("E", f"{self.mag(sc, initial_bearing(ref, pan['at']))}°  {dis(great_circle_nm(ref, pan['at']))}", 56, 10)
+        self.text("E", name, rect.x + self.INSET, 1, GREEN)
+        x = self.text("E", f"{self.mag(sc, initial_bearing(ref, pan['at']))}°  {dis(great_circle_nm(ref, pan['at']))}", rect.x + self.INSET, 10)
         self.unit("NM", x + 1, 10, GREEN)
         self.text("E", lat, rect.right - 3, 1, GREEN, "r")
         self.text("E", lon, rect.right - 3, 10, GREEN, "r")
@@ -836,14 +870,17 @@ class Screen430(MapPages):
         return found
 
     def chart(self, sc, rect, centre, up: float, rng: float, *, level: int = 0, own: bool = False, legs=None,
-              nearby: bool = True):
+              nearby: bool = True, setting: float = 0.0, plain: bool = False, taken=((66, 103, 40, 9),)):
         """The map in ``rect``: ``rng`` nm from top to bottom around ``centre``, true direction ``up`` at the top.
-        ``legs`` (a list of plan waypoints) draws that procedure instead of the flight plan."""
+        ``legs`` (a list of plan waypoints) draws that procedure instead of the flight plan.
+        ``setting``: the range setting that decides what is shown, when that is not ``rng``; ``plain``: without roads and towns. ``taken``: places that must
+        stay free of names on the airplane's own map."""
+        scale, rng = rng, setting or rng
         s, g = self.s, sc.gns
         rect = pygame.Rect(rect)
         s.set_clip(rect)
-        self._land_layer(g, rect, centre, up, rng, level)
-        k = rect.h / max(rng, 1e-6)
+        self._land_layer(g, rect, centre, up, rng, level, scale, plain)
+        k = rect.h / max(scale, 1e-6)
         cx, cy = rect.center
 
         def proj(p):
@@ -867,7 +904,7 @@ class Screen430(MapPages):
                 pygame.draw.lines(s, MAGENTA if hot else WHITE, False, pts, 2)
         if g.dto is not None and legs is None:
             pygame.draw.line(s, MAGENTA, proj(g.dto.origin), proj(g.dto.target.pos), 2)
-        taken: list = [pygame.Rect(66, 103, 40, 9)] if own else []            # the range at the lower left
+        taken: list = [pygame.Rect(t) for t in taken] if own else []
         to = (sc.nav.to_ident if getattr(sc.nav, "valid", False) else "") if legs is None else ""
         marks = [*wps] + ([g.dto.target] if g.dto is not None and legs is None else [])
         names = set()
@@ -1189,17 +1226,7 @@ class Screen430(MapPages):
         on = dlg is None and g.cursor.cursor_on
         self._apt_header("APT", apt, g.wpt_entry if on else None)
         rect = pygame.Rect(57, 18, 120, 99)
-        names = sorted(p.ident for p in db.procs(ident, kind)) if apt is not None else []
-        name = (dlg.proc_ident if dlg is not None and dlg.step != "PROC" else (dlg.current if dlg else "")) or \
-            (names[0] if names else "")
-        trans = ""
-        if dlg is not None and dlg.step == "TRANS":
-            trans = dlg.current
-        elif dlg is not None and dlg.step != "PROC":
-            trans = dlg.transition or ""
-        elif name:
-            pr = db.procedure(ident, name)
-            trans = "VECTORS" if kind == "approach" else next(iter(pr.transition_names()), "")
+        name, trans = self._proc_choice(sc, ident, kind, dlg, apt)
         legs = self._proc_legs(g, ident, name, trans)
         if legs:
             self._fit_chart(sc, rect, [w.pos for w in legs], legs)
@@ -1244,6 +1271,23 @@ class Screen430(MapPages):
             self.question("NOT APPROVED FOR GPS", ["GPS guidance is for", "monitoring only.", "Load approach?"],
                           dlg.sel == 1, y0=16)
 
+    @staticmethod
+    def _proc_choice(sc, ident: str, kind: str, dlg, apt) -> tuple[str, str]:
+        """The procedure and transition the page shows: those under the cursor of ``dlg``'s windows, else the first."""
+        db = sc.db
+        names = sorted(p.ident for p in db.procs(ident, kind)) if apt is not None else []
+        name = (dlg.proc_ident if dlg is not None and dlg.step != "PROC" else (dlg.current if dlg else "")) or \
+            (names[0] if names else "")
+        trans = ""
+        if dlg is not None and dlg.step == "TRANS":
+            trans = dlg.current
+        elif dlg is not None and dlg.step != "PROC":
+            trans = dlg.transition or ""
+        elif name:
+            pr = db.procedure(ident, name)
+            trans = "VECTORS" if kind == "approach" else next(iter(pr.transition_names()), "")
+        return name, trans
+
     def _proc_legs(self, g, apt: str, name: str, trans: str) -> list:
         """The procedure as plan waypoints, for its picture (kept for the last one shown)."""
         key = (id(g.db), apt, name, trans)
@@ -1251,7 +1295,7 @@ class Screen430(MapPages):
             self._legs_key, self._legs = key, g.procedure_preview(apt, name, trans) if name else []
         return self._legs
 
-    def _fit_chart(self, sc, rect, points, legs, ranges=None) -> None:
+    def _fit_chart(self, sc, rect, points, legs, at=None) -> None:
         """A north-up map of ``points``, at the smallest range setting that shows them all."""
         lat, lon = [p.lat for p in points], [p.lon for p in points]
         centre = type(points[0])((min(lat) + max(lat)) / 2, (min(lon) + max(lon)) / 2)
@@ -1261,7 +1305,7 @@ class Screen430(MapPages):
             reach = max(reach, abs(d * math.cos(a)), abs(d * math.sin(a)) * rect.h / rect.w)
         rng = next((r for r in sc.gns.variant.map_ranges if r >= max(1.0, reach * 2.6)), 2000.0)
         self.chart(sc, rect, centre, 0.0, rng, legs=legs, nearby=False)
-        self._range(rng, rect.x + 14, rect.bottom - 14)
+        self._range(rng, *(at or (rect.x + 14, rect.bottom - 14)))
 
     # -- WPT group ----------------------------------------------------------------------------
     def _apt_header(self, tag: str, ent, buf, *, kind: str | None = None) -> None:
@@ -1356,8 +1400,8 @@ class Screen430(MapPages):
             out.append((a, b))
         return out
 
-    def _airport_diagram(self, sc, apt, pairs) -> None:
-        s, rect = self.s, pygame.Rect(58, 19, 104, 95)
+    def _airport_diagram(self, sc, apt, pairs, rect=pygame.Rect(58, 19, 104, 95), at=(69, 103)) -> None:
+        s = self.s
         pts = [r.threshold for p in pairs for r in p if r is not None]
         reach = max(great_circle_nm(apt.pos, p) for p in pts)
         rng = next((r for r in sc.gns.variant.map_ranges if r >= reach * 2.9), 5.0)
@@ -1376,7 +1420,7 @@ class Screen430(MapPages):
                     pygame.draw.rect(s, WHITE, (x - w // 2 - 1, y - 4, w + 3, 9))
                     self.text("E", r.number, x - w // 2 + 1, y - 3, BLACK)
         s.set_clip(None)
-        self._range(rng, 69, 103)
+        self._range(rng, *at)
 
     def _airport_freq(self, sc) -> None:
         g = sc.gns
@@ -1457,20 +1501,24 @@ class Screen430(MapPages):
         elif kind == "APT":
             self._nearest_airports(sc, hits, on)
         else:
-            for t, x in ((kind.upper() if kind != "User" else "WPT", 63), ("BRG", 118), ("DIS", 154),
-                         ("FREQ" if kind in ("VOR", "NDB") else "", 200)):
-                self.label(t, x, 11)
-            self.box(57, 19, 233, 115)
-            top = max(0, min(g.nrst_sel - 4, len(hits) - 5)) if on else 0
-            for k, e in enumerate(hits[top:top + 5]):
-                y, sel = 26 + 18 * k, on and top + k == g.nrst_sel
-                self.field("B", e.ident, 63, y, on=sel and g.nrst_col == 0)
-                self._entry_icon(e, 98, y + 6)
-                self._bearing(sc, e.pos, 137, 175, y)
-                f = f"{e.freq_mhz:.2f}" if kind == "VOR" else (f"{e.freq_khz:.1f}" if kind == "NDB" else "")
-                if f:
-                    self.field("B", f, 230 - self.width("B", f), y, on=sel and g.nrst_col == 1)
-            self.scrollbar(235, 26, 114, top, 5, len(hits))
+            self._nearest_list(sc, kind, hits, on)
+
+    def _nearest_list(self, sc, kind: str, hits, on: bool) -> None:
+        g = sc.gns
+        for t, x in ((kind.upper() if kind != "User" else "WPT", 63), ("BRG", 118), ("DIS", 154),
+                     ("FREQ" if kind in ("VOR", "NDB") else "", 200)):
+            self.label(t, x, 11)
+        self.box(57, 19, 233, 115)
+        top = max(0, min(g.nrst_sel - 4, len(hits) - 5)) if on else 0
+        for k, e in enumerate(hits[top:top + 5]):
+            y, sel = 26 + 18 * k, on and top + k == g.nrst_sel
+            self.field("B", e.ident, 63, y, on=sel and g.nrst_col == 0)
+            self._entry_icon(e, 98, y + 6)
+            self._bearing(sc, e.pos, 137, 175, y)
+            f = f"{e.freq_mhz:.2f}" if kind == "VOR" else (f"{e.freq_khz:.1f}" if kind == "NDB" else "")
+            if f:
+                self.field("B", f, 230 - self.width("B", f), y, on=sel and g.nrst_col == 1)
+        self.scrollbar(235, 26, 114, top, 5, len(hits))
 
     def _bearing(self, sc, p, bx: int, dx: int, y: int) -> None:
         self.value(self.mag(sc, initial_bearing(sc.own.pos, p)), "dm", bx, y, font="B")
@@ -1588,8 +1636,12 @@ class Screen430(MapPages):
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Units / Mag Var": self._units}[g.aux_open](sc)
-            return
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Units / Mag Var": self._units,
+             "Units / Position": self._units}[g.aux_open](sc)
+        else:
+            self._aux_list(g, page)
+
+    def _aux_list(self, g, page: str) -> None:
         self.title(page.upper())
         self.box(60, 11, 232, 114)
         items, on = g.aux_items(page), g.cursor.cursor_on
