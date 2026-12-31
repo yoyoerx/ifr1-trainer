@@ -560,7 +560,7 @@ def test_nav_audio_selection_volume_and_ident_tone():
 
 
 # --------------------------------------------------------------------------- #
-# the keyboard's frequency entry (F94)
+# the keyboard's frequency entry (F95)
 # --------------------------------------------------------------------------- #
 def _dial(which, digits):
     r = RadioStack()

@@ -55,7 +55,7 @@ __all__ = [
 
 CIFP_FILENAME = "FAACIFP18"
 # bump when the model / parser output shape changes so stale pickles are ignored
-_CACHE_SCHEMA = 11   # special-use airspace (F97) - stale pickles lack it
+_CACHE_SCHEMA = 11   # special-use airspace (F98) - stale pickles lack it
 
 
 def _cache_path(cdir: Path, cifp_path: Path, *, areas, comms: bool) -> Path:

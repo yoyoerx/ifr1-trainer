@@ -265,7 +265,7 @@ def test_cli_fetch_unknown_selector_is_an_error(tmp_path, monkeypatch, capsys):
 
 
 def test_an_alaska_airport_is_found_by_either_identifier():
-    """In 2613's list: apt_ident="ANC" icao_ident="PANC". Adding a K to ANC, or taking the P off, finds nothing (F96)."""
+    """In 2613's list: apt_ident="ANC" icao_ident="PANC". Adding a K to ANC, or taking the P off, finds nothing (F97)."""
     xml = SAMPLE_METAFILE.replace(b'apt_ident="BOS"', b'apt_ident="ANC" icao_ident="PANC"')
     records = dtpp.parse_metafile(xml)
     for ident in ("PANC", "ANC"):

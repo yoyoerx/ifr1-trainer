@@ -759,7 +759,7 @@ def test_fail_shows_with_a_nav_flag_or_gpss_with_no_course():
     assert gp.fail and {"NAV", "GPSS"} <= gp.flashing
 
 
-# -- alerts and the power-up test (F95) ------------------------------------------
+# -- alerts and the power-up test (F96) ------------------------------------------
 def test_the_ready_light_stops_flashing_and_the_alert_stops_after_five_seconds():
     ap = Autopilot()
     ap.press_hdg()

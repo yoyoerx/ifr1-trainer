@@ -201,7 +201,7 @@ SUA_KINDS = {"A": "ALERT", "C": "CAUTION", "D": "DANGER", "M": "MOA", "P": "PROH
 
 @dataclass(frozen=True, slots=True)
 class Airspace:
-    """One Class B/C/D or special-use airspace area (Pilot's Guide p.121 "Nearest Airspace Page"; F62, F97)."""
+    """One Class B/C/D or special-use airspace area (Pilot's Guide p.121 "Nearest Airspace Page"; F62, F98)."""
 
     ident: str
     name: str
@@ -471,7 +471,7 @@ class NavDatabase:
     airways: dict[str, Airway] = field(default_factory=dict)  # ident -> Airway
     centers: list[CenterSite] = field(default_factory=list)   # ARTCC RCAG sites (F62)
     fss: list[Fss] = field(default_factory=list)
-    airspaces: list[Airspace] = field(default_factory=list)   # Class B/C/D (F62) and special use (F97)
+    airspaces: list[Airspace] = field(default_factory=list)   # Class B/C/D (F62) and special use (F98)
     # (FAA airport id, "B"|"C"|"D") -> (controlling facility name, its frequencies) - F64
     airspace_controlling: dict[tuple[str, str], tuple[str, tuple[float, ...]]] = field(default_factory=dict)
     # GPS approach vertical data, keyed (airport, approach ident): the SBAS path point, and which

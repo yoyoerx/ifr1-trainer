@@ -1197,7 +1197,7 @@ class Renderer:
             placed.append(rr)
             self.surf.blit(img, rr)
 
-        # Class B/C/D airspace (F62) and special use (F97) - sectional-chart-like outline colors; own-position bounding-box prefilter
+        # Class B/C/D airspace (F62) and special use (F98) - sectional-chart-like outline colors; own-position bounding-box prefilter
         # so a nationwide airspace list costs nothing once off-screen.
         db = getattr(sc, "db", None)
         if db is not None and getattr(db, "airspaces", None):
