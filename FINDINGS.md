@@ -1994,6 +1994,14 @@ drawn with a heavy outline (sec. 3.4).
 CDI scales, sequencing and approach logic did not change. Guesses, since the guide does not give them: the VNAV key pressed again goes
 back, as the FPL key does, and the range steps of the Default NAV map. The 530W has the pages of the 530.
 
+### F93 - NAV1 changed between the two runway ends with no approach loaded
+
+Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27 tuned by hand): 111.90 changed between IHGR (27) and IUYK (09) eight
+times down one final. F75 and F89 need the approach to be loaded in the GNS; without one the choice was by beam alignment and distance,
+which cannot tell the two ends of a runway apart. In reality only one is on the air. Now it is the one the aircraft is inbound to (on
+its front-course side and flying toward the runway). Climbing out after a missed approach the receiver holds the one it has; once out of its beam
+it takes the one for the side of the airport it is on. A loaded approach still decides first.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
