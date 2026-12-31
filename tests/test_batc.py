@@ -334,7 +334,7 @@ def test_saved_flights_and_aircraft(db, tmp_path):
     app.post("/api/aircraft/save", AC)
     assert app.get("/api/aircraft", {})[-1]["id"] == "T"
     # saved before the planner had the fields: the type's figures; the user's own win
-    assert (app.get("/api/aircraft", {})[-1]["vy"], app.get("/api/aircraft", {})[-1]["vref"]) == (74, 65)
+    assert (app.get("/api/aircraft", {})[-1]["vy"], app.get("/api/aircraft", {})[-1]["vref"]) == (74, 66)
     assert app.post("/api/aircraft/save", AC | {"vy": 79, "vref": 70})[-1]["vy"] == 79
     assert app.get("/api/aircraft", {})[-1]["vref"] == 70
 

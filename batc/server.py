@@ -32,13 +32,14 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 DEFAULT_CONFIG = {"xplane": "E:/SteamLibrary/steamapps/common/X-Plane 12", "port": 8765}
 _FIELDS = ("id", "type", "name", "reg", "tas", "burn", "climb", "descent", "equip", "wake", "oew", "mtow", "tanks", "seats", "vy", "vref")
+# Vy and Vref, kt: PA28, C172 and SR22 at maximum weight from their handbooks, A333 from SKYbrary; BE58 and B738 are typical values.
 AIRCRAFT = [dict(zip(_FIELDS, row)) for row in (
-    ("PA28", "PA28", "Piper Cherokee 180", "N180PA", 119, 69, 600, 500, "SFG/C", "L", 1301, 2400, 300, 4, 74, 65),
+    ("PA28", "PA28", "Piper Cherokee 180", "N180PA", 119, 69, 600, 500, "SFG/C", "L", 1301, 2400, 300, 4, 74, 66),
     ("C172", "C172", "Cessna 172", "N172SP", 120, 55, 600, 500, "SG/C", "L", 1680, 2550, 318, 4, 74, 65),
-    ("SR22", "SR22", "Cirrus SR22", "N822SR", 170, 100, 1000, 700, "SBG/C", "L", 2250, 3600, 552, 4, 101, 80),
+    ("SR22", "SR22", "Cirrus SR22", "N822SR", 170, 100, 1000, 700, "SBG/C", "L", 2250, 3600, 552, 4, 108, 80),
     ("BE58", "BE58", "Beechcraft Baron 58", "N58BE", 190, 180, 1200, 800, "SG/C", "L", 3900, 5500, 996, 6, 105, 95),
     ("B738", "B738", "Boeing 737-800", "N738XP", 450, 5300, 2000, 1800, "SDE2E3FGHIRWXY/LB1", "M", 91300, 174200, 46000, 189, 165, 140),
-    ("A333", "A333", "Airbus A330-300", "N330XP", 470, 12500, 1700, 1800, "SDE2E3FGHIJ1RWXY/LB1D1", "H", 274000, 513600, 171000, 300, 165, 140),
+    ("A333", "A333", "Airbus A330-300", "N330XP", 470, 12500, 1700, 1800, "SDE2E3FGHIJ1RWXY/LB1D1", "H", 274000, 513600, 171000, 300, 175, 130),
 )]
 
 
