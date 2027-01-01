@@ -232,3 +232,22 @@ def test_cli_update_calls_fetch(tmp_path, monkeypatch, capsys):
 def test_cli_update_rejects_bad_cycle(tmp_path):
     with pytest.raises(ValueError):
         faa.main(["--data-dir", str(tmp_path), "update", "--cycle", "2699"])
+
+
+def test_obstacles_keep_the_tall_standing_ones(tmp_path):
+    head = ("OAS,VERIFIED STATUS,COUNTRY,STATE,CITY,LATDEC,LONDEC,DMSLAT,DMSLON,TYPE,QUANTITY,AGL,AMSL,LIGHTING,ACCURACY,"
+            "MARKING,FAA STUDY,ACTION,JDATE\n")
+    row = "24-{n},O,US,MD,TOWN,39.5,-77.5,,,TOWER ,1,{agl},{msl},{light}, 5D,M,X,{action},2014138 \n"
+    text = head + row.format(n=1, agl="00350", msl="00900", light="R", action="C") \
+        + row.format(n=2, agl="00150", msl="00700", light="R", action="C") \
+        + row.format(n=3, agl="00500", msl="01000", light="N", action="A") \
+        + row.format(n=4, agl="00900", msl="01400", light="R", action="D")
+    blob = _zip({"DOF.CSV": text.encode()})
+    m = faa.fetch(CYCLE, root=tmp_path, kinds=("obstacles",), get=lambda url: blob, get_text=_fake_get_text)
+    path = faa.cache_dir(tmp_path, CYCLE) / "obstacles.csv"
+    assert m.products["obstacles"].url == faa.OBSTACLE_URL
+
+    from terrain import Obstacles
+    from navmath import Point
+    found = sorted(Obstacles.load(path).near(Point(39.5, -77.5), 1.0), key=lambda o: o.agl_ft)
+    assert [(o.agl_ft, o.msl_ft, o.lighted) for o in found] == [(350, 900, True), (500, 1000, False)]

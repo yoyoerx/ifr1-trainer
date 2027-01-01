@@ -35,6 +35,7 @@ __all__ = [
     "cross_track_nm",
     "along_track_nm",
     "point_on_runway",
+    "runway_distance_nm",
     "radial_dme",
     "intersect_radials",
     "wind_triangle",
@@ -42,6 +43,7 @@ __all__ = [
     "turn_radius_nm",
     "standard_rate_turn_radius_nm",
     "turn_anticipation_nm",
+    "standard_rate_lead_nm",
     "hold_entry",
     "point_in_polygon",
     "distance_to_polygon_nm",
@@ -174,6 +176,14 @@ def point_on_runway(threshold: Point, bearing_deg: float, length_ft: float, widt
         return False
     xtk = cross_track_nm(threshold, far, pos)
     return abs(xtk) <= width_ft / 2.0 / 6076.115 + margin_nm
+
+
+def runway_distance_nm(threshold: Point, bearing_deg: float, length_ft: float, pos: Point) -> float:
+    """How far ``pos`` is from the nearest point of a runway's centreline (``bearing_deg`` true)."""
+    d = great_circle_nm(threshold, pos)
+    a = math.radians(initial_bearing(threshold, pos) - bearing_deg)
+    along, length = d * math.cos(a), length_ft / 6076.115
+    return math.hypot(d * math.sin(a), along - min(max(along, 0.0), length))
 
 
 # --------------------------------------------------------------------------- #
@@ -382,6 +392,15 @@ def turn_anticipation_nm(gs_kt: float, course_change_deg: float, bank_deg: float
     if change < 1e-6:
         return 0.0
     return turn_radius_nm(gs_kt, bank_deg) * math.tan(math.radians(change / 2.0))
+
+
+def standard_rate_lead_nm(gs_kt: float, course_change_deg: float, roll_dps_s: float = 1.0) -> float:
+    """The same for a standard-rate turn that is rolled into and out of, the turn
+    rate building at ``roll_dps_s`` (deg/s per second)."""
+    change = abs(norm180(course_change_deg))
+    half_roll_s = min(3.0 / roll_dps_s, math.sqrt(change / roll_dps_s)) / 2.0
+    return (standard_rate_turn_radius_nm(gs_kt) * math.tan(math.radians(change / 2.0))
+            + max(gs_kt, 0.0) / 3600.0 * half_roll_s)
 
 
 # --------------------------------------------------------------------------- #

@@ -111,6 +111,8 @@ def test_command_line_picks_the_430_unless_told_otherwise(tmp_path, monkeypatch)
     assert main_mod.parse_args(["--layout", "n7153w"]).unit == "430"
     assert main_mod.parse_args(["--layout", "n7153w", "--unit", "530"]).unit == "530"
     assert main_mod.parse_args(["--layout", "steam"]).unit == "530"
+    assert main_mod.parse_args(["--terrain"]).unit == "530"        # every unit can have it
+    assert main_mod.parse_args(["--terrain", "--unit", "530"]).unit == "530"
 
 
 def test_l_key_only_offers_the_panel_to_a_session_started_on_it():
@@ -236,3 +238,40 @@ def test_bundled_art_loads_and_carries_its_copyright():
     assert all(b"tEXtCopyright\0Copyright (c)" in (art / n).read_bytes()[:200] for n in names)
     p = pp.PhotoPanel(SIZE, _FONT_DIR, art_dirs=(art,))
     assert p.has_art and p._digits is not None and set(p._pivots) == set(pp.FACE_ORIGIN)
+
+
+@pytest.mark.parametrize("active, standby, line", [
+    (121.9, 121.7, "121.90 s121.70"), (121.925, 136.975, "121.92 s136.97"), (118.0, 121.5, "118.00 s121.50")])
+def test_sl40_shows_both_frequencies(active, standby, line):
+    assert pp.sl40_line(active, standby) == line
+    assert set(line) - {" "} <= set(pp._DOTS)
+
+
+def test_the_panels_unit_has_the_switch_tanks_message_once(db, monkeypatch):
+    """N7153W's 430 reminds of the tanks every 30 minutes; a pilot who deletes the message does not get it back."""
+    import unit_memory
+    seen = []
+
+    class Memory:
+        def __init__(self, path, units, cycle=""):
+            units[0].map_range_nm = 50.0
+            if seen:
+                units[0].set_schedule_store({"seeded": True, "messages": []})
+            seen.append(units[0])
+
+        def save(self):
+            raise SystemExit
+
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: db)
+    monkeypatch.setattr(unit_memory, "UnitMemory", Memory)
+    monkeypatch.setattr(main_mod, "_MEMORY_SAVE_S", 0.0)
+    args = ["--no-device", "--no-flight-log", "--plan", "ALFA BRAVO CHAR"]
+    for layout in ("n7153w", "n7153w"):
+        with pytest.raises(SystemExit):
+            main_mod.run(main_mod.parse_args(["--layout", layout, *args]))
+    pygame.init()
+    pygame.display.set_mode((1000, 640))
+    first, second = seen
+    assert [(r.text, r.type, r.time_s) for r in first.reminders if r.text] == [("SWITCH TANKS", "Periodic", 1800)]
+    assert first.reminders[0].remaining_s < 1800 and first.map_range_nm == 50.0
+    assert not any(r.text for r in second.reminders)

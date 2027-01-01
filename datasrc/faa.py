@@ -14,6 +14,8 @@ Products (see ARCHITECTURE.md sec. 5):
   and simplified into ``airspace.json`` (see ``datasrc.shp``). A large one-time
   download (~150 MB zipped); never fetched by default - opt in explicitly with
   ``--kinds cifp,nasr,artcc,airspace``.
+* **obstacles** -- the Digital Obstacle File, cut down to ``obstacles.csv`` for
+  the GNS 430's TERRAIN option (``terrain.py``): ``--kinds obstacles``.
 
 See FINDINGS.md F62 for what each of these does and does not cover.
 
@@ -34,6 +36,7 @@ are permitted.
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import hashlib
 import io
@@ -76,6 +79,11 @@ NASR_KEEP = {
 # live cycle: https://www.faa.gov/.../NASR_Subscription/{eff}/ links both by this exact pattern)
 AFF_URL = "https://nfdc.faa.gov/webContent/28DaySub/{eff}/AFF.zip"
 CLASS_AIRSPACE_URL = "https://nfdc.faa.gov/webContent/28DaySub/{eff}/class_airspace_shape_files.zip"
+
+
+# the Digital Obstacle File, made new every day; the only product here that is not tied to the 28-day cycle
+OBSTACLE_URL = "https://aeronav.faa.gov/Obst_Data/DAILY_DOF_CSV.ZIP"
+OBSTACLE_MIN_AGL_FT = 200.0         # what the unit's own obstacle database holds (Pilot's Guide sec. 11.4)
 
 
 class DataUnavailable(RuntimeError):
@@ -291,6 +299,31 @@ def _extract_airspace(blob: bytes, dest: Path) -> list[str]:
     return ["airspace.json"]
 
 
+def _extract_obstacles(blob: bytes, dest: Path) -> list[str]:
+    """``DAILY_DOF_CSV.ZIP`` -> ``obstacles.csv``: lat, lon, height above ground and sea level, lighted. Dismantled
+    obstacles and those under 200 ft are left out."""
+    archive = zipfile.ZipFile(io.BytesIO(blob))
+    name = next((n for n in archive.namelist() if n.upper().endswith(".CSV")), None)
+    if name is None:
+        return []
+    when = dt.date(*archive.getinfo(name).date_time[:3]).isoformat()
+    out = io.StringIO()
+    write = csv.writer(out, lineterminator="\n")
+    write.writerow(("lat", "lon", "agl_ft", "msl_ft", "lighted", when))
+    with archive.open(name) as raw:
+        for r in csv.DictReader(io.TextIOWrapper(raw, "utf-8", "replace")):
+            try:
+                agl, msl = float(r["AGL"]), float(r["AMSL"])
+                lat, lon = float(r["LATDEC"]), float(r["LONDEC"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if agl >= OBSTACLE_MIN_AGL_FT and r.get("ACTION") != "D":
+                write.writerow((f"{lat:.5f}", f"{lon:.5f}", f"{agl:.0f}", f"{msl:.0f}",
+                                int((r.get("LIGHTING") or "N").strip() not in ("N", "U", ""))))
+    (dest / "obstacles.csv").write_text(out.getvalue(), encoding="utf-8")
+    return ["obstacles.csv"]
+
+
 def fetch(
     cycle: Cycle,
     *,
@@ -333,6 +366,10 @@ def fetch(
             url = CLASS_AIRSPACE_URL.format(eff=cycle.effective.isoformat())
             _, blob = _download_zip([url], get=get)
             files = _extract_airspace(blob, dest)
+        elif kind == "obstacles":
+            url = OBSTACLE_URL
+            _, blob = _download_zip([url], get=get)
+            files = _extract_obstacles(blob, dest)
         else:
             raise ValueError(f"unknown product kind: {kind!r}")
 

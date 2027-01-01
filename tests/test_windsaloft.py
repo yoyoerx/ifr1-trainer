@@ -107,3 +107,10 @@ def test_parse_cli_rejects_a_malformed_entry():
 def test_parse_cli_rejects_empty_string():
     with pytest.raises(ValueError):
         parse_cli("   ")
+
+
+def test_one_level_can_be_changed_and_keeps_its_temperature():
+    p = WindsAloftProfile((WindLevel(3000, 280, 20, -5), WindLevel(9000, 300, 35, -15)))
+    q = p.with_level(9000, 310, 40)
+    assert q.wind_at(9000) == (310, 40) and q.temp_at(9000) == -15 and q.wind_at(3000) == (280, 20)
+    assert [w.alt_ft for w in p.with_level(6000, 290, 30).levels] == [3000, 6000, 9000]

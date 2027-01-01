@@ -55,7 +55,7 @@ __all__ = [
 
 CIFP_FILENAME = "FAACIFP18"
 # bump when the model / parser output shape changes so stale pickles are ignored
-_CACHE_SCHEMA = 8   # Airspace gained a `bbox` field (perf fix, F62 follow-up) - stale pickles lack it
+_CACHE_SCHEMA = 11   # special-use airspace (F98) - stale pickles lack it
 
 
 def _cache_path(cdir: Path, cifp_path: Path, *, areas, comms: bool) -> Path:
@@ -100,14 +100,14 @@ def _load_airspace(db: NavDatabase, cdir: Path) -> None:
 
     path = cdir / "airspace.json"
     if not path.exists():
-        db.notes.append("Class airspace data not cached - Nearest Airspace page and map overlay will be empty "
+        db.notes.append("Class B, C and D airspace not cached - the map and the Nearest Airspace page have special use only "
                         "(run: python -m datasrc.faa update --kinds airspace)")
         return
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except Exception:                                   # pragma: no cover - corrupt cache
         return
-    db.airspaces = [
+    db.airspaces += [
         Airspace(ident=r["ident"], name=r["name"], cls=r["class"], floor_ft=r["floor_ft"],
                  ceiling_ft=r["ceiling_ft"],
                  rings=tuple(tuple(Point(pt[1], pt[0]) for pt in ring) for ring in r["rings"]))
@@ -176,11 +176,12 @@ def load(
     db.expires = manifest.expires
 
     if comms:
-        from .nasr import merge_airspace_controlling, merge_comms, merge_fss, merge_runways
+        from .nasr import merge_airspace_controlling, merge_comms, merge_fss, merge_places, merge_runways
 
         comms_ok = False
         try:
             merge_runways(db, cdir)
+            merge_places(db, cdir)
             n = merge_comms(db, cdir)
             comms_ok = True
             if n:

@@ -75,7 +75,7 @@ Status: **OK** matches the text - **PARTIAL** right idea, wrong numbers or missi
 | P2 | Sec.3.1.5 p.3-8: VS holds the captured rate; knob **100 fpm/detent, +/-1600 fpm** from the captured value; **VS flashes** if it cannot hold for 15 s in a climb. | F54: VS engage captures the present rate (rounded to 100 fpm); knob 100 fpm/detent, +/-1600 fpm from the captured rate, 1600 absolute; VS flashes after 15 s of a climb that cannot be held (>200 fpm short - the POH gives no tolerance). | **OK** |
 | P3 | Sec.4.2 p.4-3: max **1600 fpm**, 0.6 g, 32,000 ft. | F54: 1600 fpm limit enforced (was 2000). | **OK** |
 | P4 | Sec.3.1.5: VS shows the captured vertical speed in fpm x100 in the display. | Shown via `vs_target`. | **OK** |
-| P5 | Sec.3.1.7 p.3-9: TRIM UP / TRIM DN annunciations after 3 s of servo loading, flash after 4 more s, audible tone. | F54: TRIM UP/DN appears after 3 s of held vertical rate and flashes 4 s later; the commanded rate stands in for servo loading and the audible tone is not modelled. | **PARTIAL** (visual only) |
+| P5 | Sec.3.1.7 p.3-9: TRIM UP / TRIM DN annunciations after 3 s of servo loading, flash after 4 more s, audible tone. | F54: TRIM UP/DN appears after 3 s of held vertical rate and flashes 4 s later; the commanded rate stands in for servo loading. F96, F113: with a tone. | **DONE** (how fast it beeps is a guess) |
 | P6 | Altitude preselect capture out of VS is not in this POH (it is the 55X-with-altitude-selector option). | `alt_preselect` capture modelled (documented as an installed option). | **N/A** |
 
 ## 4. Other
@@ -83,8 +83,8 @@ Status: **OK** matches the text - **PARTIAL** right idea, wrong numbers or missi
 | # | POH says | Trainer does | Status |
 |---|---|---|---|
 | O1 | Sec.3.1.6: **CWS** (control-wheel steering) holds turn rate and VS. | Not implemented - decided against (2026-09-21). | **SKIPPED** (by decision) |
-| O2 | Sec.3.7: disconnect by yoke switch/master/trim switch; RDY flashes 5 s with an audible alert. | F54: the single IFR-1 AP key = yoke AP DISC with a roll mode engaged (-> RDY flashing 5 s), master off from RDY, on from off. Audible alert not modelled. | **PARTIAL** (trainer mapping of one key onto two POH controls) |
-| O3 | Sec.2.1/2.2: power-up test annunciations, FAIL states. | Not implemented: the trainer always starts airborne, so there is no start-up sequence. Back burner. | **DEFERRED** |
+| O2 | Sec.3.7: disconnect by yoke switch/master/trim switch; RDY flashes 5 s with an audible alert. | F54: the single IFR-1 AP key = yoke AP DISC with a roll mode engaged (-> RDY flashing 5 s), master off from RDY, on from off. F96: with a tone. | **PARTIAL** (trainer mapping of one key onto two POH controls) |
+| O3 | Sec.2.1/2.2: power-up test annunciations, FAIL states. | F96: `--ap-test` runs the annunciation test at switch-on; off by default, as the trainer starts airborne. FAIL states are not simulated. | **PARTIAL** |
 | O4 | Sec.3.1.3: press NAV twice for GPSS, "only press it once" if NAV is already engaged. | First press NAV, second press GPSS, third press deletes it. The "deletes" step is not in **this** POH; an earlier docstring cites "sec.4.2.5" of a different edition. | **UNVERIFIED** (see below) |
 | O5 | Sec.3.6: yaw damper. | Not implemented - decided against (2026-09-21). | **SKIPPED** (by decision) |
 
@@ -106,6 +106,7 @@ Every item recommended here has been built (F49 to F57, F80) or decided against:
 | Knob ranges and flashes (P1-P3, R6, A6) | F53, F54, F57 |
 | GPS glideslope (A8) | F55, F56 |
 | Selectable intercept angle (R9), control-wheel steering (O1), yaw damper (O5) | Not wanted (2026-09-21) |
+| Alert tone (P5, O2) and power-up test (O3) | F96 |
 
-Still not modelled: audible alerts (P5, O2) and the power-up tests (O3). The manual gives bounds for the turn-in and
+Still not modelled: FAIL states (O3). The manual gives bounds for the turn-in and
 the timed stages, not formulas, so the curves inside those bounds are the trainer's own (F57).

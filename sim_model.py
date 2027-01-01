@@ -21,7 +21,18 @@ from windsaloft import WindsAloftProfile, isa_temp_c
 __all__ = ["Ownship", "SimModel", "tas_from_ias", "ias_from_tas", "density_ratio"]
 
 _STD_RATE_DEG_S = 3.0
-_MAX_BANK_DEG = 25.0
+_MAX_BANK_DEG = 30.0
+_ROLL_DPS_S = 1.0         # how fast the turn rate builds and dies: 3 s to standard rate, about 5 deg of bank a second
+_ROLL_OUT_GAIN = 1.0      # deg/s of turn per deg to go, over the last degree
+_ROLL_STEP_S = 0.1
+_PITCH_FPM_S = 200.0      # how fast the climb builds and dies: 2.5 s to 500 fpm, about 0.1 g and 1 deg of pitch a second
+_LEVEL_OFF_GAIN = 6.0     # fpm per ft to go
+# engine out, a Cherokee 180: 80 mph indicated is the handbook's best glide; the ratio is an estimate for its short wing
+GLIDE_IAS_KT = 69.5
+_GLIDE_RATIO = 9.0
+_GLIDE_BLEND_KT = 10.0    # the nose goes down over the last of the speed bled off on the way to the glide
+_KT_FPS = 6076.115 / 3600.0
+_G_FPS2 = 32.174
 _ACCEL_KT_S = 2.0
 _MAX_VS_FPM = 1000.0
 _MAX_INTERCEPT_DEG = 45.0
@@ -81,6 +92,14 @@ class Ownship:
     ias_kt: float = 0.0           # indicated airspeed (what the ASI shows)
 
 
+def _roll_out_rate(to_go_deg: float) -> float:
+    """The fastest turn (deg/s) that can still stop ``to_go_deg`` ahead: easing out over the last degree."""
+    knee = _ROLL_DPS_S / _ROLL_OUT_GAIN ** 2
+    if to_go_deg <= knee:
+        return to_go_deg * _ROLL_OUT_GAIN
+    return math.sqrt(2.0 * _ROLL_DPS_S * (to_go_deg - knee / 2.0))
+
+
 class SimModel:
     def __init__(
         self,
@@ -109,6 +128,7 @@ class SimModel:
         self.target_tas: float | None = None
         self.target_ias: float | None = None     # if set, target_tas tracks it vs altitude
         self.target_vs: float | None = None      # fpm; overrides target_altitude while set
+        self.target_turn_rate: float | None = None   # deg/s, + right; overrides target_heading while set
         self.bank = 0.0
         self._turn_rate = 0.0
         self.turn_rate_limit = _STD_RATE_DEG_S    # deg/s; the autopilot lowers it per mode (POH sec.4.1)
@@ -150,11 +170,16 @@ class SimModel:
     def command(self, *, heading: float | None = None, altitude: float | None = None,
                 tas: float | None = None, ias: float | None = None,
                 vs: float | None = None, clear_vs: bool = False,
-                turn_rate: float | None = None) -> None:
+                turn_rate: float | None = None, turn: float | None = None) -> None:
+        """``turn_rate`` limits how fast a heading is turned to; ``turn`` (deg/s, + right, 0 =
+        wings level) turns with no heading in mind, until a heading is commanded."""
+        if turn is not None:
+            self.target_turn_rate = float(turn)
         if turn_rate is not None:
             self.turn_rate_limit = max(0.1, float(turn_rate))
         if heading is not None:
             self.target_heading = norm360(heading)
+            self.target_turn_rate = None
         if altitude is not None:
             self.target_altitude = float(altitude)
         if tas is not None:                      # explicit TAS wins over the IAS hold
@@ -166,6 +191,24 @@ class SimModel:
             self.target_vs = float(vs)
         if clear_vs:
             self.target_vs = None
+
+    def set_turning(self, dps: float) -> None:
+        """Start from a turn already under way (taking over from X-Plane)."""
+        self._turn_rate = _clamp(float(dps), -2 * _STD_RATE_DEG_S, 2 * _STD_RATE_DEG_S)
+
+    def set_climbing(self, fpm: float) -> None:
+        """The same for a climb or descent already under way."""
+        self._vs_fpm = _clamp(float(fpm), -3000.0, 3000.0)
+
+    @property
+    def level_altitude(self) -> float:
+        """The altitude it levels at if the level-off starts now."""
+        return self.altitude + self._vs_fpm * abs(self._vs_fpm) / (120.0 * _PITCH_FPM_S)
+
+    @property
+    def level_heading(self) -> float:
+        """The heading it comes out on if the roll-out starts now."""
+        return norm360(self.heading + self._turn_rate * abs(self._turn_rate) / (2.0 * _ROLL_DPS_S))
 
     def follow_leg(self, nav) -> None:
         """Aim to intercept and hold the GPS active leg described by ``nav``
@@ -179,8 +222,22 @@ class SimModel:
         wind_from, wind_kt = self._wind_here()
         wind_hdg, _, _ = wind_triangle(self.tas, nav.dtk, wind_from, wind_kt)
         self.target_heading = norm360(wind_hdg + intercept)
+        self.target_turn_rate = None
 
     # -- integration ---------------------------------------------
+    engine_out = False
+
+    def stop_engine(self) -> None:
+        """Slow to the best glide speed in level flight, then glide; commanded altitudes and speeds wait."""
+        if self.target_tas is None and self.target_ias is None:
+            self.target_tas = self.tas                 # what to go back to
+        self.engine_out = True
+
+    def start_engine(self) -> None:
+        """Level off from here and pick up the speed flown before."""
+        self.engine_out = False
+        self.command(altitude=self.level_altitude, clear_vs=True)
+
     def step(self, dt_s: float) -> Ownship:
         self._step_heading(dt_s)
         self._step_speed(dt_s)
@@ -211,55 +268,62 @@ class SimModel:
 
     # -- internals ----------------------------------------------
     def _step_heading(self, dt: float) -> None:
-        if self.target_heading is None:
-            self.bank = 0.0
-            self._turn_rate = 0.0
-            return
-        err = angle_diff(self.target_heading, self.heading)   # + = target is CW
-        max_step = self.turn_rate_limit * dt
-        step = _clamp(err, -max_step, max_step)
-        self.heading = norm360(self.heading + step)
-        rate = step / dt if dt else 0.0
-        self._turn_rate = rate
-        # bank for a rate-one-ish turn, capped
-        self.bank = _clamp(math.copysign(rate / _STD_RATE_DEG_S, rate) * _MAX_BANK_DEG,
+        """Roll into the turn, hold the rate, and start rolling out early enough to
+        stop on the target heading (or on the commanded rate, for a turn by rate)."""
+        n = max(1, math.ceil(dt / _ROLL_STEP_S - 1e-9))
+        h = dt / n
+        for _ in range(n if dt > 0 else 0):            # short steps, so a long dt cannot overshoot
+            err = None
+            if self.target_turn_rate is not None:
+                want = self.target_turn_rate
+            elif self.target_heading is None:
+                want = 0.0
+            else:
+                err = angle_diff(self.target_heading, self.heading)      # + = target is CW
+                want = math.copysign(min(self.turn_rate_limit, _roll_out_rate(abs(err))), err)
+            rate = self._turn_rate + _clamp(want - self._turn_rate, -_ROLL_DPS_S * h, _ROLL_DPS_S * h)
+            self.heading = norm360(self.heading + (self._turn_rate + rate) / 2.0 * h)
+            self._turn_rate = rate
+            if err is not None and abs(err) < 0.02 and abs(rate) < 0.05:
+                self.heading, self._turn_rate = self.target_heading, 0.0
+        # the bank that turns at this rate at this speed, without slipping
+        self.bank = _clamp(math.degrees(math.atan(math.radians(self._turn_rate) * self.tas * _KT_FPS / _G_FPS2)),
                            -_MAX_BANK_DEG, _MAX_BANK_DEG)
-        if abs(err) <= max_step:
-            self.heading = self.target_heading
-            self.bank = 0.0
-            self._turn_rate = 0.0
 
     def _step_speed(self, dt: float) -> None:
         # a held IAS set-point drives TAS as a function of the current altitude,
         # so a constant-IAS climb reads an increasing TAS / GS
         if self.target_ias is not None:
             self.target_tas = tas_from_ias(self.target_ias, self.altitude, self._oat_here())
-        if self.target_tas is None:
+        target = tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here()) if self.engine_out else self.target_tas
+        if target is None:
             return
-        d = _clamp(self.target_tas - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
+        d = _clamp(target - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
         self.tas = max(0.0, self.tas + d)
 
     def _step_altitude(self, dt: float) -> None:
-        self._vs_fpm = 0.0
-        # explicit vertical-speed hold (autopilot VS / GS mode) wins
-        if self.target_vs is not None:
-            self._vs_fpm = _clamp(self.target_vs, -3000.0, 3000.0)
-            self.altitude += self._vs_fpm * dt / 60.0
-            return
-        if self.target_altitude is None:
-            return
-        err_ft = self.target_altitude - self.altitude
-        if abs(err_ft) < 0.5:
-            self.altitude = self.target_altitude
-            self._vs_fpm = 0.0
-            return
-        # ease in over the last ~1000 ft
-        vs = _clamp(err_ft * 6.0, -_MAX_VS_FPM, _MAX_VS_FPM)
-        self._vs_fpm = vs
-        self.altitude += vs * dt / 60.0
-        if (err_ft >= 0) != (self.target_altitude - self.altitude >= 0):
-            self.altitude = self.target_altitude
-            self._vs_fpm = 0.0
+        """Pitch into the climb or descent, hold it, and ease out of it onto the altitude."""
+        n = max(1, math.ceil(dt / _ROLL_STEP_S - 1e-9))
+        h = dt / n
+        for _ in range(n if dt > 0 else 0):
+            err = None
+            if self.engine_out:
+                fast = self.tas - tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here())
+                want = -self.tas * _KT_FPS * 60.0 / _GLIDE_RATIO * (1.0 - _clamp(fast / _GLIDE_BLEND_KT, 0.0, 1.0))
+            elif self.target_vs is not None:            # vertical-speed hold (autopilot VS / GS mode) wins
+                want = _clamp(self.target_vs, -3000.0, 3000.0)
+            elif self.target_altitude is None:
+                want = 0.0
+            else:
+                err = self.target_altitude - self.altitude
+                # eases out over the last 170 ft or so, and never faster than the pitch can take out
+                want = math.copysign(min(_MAX_VS_FPM, abs(err) * _LEVEL_OFF_GAIN,
+                                         math.sqrt(120.0 * _PITCH_FPM_S * abs(err))), err)
+            vs = self._vs_fpm + _clamp(want - self._vs_fpm, -_PITCH_FPM_S * h, _PITCH_FPM_S * h)
+            self.altitude += (self._vs_fpm + vs) / 2.0 * h / 60.0
+            self._vs_fpm = vs
+            if err is not None and abs(self.target_altitude - self.altitude) < 0.5 and abs(vs) < 20.0:
+                self.altitude, self._vs_fpm = self.target_altitude, 0.0
 
     def _wind_solve(self, heading: float) -> tuple[float, float]:
         """Ground track & speed for an air vector flown at ``heading``, using

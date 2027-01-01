@@ -1,18 +1,23 @@
-"""Read FAACIFP18 into X-Plane-shaped records (pure; no X-Plane files touched)."""
+"""Read FAACIFP18 into X-Plane-shaped records (pure; no X-Plane files touched).
+
+The row layouts are Laminar's: XP-NAV1200, XP-FIX1200, XP-MSA1150 and XP-MORA1150 (developer.x-plane.com, "Navdata in
+X-Plane 11 and 12")."""
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
 
 from navdata.arinc424 import opt_int, parse_latlon, parse_magvar
 from navdata.cifp import (
     _airway_point_from_line, _leg_from_line, _localizer_from_pi_line,
-    _ndb_from_line, _vhf_from_line, iter_lines,
+    _ndb_from_line, _path_point_from_line, _vhf_from_line, iter_lines,
 )
-from navmath import norm360
+from navmath import initial_bearing, norm360
 
-ENRT_FIX_CODE = 4606275     # opaque per-fix code X-Plane's files carry; reused per usage
-TERM_FIX_CODE = 4530263
+_FT_PER_M = 3.28084
+# MSA centre: CIFP section and subsection -> X-Plane's point type
+_MSA_TYPE = {"D ": 3, "DB": 2, "PN": 2, "PA": 1, "EA": 11, "PC": 11, "PG": 10}
 
 
 @dataclass
@@ -21,8 +26,8 @@ class NavRow:
     lat: float
     lon: float
     elev: int
-    freq: int
-    range_nm: int
+    freq: int               # an SBAS channel on the path points (14, 16)
+    range_nm: float         # ... and here the FPAP length offset in m (14) or the crossing height in ft (16)
     bearing: float
     ident: str
     area: str
@@ -72,11 +77,23 @@ class HoldRow:
 
 
 @dataclass
+class MsaRow:
+    type: int
+    ident: str
+    region: str
+    airport: str
+    north: str                                    # "M" or "T"
+    sectors: tuple[tuple[int, int, int], ...]     # bearing to the centre where it starts, hundreds of ft, nm
+
+
+@dataclass
 class Extracted:
     nav: list[NavRow] = field(default_factory=list)
     fix: list[FixRow] = field(default_factory=list)
     awy: list[AwyRow] = field(default_factory=list)
     hold: list[HoldRow] = field(default_factory=list)
+    msa: list[MsaRow] = field(default_factory=list)
+    mora: dict[tuple[int, int], list[int | None]] = field(default_factory=dict)   # (lat, lon) -> 30 values, 100 ft
     notes: list[str] = field(default_factory=list)
 
 
@@ -107,8 +124,54 @@ def vhf_rows(n) -> list[NavRow]:
     return rows
 
 
-def ils_rows(ln: str, apt_elev: dict[str, int]) -> list[NavRow]:
-    """LOC (4/5) and, when the record carries a glide slope, GS (6) rows from a P.I record."""
+def fix_code(ln: str) -> int:
+    """X-Plane's waypoint type: the three characters of ARINC 424 field 5.42 as a little-endian number."""
+    return int.from_bytes(ln[26:29].ljust(3).encode("ascii", "replace"), "little")
+
+
+def path_rows(ln: str, ln2: str) -> list[NavRow]:
+    """FPAP (14) and LTP (16) rows from the two records of an SBAS approach's path point."""
+    if ln2[46:49].strip() not in ("LPV", "LP") or not ln2[49:61].strip().isdigit():
+        return []
+    p = _path_point_from_line(ln)
+    fpap_elev, ltp_elev = (int(int(ln2[i:i + 6]) / 10.0 * _FT_PER_M) for i in (34, 40))
+    course, rwy = initial_bearing(p.ltp, p.fpap), p.runway.removeprefix("RW")
+    end = (p.approach, p.airport, ln[10:12].strip())
+    chan = int(ln2[49:61])
+    return [NavRow(14, p.fpap.lat, p.fpap.lon, fpap_elev, chan, float(ln[98:102].strip() or 0), course, *end, f"{rwy} {ln2[46:49].strip()}"),
+            NavRow(16, p.ltp.lat, p.ltp.lon, ltp_elev, chan, p.tch_ft, round(p.gpa_deg * 100) * 1000.0 + course, *end,
+                   f"{rwy} {p.ref_path_id}")]
+
+
+def msa_row(ln: str) -> MsaRow | None:
+    """A P.S record: up to seven sectors of begin, end, altitude and radius from column 43."""
+    typ = _MSA_TYPE.get(ln[20:22])
+    sectors = []
+    for i in range(42, 42 + 7 * 11, 11):
+        f = ln[i:i + 11]
+        if not f.isdigit():
+            break
+        sectors.append((int(f[:3]) % 360, int(f[6:9]), int(f[9:11])))
+    if typ is None or not sectors:
+        return None
+    return MsaRow(typ, ln[13:18].strip(), ln[18:20].strip(), ln[6:10].strip(), ln[119:120].strip() or "M", tuple(sectors))
+
+
+def localizer_elevations(path) -> dict[tuple[str, str], int]:
+    """(localizer ident without its I, runway) -> antenna elevation in ft, from the NASR file ``ILS_BASE.csv``."""
+    out = {}
+    with open(path, encoding="latin-1", newline="") as fh:
+        for r in csv.DictReader(fh):
+            try:
+                out[r["ILS_LOC_ID"].strip(), r["RWY_END_ID"].strip()] = round(float(r["SITE_ELEVATION"]))
+            except (KeyError, ValueError):
+                continue
+    return out
+
+
+def ils_rows(ln: str, apt_elev: dict[str, int], loc_elev: dict | None = None) -> list[NavRow]:
+    """LOC (4/5) and, when the record carries a glide slope, GS (6) rows from a P.I record. The localizer's elevation is
+    NASR's; without it, and for a glide slope without one of its own, the airport's."""
     loc = _localizer_from_pi_line(ln)
     if not loc.ident or loc.loc_bearing_deg is None:
         return []
@@ -116,7 +179,7 @@ def ils_rows(ln: str, apt_elev: dict[str, int]) -> list[NavRow]:
     true_brg = norm360(loc.loc_bearing_deg + var)
     apt = loc.airport_ident
     rwy = loc.runway_ident[2:] if loc.runway_ident.startswith("RW") else loc.runway_ident
-    elev = apt_elev.get(apt, 0)
+    elev = (loc_elev or {}).get((loc.ident[1:], rwy), apt_elev.get(apt, 0))
     f100 = round(loc.freq_mhz * 100)
     label = _CAT.get(loc.ils_category, "LOC")
     # X-Plane packs the rounded magnetic bearing into the LOC field as N*360 + true bearing
@@ -127,7 +190,8 @@ def ils_rows(ln: str, apt_elev: dict[str, int]) -> list[NavRow]:
     if gs_lat and gs_lon and ang.isdigit():
         gp = parse_latlon(gs_lat, gs_lon)
         # GS field: glide angle * 100000 + true bearing (3.00 deg -> 300000)
-        rows.append(NavRow(6, gp.lat, gp.lon, elev, f100, 18, int(ang) * 1000.0 + true_brg,
+        gs_elev = opt_int(ln[97:102])
+        rows.append(NavRow(6, gp.lat, gp.lon, apt_elev.get(apt, 0) if gs_elev is None else gs_elev, f100, 18, int(ang) * 1000.0 + true_brg,
                            loc.ident, apt, loc.region, f"{rwy} GS"))
     return rows
 
@@ -176,8 +240,11 @@ def hold_row(leg, area: str, vhf: set, ndb: set) -> HoldRow | None:
                    "L" if leg.turn == "L" else "R", lo, hi, leg.speed_kt or 0)
 
 
-def extract(source) -> Extracted:
-    """One pass over a CIFP file (path or iterable of lines)."""
+def extract(source, ils_base=None) -> Extracted:
+    """One pass over a CIFP file (path or iterable of lines). ``ils_base`` is NASR's ``ILS_BASE.csv``."""
+    loc_elev = localizer_elevations(ils_base) if ils_base is not None else {}
+    path_first: dict[str, str] = {}               # airport + approach -> its first record
+    msa_seen: set = set()
     lines = list(iter_lines(source))
     out = Extracted()
     apt_elev: dict[str, int] = {}
@@ -195,9 +262,11 @@ def extract(source) -> Extracted:
         sec, sub_de, sub_p = ln[4], ln[5], ln[12]
         try:
             if sec == "D" and sub_de == " ":
-                if ln[27:28] == "I":
-                    continue
                 n = _vhf_from_line(ln)
+                if ln[28:29] == "I" or ln[27:28] == "I":        # the DME of an ILS
+                    out.nav.append(NavRow(12, n.pos.lat, n.pos.lon, n.elev_ft or 0, round(n.freq_mhz * 100), 25, 0.0, n.ident,
+                                          ln[6:10].strip(), n.region, f"{n.name} DME-ILS"))
+                    continue
                 vhf_keys.add((n.ident, n.region))
                 out.nav += vhf_rows(n)
             elif sec == "D" and sub_de == "B":
@@ -206,7 +275,22 @@ def extract(source) -> Extracted:
                 out.nav.append(NavRow(2, n.pos.lat, n.pos.lon, 0, round(n.freq_khz), 25, 0.0,
                                       n.ident, "ENRT", n.region, f"{n.name} NDB"))
             elif sec == "P" and sub_p == "I":
-                out.nav += ils_rows(ln, apt_elev)
+                out.nav += ils_rows(ln, apt_elev, loc_elev)
+            elif sec == "P" and sub_p == "P":
+                if ln[24:27] == "001":
+                    path_first[ln[6:24]] = ln
+                elif ln[24:27] == "002" and ln[6:24] in path_first:
+                    out.nav += path_rows(path_first[ln[6:24]], ln)
+            elif sec == "P" and sub_p == "S":
+                m = msa_row(ln)
+                if m is not None and (m.type, m.ident, m.region, m.airport) not in msa_seen:
+                    msa_seen.add((m.type, m.ident, m.region, m.airport))
+                    out.msa.append(m)
+            elif sec == "A" and sub_de == "S":
+                lat = int(ln[14:16]) * (-1 if ln[13] == "S" else 1)
+                lon = int(ln[17:20]) * (-1 if ln[16] == "W" else 1)
+                out.mora[lat, lon] = [int(v) if v.isdigit() else None                 # UNK: not surveyed
+                                      for v in (ln[30 + 3 * i:33 + 3 * i] for i in range(30))]
             elif (sec == "E" and sub_de == "A") or (sec == "P" and sub_p == "C"):
                 ident = ln[13:18].strip()
                 area = "ENRT" if sec == "E" else ln[6:10].strip()
@@ -217,7 +301,7 @@ def extract(source) -> Extracted:
                 seen_fix.add(k)
                 pos = parse_latlon(ln[32:41], ln[41:51])
                 out.fix.append(FixRow(pos.lat, pos.lon, ident, area, region,
-                                      ENRT_FIX_CODE if sec == "E" else TERM_FIX_CODE, ident))
+                                      fix_code(ln), ident))
             elif sec == "E" and sub_de == "R":
                 ident, pt = _airway_point_from_line(ln)
                 awy_acc.setdefault((ident, ln[1:4]), []).append((pt, (ln[36:37], ln[37:38])))

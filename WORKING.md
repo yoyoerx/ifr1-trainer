@@ -5,7 +5,7 @@ each fix (F1 onward). Finished task lists are in `archive/`.
 
 `[ ]` open · `[x]` done · `[-]` decided against
 
-Last updated: 2026-12-30
+Last updated: 2027-01-01
 
 ## Status
 
@@ -20,37 +20,30 @@ into it.
 
 Built and tested by the test suite, but not yet confirmed in use:
 
-- [ ] `stack` and `n7153w`: a playtest round of their own
+- [ ] GNS 430: compare with the unit in the airplane: the land map, how far out each kind shows, and whether it has TERRAIN
+- [x] `n7153w`: flown by the user, 2026-12-31
+- [ ] `stack`: a playtest round of its own
 - [ ] `--xplane-drive`: a flight with X-Plane 12 itself
-- [ ] NAV Morse idents: listen on real speakers
+- [x] NAV Morse idents: EMI and LRP heard with the right code, 2026-12-31
 - [ ] `faa2xp`: in X-Plane, that the FAA procedures win (HADCI hold at 0G7 should read 7.4° and 3900 ft; the old data
       says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
-- [ ] Planner: Vy and Vref in the built-in aircraft are rough values, not checked against handbooks
+- [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
+      a real unit
+- [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
+- [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
 
 ## Known gaps
 
-**Keyboard**
-- [ ] No key dials a COM or NAV frequency, or sets the transponder
-
 **GNS**
-- [ ] The Position page shows the Default NAV page
-- [ ] Direct-To: no search by facility or city name, no course field
-- [ ] No on-screen editor for flight plan comments (`GpsNav.catalog_set_comment` exists)
-- [ ] No way to copy a plan between the two units with `--dual` (`GpsNav.crossfill` exists)
-
-**`stack`**
-- [ ] SETTINGS edits one wind for all altitudes, not a winds-aloft profile
-- [ ] No mouse wheel on the autopilot set points
+- [ ] SUSP at the missed approach point comes 0.3 nm early; the real unit waits until the point is crossed
+- [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
+- [ ] Several AUX items are greyed out, such as Fuel Planning and Checklists
 
 **Data**
-- [ ] Charts for Alaska and Hawaii airports are not matched
-- [ ] `faa2xp`: `earth_mora` and `earth_msa` are still 2406 data with a new header; localizer elevation is the airport's;
-      ILS DMEs, markers and LPV/GLS path points are kept from 2406
-- [ ] `faa2xp`: the fix type code in `earth_fix.dat` is a reused constant; its meaning is undocumented
+- [ ] `faa2xp`: marker beacons and GLS approaches are kept from 2406, and heliport MSAs are not converted
 
 **Autopilot** (see `docs/AUTOPILOT_POH_REVIEW.md`)
-- [ ] No audible alerts
-- [ ] No power-up tests: the trainer always starts airborne
+- [ ] FAIL states are not simulated
 - [-] Pilot-selectable intercept angle, control-wheel steering, yaw damper (decided 2026-09-21)
 
 ## Ideas
@@ -62,6 +55,46 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
+  `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
+- **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's
+  active frequency is further right, and its digits are smaller.
+- **2026-12-31** — F112: on `n7153w`, a tank run dry stops the engine and the airplane glides; switching tanks restarts it.
+- **2026-12-31** — F111: a GNS keeps its settings between runs, such as the map's text sizes and ranges.
+- **2026-12-31** — F110: the Scheduler page. On `n7153w` it has SWITCH TANKS every 30 minutes.
+- **2026-12-31** — F109: the `n7153w` fuel gauges run down, and a click on one switches to that tank. `--fuel-burn`.
+- **2026-12-31** — `n7153w`: the SL 40 (COM2) shows its frequencies as the real one does, in 16 dot-matrix characters on the left.
+- **2026-12-31** — F108: the 430 no longer crashes when Vectors-To-Final is activated.
+- **2026-12-31** — F107: climbs and descents ease in and out, by hand and on the autopilot.
+- **2026-12-31** — The open items of this file:
+  - F95: `Q` tunes the radios and transponder from the keyboard; the `stack` panel sets wind by altitude and takes the mouse wheel.
+  - F96: autopilot alert tone, and a power-up test with `--ap-test`.
+  - F97: charts for Alaska, Hawaii and the territories.
+  - F98: special-use airspace, Airspace Alarms page and wind vector.
+  - F99: user waypoints; they and the stored plans are kept between flights.
+  - F100, F101: stored flight plans have their own page, and `--dual` units can crossfill.
+  - F102: Direct-To by facility name or city.
+  - F103: Vectors-To-Final gives the final approach course on every unit.
+  - F104: the 530W's own pages, alerts and WAAS switch.
+  - F105: `faa2xp` converts ILS DMEs, path points, MSAs and grid MORAs.
+  - F106: planner speeds checked against handbooks.
+  - The plain GNS pages from before F85 and F92 are gone from the code.
+- **2026-12-31** — F94: turns roll in and out, bank matches speed, and flight-plan turns start early enough for it. `n7153w`: half
+  standard rate on the turn coordinator.
+- **2026-12-31** — `n7153w`: the true-airspeed knob's tooltip gives the pressure altitude to set, not the true altitude.
+- **2026-12-31** — F93: with no approach loaded, the receiver stays on the localizer of the runway end being flown.
+- **2026-12-31** — F92: the GNS 530 and 530W follow the 530 Pilot's Guide as the 430 does: screen at 320 x 234 pixels, pages,
+  menus, windows, land map, Map Setup, front panel. `--terrain` works on every unit.
+- **2026-12-31** — F91: terrain is solid everywhere in the US, and a landing beyond the first part of a runway no longer counts as a crash.
+- **2026-12-31** — TERRAIN keeps alerting in a dive or a fast low pass near an airport, and the flight log records its alerts.
+- **2026-12-31** — F90: airport frequency pages list ASOS and AWOS.
+- **2026-12-31** — F89: far out on an ILS, the receiver no longer locks onto the localizer of the opposite runway end.
+- **2026-12-31** — `n7153w`: a TAXI / TAKEOFF / LAND button for simulator software that can do these by itself.
+- **2026-12-31** — F88: the autopilot holds the altitude the altimeter shows, and the air pressure comes from the nearest cached METAR.
+- **2026-12-31** — F86, F87: the GNS 430 map shows lakes, rivers, borders, roads, railroads and towns, with the Map Setup window
+  and Auto Zoom. `--terrain` adds the unit's TERRAIN option.
+- **2026-12-30** — F85: the GNS 430 follows its own Pilot's Guide: screen at 240 x 128 pixels, page groups, menus, map
+  pointer, Direct-to page, procedure pages and front panel.
 - **2026-12-30** — The `n7153w` artwork is in the repository (`assets/panels/`), under its own copyright notice.
 - **2026-12-30** — `n7153w`: the heading indicator drifts, and its knob spins the card to reset it.
 - **2026-12-30** — `n7153w`: the wheel on the VSI sets the vertical speed, and the turn coordinator's L, R and airplane fly

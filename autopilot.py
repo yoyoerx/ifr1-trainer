@@ -147,6 +147,11 @@ _TRIM_ANNUNCIATE_S = 3.0
 _TRIM_FLASH_AFTER_S = 4.0
 _TRIM_LOAD_FPM = 200.0          # commanded rate that loads the pitch servo enough to need trim (trainer's proxy)
 _DISC_RDY_FLASH_S = 5.0
+# POH Table 2-1, step 5: all annunciations for 10 s, the software revision "briefly" between 10 and 20 s, then RDY
+# "within 3 minutes" (the turn coordinator's gyro has to come up to speed: 30 s is the trainer's choice).
+_TEST_ALL_S = 10.0
+_TEST_REVISION_S = (12.0, 16.0)
+_TEST_READY_S = 30.0
 
 # A pure proportional xtk->intercept loop settles at a nonzero steady-state
 # offset in any crosswind: the intercept angle has to equal the wind
@@ -227,6 +232,8 @@ class Autopilot:
     _trim_dir: int = 0
     trim_flash: bool = False
     _rdy_flash_t: float = 0.0
+    power_up_test: bool = False       # run the POH's test each time the master goes on (`--ap-test`)
+    _test_t: float | None = None      # seconds into that test
 
     # -- master (yoke AP/disconnect) --------------------------------
     def press_ap(self) -> None:
@@ -235,22 +242,48 @@ class Autopilot:
         is the master switch going off; from off it switches the unit on (RDY, p.2-3)."""
         if self.roll_engaged:
             self.disconnect()
-        elif self.engaged:
+        elif self.engaged or self._test_t is not None:
             self.disengage()
         else:
             self.engage()
 
     def disconnect(self) -> None:
-        """AP DISC: every mode drops; RDY flashes for 5 s (pre-flight test step 50). The POH's audible
-        tone is not modelled."""
+        """AP DISC: every mode drops; RDY flashes for 5 s and the alert sounds (pre-flight test step 50)."""
         self._release_roll()
         self._reset_coupler()
         self._rdy_flash_t = _DISC_RDY_FLASH_S
 
-    def engage(self) -> None:
+    def engage(self) -> bool:
+        """Master on. False while the power-up test runs: until RDY the autopilot will not operate."""
+        if not self.engaged and self.power_up_test:
+            self._test_t = 0.0 if self._test_t is None else self._test_t
+            return False
         self.engaged = True
         if self.lateral is Lat.OFF:
             self.lateral = Lat.RDY
+        return True
+
+    def tick(self, dt: float) -> None:
+        """What runs whether or not a mode is engaged: the flashing RDY and the power-up test."""
+        self._rdy_flash_t = max(0.0, self._rdy_flash_t - dt) if self.engaged else 0.0
+        if self._test_t is not None:
+            self._test_t += dt
+            if self._test_t >= _TEST_READY_S:
+                self._test_t, self.engaged, self.lateral = None, True, Lat.RDY
+
+    @property
+    def testing(self) -> str:
+        """The power-up test's display: "ALL" annunciations, the software "REVISION", or "BLANK"; "" when not testing."""
+        t = self._test_t
+        if t is None:
+            return ""
+        return "ALL" if t < _TEST_ALL_S else "REVISION" if _TEST_REVISION_S[0] <= t < _TEST_REVISION_S[1] else "BLANK"
+
+    @property
+    def alert(self) -> str:
+        """The audible alert: while RDY flashes after a disconnect (POH steps 50 and 60), and from TRIM UP / DN
+        appearing until it starts to flash (sec.3.1.7). "disconnect", "trim", or "" for silence."""
+        return "disconnect" if self._rdy_flash_t > 0.0 else "trim" if self.trim and not self.trim_flash else ""
 
     @property
     def roll_engaged(self) -> bool:
@@ -279,6 +312,7 @@ class Autopilot:
         self.trim = 0
         self._xtk_i = 0.0
         self._rdy_flash_t = 0.0
+        self._test_t = None
 
     # -- programmer buttons ---------------------------------------
     # NAV/APR/REV engage - and start actively intercepting - the moment
@@ -292,14 +326,16 @@ class Autopilot:
     # Pressing the button of the mode that is already engaged releases it (back to RDY). The POH
     # does not say what a repeat press does; this is the trainer's choice (see the review file).
     def press_hdg(self) -> None:
-        self.engage()
+        if not self.engage():
+            return
         if self.lateral is Lat.HDG:
             self._release_roll()
             return
         self.lateral, self.armed_lat, self.gpss = Lat.HDG, None, False
 
     def press_nav(self) -> None:
-        self.engage()
+        if not self.engage():
+            return
         if self.lateral is Lat.NAV:
             # POH sec.3.1.3: "Press the NAV mode selector switch twice to engage the [GPSS] mode,
             # unless the navigation mode is already engaged. In the latter event, only press the
@@ -315,7 +351,8 @@ class Autopilot:
         self._reset_coupler()
 
     def press_apr(self) -> None:
-        self.engage()
+        if not self.engage():
+            return
         if self.lateral is Lat.APR:
             # POH p.3-12: "The armed glideslope mode can be subsequently disabled by pressing the APR
             # mode selector switch. The GS annunciation will flash to acknowledge this. To then re-arm
@@ -348,7 +385,8 @@ class Autopilot:
             self._reset_coupler()
 
     def press_rev(self) -> None:
-        self.engage()
+        if not self.engage():
+            return
         if self.lateral is Lat.REV:
             self._release_roll()
             return
@@ -425,6 +463,8 @@ class Autopilot:
         A mode's LED lights when it is active *or* armed (the IFR-1 lamps are
         plain on/off, so armed and captured read the same).
         """
+        if self.testing == "ALL":
+            return 0x3F
         if not self.engaged:
             return 0
         lat = (self.lateral, self.armed_lat)
@@ -443,6 +483,8 @@ class Autopilot:
         return bits
 
     def mode_line(self) -> str:
+        if self.testing:
+            return "AP TEST"
         if not self.engaged:
             return "AP OFF"
         lat = self.lateral.value
@@ -473,7 +515,6 @@ class Autopilot:
         vloc_is_loc: bool = True,
         gs_angle_deg: float = 3.0,
     ) -> Commands:
-        self._rdy_flash_t = max(0.0, self._rdy_flash_t - dt) if self.engaged else 0.0
         self._own_vs = getattr(own, "vs_fpm", 0.0)
         self._gs_angle = gs_angle_deg
         if not self.roll_engaged:            # off, or RDY: nothing steers and no pitch mode can run

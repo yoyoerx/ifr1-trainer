@@ -23,26 +23,8 @@ whatever the OS already has for viewing PDFs -- reusing a real, full-featured
 viewer beats reimplementing pan/zoom/search, and doing this from any single
 box precludes a tablet with ForeFlight always being on hand.
 
-Airport idents here are the FAA LID the metafile uses (often the ICAO ident
-minus its leading "K" for the continental US, e.g. "LNS" for KLNS) --
-`charts_for_airport` tries both forms. Non-contiguous-US idents (PA../PH..
-etc.) are a known gap; the FAA LID/ICAO crosswalk `navdata/nasr.py` already
-has (`APT_BASE.csv`) isn't threaded through here yet.
-
-Nothing here runs in the trainer's render/physics loop -- fetches happen
-either from the CLI or from one pilot-initiated keypress (the AUX Charts
-page's ENT), off the main thread so a slow download can't stall the ~30 Hz
-loop. Network access goes through ``_http_get`` / ``_http_get_text`` so
-tests can stub it, same convention as ``datasrc/faa.py`` and ``datasrc/wx.py``.
-
-CLI::
-
-    python -m datasrc.dtpp update-index [--cycle 2609]
-    python -m datasrc.dtpp list KLNS
-    python -m datasrc.dtpp fetch KLNS 3          # chart #3 from `list`'s numbering
-    python -m datasrc.dtpp open KLNS 3           # fetch (if needed) + open it
-
-Public domain (US Government work): caching and redistribution are permitted.
+Airports go by their FAA identifier in the list ("LNS"), which also gives the ICAO one ("KLNS", "PANC");
+`charts_for_airport` takes either.
 """
 
 from __future__ import annotations
@@ -63,7 +45,7 @@ from .airac import Cycle, current_cycle, cycle_from_ident
 USER_AGENT = "octavi-ifr-trainer/0.1 (chart updater)"
 HTTP_TIMEOUT = 120
 DTPP_BASE = "https://aeronav.faa.gov/d-tpp/"
-_INDEX_SCHEMA = 1     # bump if ChartRecord's shape changes so stale pickles are ignored
+_INDEX_SCHEMA = 2     # bump if ChartRecord's shape changes so stale pickles are ignored (2: the ICAO identifier)
 
 
 class DataUnavailable(RuntimeError):
@@ -113,6 +95,7 @@ class ChartRecord:
     chart_name: str           # e.g. "ILS OR LOC RWY 08"
     useraction: str           # A/C/D since the prior cycle, or blank
     pdf_name: str
+    airport_icao: str = ""    # e.g. "KLNS", "PANC"; blank for a field that has none
 
 
 def parse_metafile(xml_bytes: bytes) -> list[ChartRecord]:
@@ -125,7 +108,7 @@ def parse_metafile(xml_bytes: bytes) -> list[ChartRecord]:
             volume = city.get("volume", "")
             city_name = (city.text or "").strip()
             for apt in city.findall("airport_name"):
-                apt_ident = apt.get("apt_ident", "")
+                apt_ident, icao = apt.get("apt_ident", ""), apt.get("icao_ident", "")
                 military = apt.get("military", "")
                 apt_name = (apt.text or "").strip()
                 for rec in apt.findall("record"):
@@ -140,21 +123,17 @@ def parse_metafile(xml_bytes: bytes) -> list[ChartRecord]:
                         airport_ident=apt_ident, airport_name=apt_name, military=military,
                         chart_seq=child("chartseq"), chart_code=child("chart_code"),
                         chart_name=child("chart_name"), useraction=child("useraction"),
-                        pdf_name=pdf,
+                        pdf_name=pdf, airport_icao=icao,
                     ))
     return out
 
 
 def charts_for_airport(records: list[ChartRecord], ident: str) -> list[ChartRecord]:
-    """Charts for one airport. ``ident`` may be the FAA LID or the ICAO ident
-    (a leading "K" is tried both with and without it)."""
+    """Charts for one airport, by its FAA or its ICAO identifier. In Alaska, Hawaii and the territories only the
+    list itself says that PANC is ANC or that PHTO is ITO; elsewhere the ICAO identifier is a K before the FAA one."""
     ident = ident.strip().upper()
-    candidates = {ident}
-    if ident.startswith("K") and len(ident) == 4:
-        candidates.add(ident[1:])
-    else:
-        candidates.add("K" + ident)
-    return [r for r in records if r.airport_ident.upper() in candidates]
+    lids = {ident, ident[1:]} if ident.startswith("K") and len(ident) == 4 else {ident}
+    return [r for r in records if ident and (r.airport_icao == ident or r.airport_ident in lids)]
 
 
 # --------------------------------------------------------------------------- #

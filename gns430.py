@@ -8,8 +8,10 @@ Only :data:`gpsnav.VARIANT_430` differs; the state machine does not fork.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
+from guide_pages import with_terrain
 from gpsnav import (
     DirectTo,
     FlightPlan,
@@ -19,7 +21,6 @@ from gpsnav import (
     PlanWaypoint,
     VARIANT_430,
     Variant,
-    PAGE_GROUPS,
 )
 
 __all__ = [
@@ -30,12 +31,14 @@ __all__ = [
     "PageCursor",
     "Variant",
     "Gns430",
-    "PAGE_GROUPS",
 ]
 
 
 class Gns430(GpsNav):
     """GpsNav bound to the GNS 430 faceplate / screen layout."""
 
-    def __init__(self, db, *, today: date | None = None):
-        super().__init__(db, today=today, variant=VARIANT_430)
+    def __init__(self, db, *, today: date | None = None, terrain=None):
+        """``terrain``: a `terrain.TerrainUnit`, for a unit with the TERRAIN option installed."""
+        v = VARIANT_430
+        super().__init__(db, today=today, variant=v if terrain is None else replace(v, pages=with_terrain(v.pages)))
+        self.terrain = terrain
