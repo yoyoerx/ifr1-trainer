@@ -145,8 +145,10 @@ def alt_angles(ft: float) -> tuple[float, float, float]:
     return ft % 1000 * 0.36, ft % 10000 * 0.036, ft % 100000 * 0.0036
 
 
-def rpm_estimate(ias_kt: float, vs_fpm: float) -> float:
+def rpm_estimate(ias_kt: float, vs_fpm: float, *, windmilling: bool = False) -> float:
     """A believable tachometer reading; the trainer has no engine model."""
+    if windmilling:                            # the airflow turns the propeller
+        return ias_kt * 15.0
     if ias_kt < 5:
         return 800.0
     return max(1000.0, min(2650.0, 2430 + (ias_kt - 105) * 11 + max(-600.0, min(600.0, vs_fpm)) * 0.5))
@@ -988,7 +990,7 @@ class PhotoPanel:
         self.draw_clock(dst)
         wet = getattr(sixpack, "compass_deg", None)
         self.draw_compass(dst, g("heading_deg") if wet is None else wet)
-        self.draw_tachometer(dst, rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
+        self.draw_tachometer(dst, c.rpm(ias, vs) if c else rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
         self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
         if c is not None:

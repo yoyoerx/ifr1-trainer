@@ -572,3 +572,47 @@ def test_clicking_a_fuel_gauge_switches_tanks(rig):
     w.t += 3600
     c.tick()
     assert c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+
+
+@pytest.mark.parametrize("coupled", [False, True])
+def test_a_dry_tank_stops_the_engine_and_a_full_one_restarts_it(rig, coupled):
+    c, w, ui = rig
+
+    def go(sec):
+        for _ in range(int(sec * 10)):
+            w.tick(.1)
+            c.tick()
+    if coupled:
+        w.ap.press_hdg()
+        w.ap.press_alt()
+    go(5)
+    speed, alt = w.sim.state.ias_kt, w.sim.altitude
+    c.fuel.gal["l"] = 0.0
+    go(10)
+    st = w.sim.state
+    assert w.sim.engine_out and st.ias_kt < speed - 15 and st.altitude_ft == pytest.approx(alt, abs=30)     # slowing first
+    go(60)
+    st = w.sim.state
+    assert st.ias_kt == pytest.approx(69.5, abs=.5) and -950 < st.vs_fpm < -700
+    assert st.tas_kt * 101.27 / -st.vs_fpm == pytest.approx(9, abs=.2)
+    assert c.rpm(st.ias_kt, st.vs_fpm) < 1200
+    assert w.ap.roll_engaged is coupled and w.ap.vertical is autopilot.Vert.OFF
+    press(c, "fuel:r")
+    go(3)
+    assert w.sim.engine_out
+    go(3)
+    assert not w.sim.engine_out
+    here = w.sim.altitude
+    go(90)
+    st = w.sim.state
+    assert abs(st.vs_fpm) < 5 and here - 60 < st.altitude_ft < here and st.ias_kt == pytest.approx(speed, abs=2)
+    assert c.fuel.gal["r"] < 25
+
+
+def test_fuel_is_only_used_while_its_gauges_are_on_the_screen(rig):
+    c, w, ui = rig
+    ui["layout"] = "steam"
+    c.tick()
+    w.t += 20000
+    c.tick()
+    assert c.fuel.gal["l"] == 25 and not w.sim.engine_out

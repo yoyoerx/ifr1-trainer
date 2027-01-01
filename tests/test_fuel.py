@@ -16,7 +16,11 @@ def test_only_the_tank_in_use_runs_down_and_it_can_run_dry():
     f.burn(2, 110, 0)
     assert f.gal["l"] == 0 and f.empty and f.press_psi == 0
     f.select("r")
-    assert not f.empty and f.press_psi > 0
+    assert not f.empty and f.press_psi > 0 and not f.running
+    f.burn(3 / 3600, 70, -780)
+    assert not f.running and f.gph == 0                # the line is still filling
+    f.burn(3 / 3600, 70, -780)
+    assert f.running and f.gal["r"] == 25
     f.add("r", 5)
     assert f.gal["r"] == 25                            # no more than it holds
     f.add("l", 5)

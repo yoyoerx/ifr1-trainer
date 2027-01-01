@@ -2122,8 +2122,7 @@ showed Default NAV with vectors-to-final active. Both screens now have it, and a
 
 Requested by the user 2026-12-31. The panel's fuel gauges were painted on. They now show two tanks (`fuel.py`) that run down, one at a
 time. From the Cherokee C owner's handbook, for the PA-28-180: two 25-gallon tanks (p.7), and 10 gal/hr at 75% power (p.2; 7.2 at 55%,
-p.26). The handbook advises one hour on the first tank, two on the other, then back (p.18). Running a tank dry does not stop the
-engine, because the trainer has no engine model.
+p.26). The handbook advises one hour on the first tank, two on the other, then back (p.18). For a tank run dry, see F112.
 
 ### F110 - The Scheduler
 
@@ -2139,6 +2138,14 @@ not restart the time. Guess: the time left carries on after a restart, as the 53
 Requested by the user 2026-12-31: map text turned off in Setup Map? came back at the next start. The settings are now in
 `data/gns-memory.json` with the user waypoints (`unit_settings.py` has the list), for each kind of unit. Not kept: OBS, the
 declutter level, and Inhibit Terrain?, since alerts left off by an old flight would go unnoticed.
+
+### F112 - Engine failure when a tank runs dry
+
+Requested by the user 2026-12-31. With the tank in use empty, `SimModel` slows level to the best glide speed at 2 kt/s and then glides.
+The owner's handbook (Cherokee C) gives no glide figures; the later Cherokee 180 handbook gives 80 mph indicated, and says that power
+takes up to ten seconds to return after switching from an empty tank (the trainer takes 5). The 9:1 glide ratio is an estimate: Piper's
+figure for the Archer II, with its longer wing, is 9.9. The propeller's windmilling speed is also an estimate. The autopilot's vertical mode
+goes off, since holding altitude without power would only stall the airplane; its steering stays.
 
 ---
 

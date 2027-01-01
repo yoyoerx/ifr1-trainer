@@ -27,6 +27,10 @@ _ROLL_OUT_GAIN = 1.0      # deg/s of turn per deg to go, over the last degree
 _ROLL_STEP_S = 0.1
 _PITCH_FPM_S = 200.0      # how fast the climb builds and dies: 2.5 s to 500 fpm, about 0.1 g and 1 deg of pitch a second
 _LEVEL_OFF_GAIN = 6.0     # fpm per ft to go
+# engine out, a Cherokee 180: 80 mph indicated is the handbook's best glide; the ratio is an estimate for its short wing
+GLIDE_IAS_KT = 69.5
+_GLIDE_RATIO = 9.0
+_GLIDE_BLEND_KT = 10.0    # the nose goes down over the last of the speed bled off on the way to the glide
 _KT_FPS = 6076.115 / 3600.0
 _G_FPS2 = 32.174
 _ACCEL_KT_S = 2.0
@@ -221,6 +225,19 @@ class SimModel:
         self.target_turn_rate = None
 
     # -- integration ---------------------------------------------
+    engine_out = False
+
+    def stop_engine(self) -> None:
+        """Slow to the best glide speed in level flight, then glide; commanded altitudes and speeds wait."""
+        if self.target_tas is None and self.target_ias is None:
+            self.target_tas = self.tas                 # what to go back to
+        self.engine_out = True
+
+    def start_engine(self) -> None:
+        """Level off from here and pick up the speed flown before."""
+        self.engine_out = False
+        self.command(altitude=self.level_altitude, clear_vs=True)
+
     def step(self, dt_s: float) -> Ownship:
         self._step_heading(dt_s)
         self._step_speed(dt_s)
@@ -278,9 +295,10 @@ class SimModel:
         # so a constant-IAS climb reads an increasing TAS / GS
         if self.target_ias is not None:
             self.target_tas = tas_from_ias(self.target_ias, self.altitude, self._oat_here())
-        if self.target_tas is None:
+        target = tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here()) if self.engine_out else self.target_tas
+        if target is None:
             return
-        d = _clamp(self.target_tas - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
+        d = _clamp(target - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
         self.tas = max(0.0, self.tas + d)
 
     def _step_altitude(self, dt: float) -> None:
@@ -289,7 +307,10 @@ class SimModel:
         h = dt / n
         for _ in range(n if dt > 0 else 0):
             err = None
-            if self.target_vs is not None:              # vertical-speed hold (autopilot VS / GS mode) wins
+            if self.engine_out:
+                fast = self.tas - tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here())
+                want = -self.tas * _KT_FPS * 60.0 / _GLIDE_RATIO * (1.0 - _clamp(fast / _GLIDE_BLEND_KT, 0.0, 1.0))
+            elif self.target_vs is not None:            # vertical-speed hold (autopilot VS / GS mode) wins
                 want = _clamp(self.target_vs, -3000.0, 3000.0)
             elif self.target_altitude is None:
                 want = 0.0

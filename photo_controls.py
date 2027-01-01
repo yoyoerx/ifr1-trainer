@@ -264,10 +264,20 @@ class PhotoControls:
         h = (t - was) / 3600.0
         self.hobbs_hours += h
         self._turn_dg(self.dg_drift * h)
-        self.fuel.burn(h, st.ias_kt, st.vs_fpm)
-        self.tach_hours += h * photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
+        if self.ui.get("layout", "n7153w") == "n7153w":    # no fuel to manage on a panel without these gauges
+            self.fuel.burn(h, st.ias_kt, st.vs_fpm)
+        stopped = not self.fuel.running and not self.w.feed_live       # X-Plane runs its own engine
+        if stopped != self.w.sim.engine_out:
+            if self.w.feed_live:
+                self.w.sim.engine_out = False
+            else:
+                self.w.set_engine(not stopped)
+        self.tach_hours += h * self.rpm(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
         if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
             self.save_hours()
+
+    def rpm(self, ias_kt: float, vs_fpm: float) -> float:
+        return photo_panel.rpm_estimate(ias_kt, vs_fpm, windmilling=self.w.sim.engine_out)
 
     def _turn_dg(self, deg: float) -> None:
         self.dg_error = (self.dg_error + deg + 180.0) % 360.0 - 180.0

@@ -167,7 +167,10 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the
   [flight planner](beyondatc.md) sends its aircraft's own. A climb burns up to 35% more and a descent up to 40% less. The top bar
   shows the tank in use and what is left in it, also while the enlarged GNS covers the gauges. If that tank runs dry, the
-  fuel pressure drops to zero and the top bar shows FUEL TANK EMPTY, but the airplane keeps flying.
+  engine quits: the fuel pressure drops to zero, the airplane slows to its best glide speed (80 mph) and glides down at about
+  800 fpm. You can still steer, and the autopilot still steers, but it lets go of the altitude. Switch to a tank with fuel
+  and about 5 seconds later the engine runs again and the airplane levels off where it is. Press ALT to have
+  the autopilot hold that altitude. While you follow X-Plane (`--xplane-feed`), its own engine is the one that counts.
 - **TAXI / TAKEOFF / LAND button** (lower right, only with [`--xplane-drive`](beyondatc.md#flying-x-planes-aircraft)): for
   simulator software that can taxi, take off and land by itself and offers the next step in the dataref
   `ifr1_trainer/next_action`. The word is lit when you can click it and dim while it is under way or waiting for ATC;

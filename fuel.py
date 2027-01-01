@@ -1,8 +1,8 @@
 """Two fuel tanks, a selector and a burn rate, for the N7153W panel. Pure: no I/O, no clock.
 
 Figures from the Cherokee C owner's handbook for the PA-28-180: two 25-gallon tanks, and 10 gal/hr at 75% power.
-The climb and descent factors are the ones the BeyondATC planner uses (``batc/route.py``). There is no engine model:
-an empty tank takes the fuel pressure away and nothing else.
+The climb and descent factors are the ones the BeyondATC planner uses (``batc/route.py``). The engine stops when the
+tank in use is dry, and runs again a few seconds after there is fuel.
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ _CLIMB, _DESCENT, _IDLE = 1.35, 0.6, 0.15
 _FULL_RATE_FPM = 500.0                 # climbing or descending this fast takes the whole factor
 _IDLE_BELOW_KT = 30.0                  # taxiing, or stopped with the engine running
 _PRESS_PSI = 4.0
+REFILL_S = 5.0                         # the empty fuel line fills first; "up to ten seconds" in a later handbook
 
 
 def burn_factor(ias_kt: float, vs_fpm: float) -> float:
@@ -29,6 +30,8 @@ class Fuel:
         self.gal = {"l": TANK_GAL, "r": TANK_GAL}
         self.tank = "l"
         self.gph = self.cruise_gph     # right now
+        self.running = True
+        self._flowing_s = 0.0
 
     def select(self, tank: str) -> None:
         self.tank = tank
@@ -37,8 +40,13 @@ class Fuel:
         self.gal[tank] = max(0.0, min(TANK_GAL, self.gal[tank] + gal))
 
     def burn(self, hours: float, ias_kt: float, vs_fpm: float) -> None:
-        self.gph = self.cruise_gph * burn_factor(ias_kt, vs_fpm)
+        self.gph = self.cruise_gph * burn_factor(ias_kt, vs_fpm) if self.running else 0.0
         self.add(self.tank, -self.gph * hours)
+        if self.empty:
+            self.running, self._flowing_s = False, 0.0
+        elif not self.running:
+            self._flowing_s += hours * 3600.0
+            self.running = self._flowing_s >= REFILL_S
 
     @property
     def empty(self) -> bool:

@@ -851,14 +851,14 @@ class Renderer:
             anns.insert(0, f"SBAS {sbas}")                # trainer control, not something the unit shows
         if getattr(sc, "messages", None):
             anns.insert(0, "MSG")
-        if sc.layout == "n7153w" and sc.photo is not None and sc.photo.fuel.empty:
-            anns.insert(0, "FUEL TANK EMPTY")
+        if sc.layout == "n7153w" and sc.photo is not None and not sc.photo.fuel.running:
+            anns.insert(0, "FUEL TANK EMPTY" if sc.photo.fuel.empty else "ENGINE RESTARTING")
         if getattr(sc, "shift_hint", ""):
             anns.insert(0, sc.shift_hint)
         if getattr(sc, "time_warp", 1) > 1:      # hard to miss - flying faster than real time
             anns.insert(0, f"WARP {sc.time_warp}x")
         for a in anns:
-            col = (AMBER if "EXPIRED" in a or "EMPTY" in a or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
+            col = (AMBER if "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14

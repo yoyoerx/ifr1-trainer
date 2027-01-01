@@ -58,6 +58,7 @@ def snapshot(w, fr) -> dict[str, str]:
         "air pressure": f"{w.pressure_inhg:.2f}",
         "speed target": f"{w.ias_target:.0f}" if w._ias_managed else "off",
         "terrain alert": unit.alert.text if unit is not None and unit.alert is not None else "none",
+        "engine": "stopped" if getattr(getattr(w, "sim", None), "engine_out", False) else "running",
         "paused": w.ground_status or ("yes" if w.paused else "no"),
     }
 

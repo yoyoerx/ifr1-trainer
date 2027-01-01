@@ -97,7 +97,7 @@ import gns430 as gns430_mod
 import instruments as instr
 import sim_model as simmod
 import windsaloft
-from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot
+from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
 from radios import RadioStack
 from terrain import GroundGrid, Obstacles, TerrainUnit
 import radios as radios_mod
@@ -632,6 +632,12 @@ class World:
             self.sim.command(vs=fpm)
         else:
             self.sim.command(altitude=self.sim.level_altitude, clear_vs=True)
+
+    def set_engine(self, running: bool) -> None:
+        """Fuel gone, or back. The pilot holds the glide and levels off, so the autopilot keeps only the steering."""
+        if self.ap.roll_engaged:
+            self.ap.vertical, self.ap.armed_vert = Vert.OFF, None
+        (self.sim.start_engine if running else self.sim.stop_engine)()
 
     # -- air pressure and the altimeter ------------------------------
     pressure_inhg = instr.STD_INHG            # actual sea-level pressure here

@@ -54,6 +54,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F112: on `n7153w`, a tank run dry stops the engine and the airplane glides; switching tanks restarts it.
 - **2026-12-31** — F111: a GNS keeps its settings between runs, such as the map's text sizes and ranges.
 - **2026-12-31** — F110: the Scheduler page. On `n7153w` it has SWITCH TANKS every 30 minutes.
 - **2026-12-31** — F109: the `n7153w` fuel gauges run down, and a click on one switches to that tank. `--fuel-burn`.
