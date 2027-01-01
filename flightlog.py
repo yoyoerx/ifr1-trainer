@@ -17,7 +17,7 @@ __all__ = ["FlightLog", "snapshot"]
 KEEP = 30
 _POSITION_S = 30.0
 _SETTLE_S = 1.0        # a knob is logged once it has stopped turning, not at every click
-_KNOBS = ("course knob", "heading bug", "altitude select", "speed target", "COM audio", "NAV audio")
+_KNOBS = ("course knob", "heading bug", "altitude select", "altimeter setting", "speed target", "COM audio", "NAV audio")
 
 
 def _deg(v) -> str:
@@ -31,8 +31,10 @@ def snapshot(w, fr) -> dict[str, str]:
         flying = "X-Plane"
     elif ap.roll_engaged:
         flying = "autopilot"
-    elif getattr(w, "hand_turn", 0):
-        flying = "2-minute turn " + ("right" if w.hand_turn > 0 else "left")
+    elif getattr(w, "hand_turn", None) == 0:
+        flying = "rolling level"
+    elif getattr(w, "hand_turn", None):
+        flying = f"{'2' if abs(w.hand_turn) > 2 else '4'}-minute turn " + ("right" if w.hand_turn > 0 else "left")
     else:
         flying = "GPS follow" if w.gps_follow else f"heading {_deg(w.manual_heading - w.magvar)}"
     leg = "none"
@@ -40,6 +42,7 @@ def snapshot(w, fr) -> dict[str, str]:
         leg = f"{nav.mode} {nav.from_ident or '-'}>{nav.to_ident}"
         if nav.dtk is not None:
             leg += f" DTK {_deg(nav.dtk - w.magvar)}"
+    unit = next((g.terrain for g in (w.gns, getattr(w, "gns2", None)) if getattr(g, "terrain", None) is not None), None)
     return {
         "flying": flying,
         "autopilot": ap.mode_line().removeprefix("AP").strip(),
@@ -51,8 +54,13 @@ def snapshot(w, fr) -> dict[str, str]:
         "course knob": _deg(w.radios.nav1.obs_deg),
         "heading bug": _deg(ap.heading_bug),
         "altitude select": f"{ap.alt_preselect:.0f}",
+        "altimeter setting": f"{w.baro_inhg:.2f}",
+        "air pressure": f"{w.pressure_inhg:.2f}",
         "speed target": f"{w.ias_target:.0f}" if w._ias_managed else "off",
-        "paused": w.ground_status or ("yes" if w.paused else "no"),
+        "terrain alert": unit.alert.text if unit is not None and unit.alert is not None else "none",
+        "engine": "stopped" if getattr(getattr(w, "sim", None), "engine_out", False) else "running",
+        "paused": (w.ground_status + (f", {w.touchdown}" if getattr(w, "touchdown", "") else "")) if w.ground_status
+                  else ("yes" if w.paused else "no"),
     }
 
 

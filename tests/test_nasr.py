@@ -34,6 +34,7 @@ FRQ = """EFF_DATE,SERVICED_FACILITY,FREQ_USE,FREQ
 2026/09/03,TST,JFK VOR/DME,115.9/106X
 2026/09/03,0J0,CTAF,122.8
 2026/09/03,0J0,UNICOM,122.8
+2026/09/03,0J0,0J0 AWOS-3,121.25
 """
 
 
@@ -73,6 +74,7 @@ def test_vhf_voice(raw, expected):
         ("CD/P", "CLNC"), ("CLNC DEL", "CLNC"),
         ("APCH/P DEP/P", "APP"), ("DEP/P", "DEP"),
         ("CTAF", "CTAF"), ("UNICOM", "UNICOM"),
+        ("HGR ASOS", "ASOS"), ("DMW AWOS-3", "AWOS"), ("GND AWOS-3PT", "AWOS"),
         ("CLASS B", None), ("EMERG", None), ("RAMP CTL", None),
     ],
 )
@@ -95,7 +97,7 @@ def test_load_frequencies_filters_and_dedups(data_dir):
         "ATIS": [128.7],
         "APP": [124.35],
     }
-    assert freqs["0J0"] == {"CTAF": [122.8], "UNICOM": [122.8]}
+    assert freqs["0J0"] == {"CTAF": [122.8], "UNICOM": [122.8], "AWOS": [121.25]}
 
 
 # --------------------------------------------------------------------------- #

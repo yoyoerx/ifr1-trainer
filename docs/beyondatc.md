@@ -41,7 +41,7 @@ scripts\batc-undo.cmd      # clean up if the link window was closed without pres
 | Wind | One true direction and speed for the whole flight. Blank uses live winds (see below). |
 
 **Edit aircraft** changes the built-in profiles (PA28, C172, SR22, BE58, B738, A333) or adds
-your own; their figures are rough starting points. **Vy** and **Vref** (indicated knots) are
+your own; their figures are rough starting points, except that Vy and Vref of the PA28, C172 and SR22 come from handbooks. **Vy** and **Vref** (indicated knots) are
 stored with the aircraft; the plan itself does not use them. **Saved flights** stores the whole form
 under a name.
 
@@ -51,6 +51,7 @@ under a name.
 - **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
   uses one wind profile, from the middle of the route. Close a trainer started this way
   before starting another.
+- **Fuel (lb/hr)**, under **Edit aircraft**, also sets how fast the `n7153w` panel burns fuel.
 - **Dashboard in the IFR trainer**, under **Edit aircraft**, picks the panel an aircraft opens in
   the trainer. An aircraft with tail number N7153W starts with its own.
 - **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can

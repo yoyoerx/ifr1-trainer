@@ -194,7 +194,7 @@ def test_f12_takes_over_where_x_plane_was_and_hands_back(xp):
     assert w.driving_xplane
     assert w.sim.pos == OWN.pos and w.sim.altitude == 3200.0
     own = w.sim.step(0.1)
-    assert own.altitude_ft == pytest.approx(3200.0) and own.tas_kt == pytest.approx(125.0)
+    assert own.altitude_ft == pytest.approx(3200.8, abs=0.1) and own.vs_fpm == pytest.approx(480) and own.tas_kt == pytest.approx(125.0)
     w.paused, w.ground_status = True, "LANDED"
     w.toggle_xplane_drive()
     assert not w.driving_xplane and not w.paused and w.ground_status == ""
@@ -262,3 +262,35 @@ def test_audio_panel_rules():
     assert a.com2_vol == 1.0
     a.turn_volume("com2", -50)
     assert a.com2_vol == 0.0 and not a.hears("com2")
+
+
+# -- the next-action button ------------------------------------------------- #
+def test_next_action_is_offered_pressed_once_and_goes_stale(xp):
+    d, w = _driver(xp), _world()
+    _exchange(d, xp, w)
+    assert d.next_action == ("", "") and d.press_action() == ""   # plain X-Plane offers nothing
+    assert xd.NEXT_ACTION not in xp.refs
+    xp.refs[xd.NEXT_ACTION] = 21.0
+    _exchange(d, xp, w)
+    _exchange(d, xp, w)
+    assert d.next_action[0] == "TAXI" and "runway" in d.next_action[1] and d.press_action() == ""
+    xp.refs[xd.NEXT_ACTION] = 1.0
+    _exchange(d, xp, w)
+    _exchange(d, xp, w)
+    assert d.next_action == ("TAXI", "")
+    assert d.press_action() == "TAXI" and d.press_action() == ""  # a double click is one press
+    assert d.next_action == ("TAXI", "under way")
+    d.t += 4.0
+    assert d.next_action == ("", "")                              # the other side went away
+    d.close()
+
+
+def test_landing_by_the_button_gives_the_aircraft_away_and_follows_it(xp):
+    w = _handover_world(xp, _feed(110.0))
+    w.toggle_xplane_drive()
+    w.xp_drive._action, w.xp_drive._t_action = 3, w.xp_drive.t
+    w.press_sim_action()
+    assert not w.driving_xplane
+    xp.pump()
+    assert xp.refs[xd.NEXT_ACTION] == 3.0 and xp.refs[OVERRIDE] == 0.0
+    w.xp_drive.close()

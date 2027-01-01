@@ -11,6 +11,7 @@ import main as main_mod
 import navdata
 import photo_controls as pc
 import photo_panel as pp
+from navmath import Point
 from render import _FONT_DIR
 from test_render import db  # noqa: F401  (fixture)
 
@@ -59,7 +60,8 @@ def roll(c, name, n, monkeypatch, shift=False):
 
 
 def test_every_control_is_found_where_it_is_drawn(rig):
-    c, *_ = rig
+    c, w, _ = rig
+    w.xp_drive = Link()                        # its button is only there when linked
     for name in pc.CONTROLS:
         assert c.hit(where(name)) == name
         head, _ = c.describe(name)
@@ -122,9 +124,9 @@ def test_gns_keys_and_knobs_work_the_430(rig, monkeypatch):
     assert g._dto_dialog is not None
     press(c, "gns:CLR")
     press(c, "gns:PROC")
-    press(c, "gns:CDI")                        # ignored if the PROC window is up, as on the IFR-1
+    press(c, "gns:CDI")                        # works with a window up, as on the unit
     press(c, "gns:rng+")
-    assert ui["map_range"] == 30.0
+    assert ui["map_range"] == 35.0             # the 430's own steps
     press(c, "gns:rng-")
     assert ui["map_range"] == 20.0
 
@@ -209,7 +211,7 @@ def test_instrument_knobs(rig, monkeypatch):
     assert w.ias_target == ias + 5
     alt = w.sim.target_altitude
     roll(c, "alt", 2, monkeypatch)
-    assert w.sim.target_altitude == alt + 200
+    assert w.sim.target_altitude + w.altimeter_error_ft == pytest.approx(alt + 200)     # on the altimeter, set to 29.94
     w.gps_follow = True
     h = w.manual_heading
     roll(c, "hdg", 1, monkeypatch)
@@ -296,6 +298,7 @@ def test_nav_keys_and_the_vloc_volume_knob(rig, monkeypatch):
 
 def test_drawing_with_the_mouse_over_each_control(rig):
     c, w, _ = rig
+    w.xp_drive = Link()
     size = (1400, round(1400 * pp.MASTER_H / pp.MASTER_W))
     p = pp.PhotoPanel(size, pp._ROOT / "assets" / "fonts", art_dirs=())
     s = pygame.Surface(size)
@@ -313,22 +316,6 @@ def test_drawing_with_the_mouse_over_each_control(rig):
     assert pygame.image.tobytes(s, "RGB") == before
 
 
-def test_ent_opens_a_chart_only_with_no_window_over_the_charts_page(rig, monkeypatch):
-    from gpsnav import PAGE_GROUPS
-    c, w, _ = rig
-    opened = []
-    monkeypatch.setattr(c, "_open_chart", lambda w_, g: opened.append(g))
-    cur = w.gns.cursor
-    cur.group, cur.page = list(PAGE_GROUPS).index("AUX"), PAGE_GROUPS["AUX"].index("Charts")
-    press(c, "gns:DCT")
-    assert w.gns.window_open
-    press(c, "gns:ENT")
-    assert opened == []
-    w.gns._dto_dialog = None
-    press(c, "gns:ENT")
-    assert opened == [w.gns]
-
-
 def test_airspeed_and_attitude_knobs(rig, monkeypatch):
     c, w, _ = rig
     f = c.tas_factor
@@ -337,8 +324,12 @@ def test_airspeed_and_attitude_knobs(rig, monkeypatch):
     ias = w.ias_target
     roll(c, "tas", -500, monkeypatch)
     assert c.tas_factor == pc._TAS_F[0] and w.ias_target == ias        # stops, and is not the speed set-point
-    c.tas_factor = pp.true_airspeed_factor(w.sim.altitude, w.sim.oat_c)
-    assert "set" in c.describe("tas")[1]
+    w.pressure_inhg, w.baro_inhg = 29.42, 29.50                       # pressure altitude 500 ft above the true one
+    pa = w.sim.altitude + 500
+    assert f"Pressure altitude {pa:,.0f} ft" in c.describe("tas")[0]
+    assert f"turn until {pa / 1000:.1f} " in c.describe("tas")[1]
+    c.tas_factor = pp.true_airspeed_factor(pa, w.sim.oat_c)
+    assert c.describe("tas")[1].startswith("set")
     roll(c, "bar", 4, monkeypatch)
     assert c.bar_deg == pytest.approx(1.0)
     press(c, "bar", dx=-15)
@@ -360,7 +351,7 @@ def test_hour_meters_run_and_are_kept(rig, tmp_path):
     assert c.hobbs_hours == pytest.approx(hobbs + 1)
     c._hours_file = tmp_path / "n7153w" / "hours.json"
     c.save_hours()
-    kw = dict(bezel=None, open_chart=None, turn_obs=None)
+    kw = dict(bezel=None, turn_obs=None)
     again = pc.PhotoControls(w, ui, hours_file=c._hours_file, **kw)
     assert (again.tach_hours, again.hobbs_hours) == pytest.approx((c.tach_hours, c.hobbs_hours), abs=1e-3)
     c._hours_file.write_text("not json")
@@ -378,7 +369,7 @@ def test_hours_are_saved_during_the_flight(rig, tmp_path):
     now[0] += pc.HOURS_SAVE_S
     w.t += 360.0
     c.tick()                                                # and then the trainer is killed: no save_hours()
-    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, open_chart=None, turn_obs=None)
+    again = pc.PhotoControls(w, ui, hours_file=c._hours_file, bezel=None, turn_obs=None)
     assert again.hobbs_hours == pytest.approx(pp.HOBBS_HOURS + .2, abs=1e-3)
     assert [f.name for f in tmp_path.iterdir()] == ["hours.json"]
 
@@ -417,8 +408,10 @@ def test_vsi_by_hand_and_the_altitude_dial_ends_it(rig, monkeypatch):
     assert not w.ap.engaged and w.sim.altitude == pytest.approx(alt - 500, abs=20)
     roll(c, "vs", 5, monkeypatch)                          # back to zero: level here
     here = w.sim.altitude
-    fly(w, 30)
-    assert w.sim.altitude == pytest.approx(here, abs=1)
+    fly(w, 1)
+    assert -400 < w.sim.state.vs_fpm < -200                # easing out, not snapped level
+    fly(w, 29)
+    assert w.sim.altitude == pytest.approx(here - 10.4, abs=1)
     roll(c, "vs", 5, monkeypatch)
     roll(c, "alt", 1, monkeypatch)
     fly(w, 60)
@@ -432,21 +425,43 @@ def test_turn_coordinator_flies_two_minute_turns(rig):
     h = w.sim.heading
     press(c, "turn:r")
     fly(w, 30)
-    assert not w.gps_follow and (w.sim.heading - h) % 360 == pytest.approx(90, abs=1)
+    assert not w.gps_follow and (w.sim.heading - h) % 360 == pytest.approx(90 - 4.5, abs=1)        # rolling in cost 4.5
     assert w.sim.state.turn_rate_dps == pytest.approx(3)
     fly(w, 150)                                            # goes on past a full circle
     assert w.sim.state.turn_rate_dps == pytest.approx(3)
     press(c, "turn:level")
     h = w.sim.heading
+    fly(w, 1.5)
+    assert 1 < w.sim.state.turn_rate_dps < 2               # rolling out, not snapped level
     fly(w, 10)
-    assert w.sim.heading == pytest.approx(h) and w.sim.state.turn_rate_dps == 0
-    press(c, "turn:l")
-    fly(w, 60)
-    assert (h - w.sim.heading) % 360 == pytest.approx(180, abs=1)
-    w.steer_by(5)                                          # steering ends it, 5 deg right of here
+    assert (w.sim.heading - h) % 360 == pytest.approx(4.5, abs=.5) and w.sim.state.turn_rate_dps == 0
+    assert w.hand_turn is None
     h = w.sim.heading
+    press(c, "turn:l")
+    fly(w, 60)                                             # timed: a minute, then level, is 180 degrees
+    press(c, "turn:level")
     fly(w, 10)
-    assert (w.sim.heading - h) % 360 == pytest.approx(5, abs=.5)
+    assert (h - w.sim.heading) % 360 == pytest.approx(180, abs=1)
+
+
+def test_half_standard_rate_turns(rig):
+    c, w, ui = rig
+    fly(w, 1)
+    for name, way in (("turn:half-r", 1), ("turn:half-l", -1)):
+        h = w.sim.heading
+        press(c, name)
+        fly(w, 60)
+        assert w.sim.state.turn_rate_dps == pytest.approx(1.5 * way)
+        assert "Half standard rate" in c.describe(name)[0]
+        press(c, "turn:level")
+        fly(w, 10)
+        assert (w.sim.heading - h) * way % 360 == pytest.approx(90, abs=1)
+    press(c, "turn:r")
+    fly(w, 10)
+    w.steer_by(5)                                          # steering ends the turn, 5 deg past where it rolls out
+    h = w.sim.heading
+    fly(w, 15)
+    assert (w.sim.heading - h) % 360 == pytest.approx(9.5, abs=.5)
 
 
 def test_turning_by_hand_disconnects_the_autopilot_but_keeps_the_climb(rig, monkeypatch):
@@ -484,3 +499,120 @@ def test_heading_indicator_drifts_until_it_is_reset(rig, monkeypatch):
     p.draw(pygame.Surface((1584, 672)), sixpack=fr.sixpack, nav_head=fr.nav1, radios=w.radios, markers=None,
            baro_inhg=29.92, t=0.0, controls=c)
     assert (seen["dg"] - fr.sixpack.heading_deg) % 360 == pytest.approx(5)
+
+
+class Link:
+    engaged, next_action = False, ("TAXI", "")
+    pressed = 0
+
+    def press_action(self):
+        self.pressed += 1
+        return self.next_action[0]
+
+
+def test_next_action_button_is_there_only_when_linked(rig):
+    c, w, _ = rig
+    assert c.hit(where("next")) == ""
+    w.xp_drive = Link()
+    assert c.hit(where("next")) == "next"
+    press(c, "next")
+    assert w.xp_drive.pressed == 1
+    assert c.describe("next") == ("Taxi", "click when ATC has cleared you")
+    w.xp_drive.next_action = ("TAXI", "under way")
+    assert c.describe("next") == ("Taxi", "under way")
+
+
+def test_next_action_button_shows_its_word_lit_dim_or_not_at_all(rig, tmp_path):
+    c, w, _ = rig
+    w.xp_drive = Link()
+    panel = pp.PhotoPanel((1584, 672), _FONT_DIR, art_dirs=[tmp_path])
+    q = panel.rect(pp.BUTTON)
+
+    def brightest():
+        s = pygame.Surface((1584, 672))
+        c.draw_next(s, panel)
+        return max(sum(s.get_at((x, y))[:3]) for x in range(q.x, q.right) for y in range(q.y, q.bottom))
+    lit = brightest()
+    w.xp_drive.next_action = ("TAXI", "under way")
+    dim = brightest()
+    w.xp_drive.next_action = ("", "")
+    assert lit > dim + 100 > brightest() + 150
+
+
+def test_a_flight_plan_turn_rolls_out_on_the_next_leg(monkeypatch):
+    d = navdata.NavDatabase(source="test")
+    for ident, lat, lon in (("ALFA", 40.0, -74.0), ("BRAVO", 40.1, -74.0), ("CHAR", 40.1, -73.7)):
+        d.add_waypoint(navdata.Waypoint(ident, Point(lat, lon)))
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: d)
+    w = main_mod.World(main_mod.parse_args(["--no-device", "--plan", "ALFA BRAVO CHAR"]))
+    right = left = 0.0
+    for _ in range(3000):
+        r = w.tick(0.1).own.turn_rate_dps * 0.1
+        right, left = right + max(r, 0.0), left - min(r, 0.0)
+    assert w.gns.fpl.active == 2 and right == pytest.approx(90, abs=3) and left < 2       # no swing past and back
+    assert abs(w.gns.nav.xtk_nm) < 0.05
+
+
+def test_clicking_a_fuel_gauge_switches_tanks(rig):
+    c, w, ui = rig
+    w.sim.command(altitude=w.sim.altitude, clear_vs=True)
+    fly(w, 1)
+    c.tick()
+    start = dict(c.fuel.gal)
+    w.t += 1800
+    c.tick()
+    assert start["l"] - c.fuel.gal["l"] == pytest.approx(5, abs=.01) and c.fuel.gal["r"] == start["r"] == 25
+    press(c, "fuel:r")
+    left = c.fuel.gal["l"]
+    w.t += 3600
+    c.tick()
+    assert c.fuel.gal["l"] == left and c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+    assert c.fuel_status == "FUEL RIGHT 15 GAL" and "click" not in c.describe("fuel:r")[1]
+    w.paused = True
+    w.t += 3600
+    c.tick()
+    assert c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+
+
+@pytest.mark.parametrize("coupled", [False, True])
+def test_a_dry_tank_stops_the_engine_and_a_full_one_restarts_it(rig, coupled):
+    c, w, ui = rig
+
+    def go(sec):
+        for _ in range(int(sec * 10)):
+            w.tick(.1)
+            c.tick()
+    if coupled:
+        w.ap.press_hdg()
+        w.ap.press_alt()
+    go(5)
+    speed, alt = w.sim.state.ias_kt, w.sim.altitude
+    c.fuel.gal["l"] = 0.0
+    go(10)
+    st = w.sim.state
+    assert w.sim.engine_out and st.ias_kt < speed - 15 and st.altitude_ft == pytest.approx(alt, abs=30)     # slowing first
+    go(60)
+    st = w.sim.state
+    assert st.ias_kt == pytest.approx(69.5, abs=.5) and -950 < st.vs_fpm < -700
+    assert st.tas_kt * 101.27 / -st.vs_fpm == pytest.approx(9, abs=.2)
+    assert c.rpm(st.ias_kt, st.vs_fpm) < 1200
+    assert w.ap.roll_engaged is coupled and w.ap.vertical is autopilot.Vert.OFF
+    press(c, "fuel:r")
+    go(3)
+    assert w.sim.engine_out
+    go(3)
+    assert not w.sim.engine_out
+    here = w.sim.altitude
+    go(90)
+    st = w.sim.state
+    assert abs(st.vs_fpm) < 5 and here - 60 < st.altitude_ft < here and st.ias_kt == pytest.approx(speed, abs=2)
+    assert c.fuel.gal["r"] < 25
+
+
+def test_fuel_is_only_used_while_its_gauges_are_on_the_screen(rig):
+    c, w, ui = rig
+    ui["layout"] = "steam"
+    c.tick()
+    w.t += 20000
+    c.tick()
+    assert c.fuel.gal["l"] == 25 and not w.sim.engine_out

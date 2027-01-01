@@ -134,3 +134,20 @@ def test_it_plays_through_the_real_mixer(monkeypatch):
     finally:
         audio.close()
         pygame.mixer.quit()
+
+
+def test_the_autopilot_alert_beeps_while_it_is_on():
+    fast, slow = ia.render_alert("disconnect"), ia.render_alert("trim")
+    on = round(ia._ALERT_S["trim"][0] * ia.RATE_HZ)
+    assert fast[:on] == slow[:on] and len(fast) < len(slow) and not any(slow[on:])        # one beep, two rates
+    assert 10000 < max(fast) <= 32767 * ia._PEAK
+    ups = sum(a < 0 <= b for a, b in zip(fast[:on], fast[1:on]))
+    assert ups / (on / ia.RATE_HZ) == pytest.approx(2900, abs=30)
+
+    m = Mixer()
+    m.ch.append(Channel())
+    m.ch[2].play = lambda sound, loops=0: m.ch[2].log.append(("play", loops))
+    a = ia.AlertAudio(m)
+    for state in ("", "disconnect", "disconnect", "trim", "", ""):
+        a.update(state)
+    assert m.ch[2].log == [("play", -1), ("play", -1), "stop"]

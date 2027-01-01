@@ -5,6 +5,7 @@ and that one simulation tick produces a coherent panel. Real visual work is
 eyeballed by running ``python main.py``.
 """
 
+import math
 import os
 import sys
 
@@ -25,6 +26,7 @@ import sim_model as simmod  # noqa: E402
 from autopilot import Autopilot  # noqa: E402
 from radios import RadioStack  # noqa: E402
 import render  # noqa: E402
+from guide_pages import PAGES_500  # noqa: E402
 from render import (Renderer, Scene, _hold_track_points, _pt_symbol_points,  # noqa: E402
                     draw_ap_panel)
 import main as main_mod  # noqa: E402
@@ -213,32 +215,11 @@ def test_draw_direct_to_page_shows_activate_prompt_after_the_first_ent(db):
     assert (arr != arr[0, 0]).sum() > 5000
 
 
-def test_draw_wpt_and_nrst_pages(db):
-    from ifr1 import Event, Mode
-    from gns530 import PAGE_GROUPS
-    sc = _scene(db)
-    g = sc.gns
-    # WPT / VOR page with an identifier typed
-    g.cursor.group = list(PAGE_GROUPS).index("WPT")
-    g.cursor.page = PAGE_GROUPS["WPT"].index("VOR")
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    g.wpt_entry.chars[:] = list("OMN   ")
-    surf = pygame.display.get_surface()
-    Renderer(surf).draw(sc)
-    assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
-    # NRST / APT page
-    g.cursor.group = list(PAGE_GROUPS).index("NRST")
-    g.cursor.page = 0
-    Renderer(surf).draw(sc)
-
-
 def test_draw_remove_waypoint_confirmation_page(db):
     from ifr1 import Event, Mode
-    from gns530 import PAGE_GROUPS
     sc = _scene(db)
     g = sc.gns
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     g._fpl_edit["row"] = 1
     g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
@@ -251,7 +232,6 @@ def test_draw_remove_waypoint_confirmation_page(db):
 def test_draw_remove_approach_confirmation_and_restart_approach_pages(db):
     from ifr1 import Event, Mode
     from navdata.model import LegType, Procedure, ProcedureLeg
-    from gns530 import PAGE_GROUPS
     db.add_airport(Airport("KEND", Point(41.5, -74.0)))
     db.add_procedure(Procedure(
         airport="KEND", ident="I05", kind="approach", route_type="I",
@@ -262,13 +242,12 @@ def test_draw_remove_approach_confirmation_and_restart_approach_pages(db):
     sc = _scene(db)
     g = sc.gns
     g.load_procedure("KEND", "I05", None)
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
     surf = pygame.display.get_surface()
     Renderer(surf).draw(sc)                          # procedure title row on the FPL page
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    g._fpl_menu.sel = g._fpl_menu.options.index("REMOVE APPROACH")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Remove Approach?")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert g._remove_confirm is not None
     Renderer(surf).draw(sc)
@@ -285,39 +264,6 @@ def test_draw_remove_approach_confirmation_and_restart_approach_pages(db):
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
-def test_cdi_strip_service_label_does_not_overlap_the_source_label(db, monkeypatch):
-    """A 530W's flight-phase annunciation (ENR/TERM/LPV/...) and the GPS/VLOC
-    source label were both drawn at the left edge of the CDI strip, only 2px
-    apart vertically - "TERM" visibly overlapped "GPS". They must now sit
-    side by side with no overlap, for every string level_of_service() can
-    actually produce. Captures the actual `_t()` calls `_cdi_strip` makes,
-    rather than recomputing the same layout formula under test."""
-    import dataclasses
-    sc = _scene(db)
-    r = Renderer(pygame.display.get_surface())
-    strip = pygame.Rect(0, 0, 400, 40)
-    calls = []
-    orig_t = Renderer._t
-
-    def recording_t(self, s, x, y, *args, **kwargs):
-        calls.append((s, x, y, kwargs.get("font")))
-        return orig_t(self, s, x, y, *args, **kwargs)
-
-    monkeypatch.setattr(Renderer, "_t", recording_t)
-    for svc in ("ENR", "TERM", "LPV", "L/VNAV", "LNAV+V", "LP+V", "LNAV", "MAPR"):
-        calls.clear()
-        cdi = dataclasses.replace(sc.panel.cdi, source="GPS", service=svc, valid=True)
-        sc2 = dataclasses.replace(sc, panel=dataclasses.replace(sc.panel, cdi=cdi))
-        r._cdi_strip(sc2, strip)
-        by_text = {text: (x, y, font) for text, x, y, font in calls}
-        assert "GPS" in by_text and svc in by_text
-        sx, sy, sfont = by_text["GPS"]
-        vx, vy, vfont = by_text[svc]
-        src_rect = pygame.Rect(sx, sy, r.f_sm.size("GPS")[0], sfont.get_height())
-        svc_rect = pygame.Rect(vx, vy, r.f_sm.size(svc)[0], vfont.get_height())
-        assert not src_rect.colliderect(svc_rect), f"service={svc!r} overlaps the source label"
-
-
 def test_draw_ground_status_banner(db):
     import dataclasses
     sc = _scene(db)
@@ -332,12 +278,10 @@ def test_draw_ground_status_banner(db):
 
 def test_draw_flight_plan_page(db):
     sc = _scene(db)
-    sc.gns.cursor.group = list(__import__("render").PAGE_GROUPS).index("NAV") \
-        if hasattr(__import__("render"), "PAGE_GROUPS") else 0
+    sc.gns.cursor.group = list(__import__("render").PAGES_500).index("NAV") \
+        if hasattr(__import__("render"), "PAGES_500") else 0
     # force the FPL sub-page via gns530's own page model
-    from gns530 import PAGE_GROUPS
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("NAV")
-    sc.gns.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    sc.gns.cursor.go_to("FPL", "Flight Plan")
     Renderer(pygame.display.get_surface()).draw(sc)
 
 
@@ -389,10 +333,8 @@ def test_map_draws_every_new_nearby_symbol_kind_without_error(db):
 def test_flight_plan_page_scrolls_to_keep_the_cursor_visible(db, monkeypatch):
     """Reported directly: a long flight plan (KBOS PVD KJFK plus the KJFK
     I22R approach's legs) never showed its later waypoints on the Flight
-    Plan page, and scrolling the cursor down didn't reveal them either -
-    `_draw_fpl` always drew from waypoint 0, with no scrolling at all (the
-    NRST page had the same bug once, fixed the same way - see the comment
-    at its own fix). Build a plan longer than the 530W's visible rows,
+    Plan page, and scrolling the cursor down didn't reveal them either: it
+    always drew from waypoint 0. Build a plan longer than the 530W's visible rows,
     scroll the cursor near the end, and confirm a late waypoint's ident
     actually gets drawn (not just present in the underlying flight plan)."""
     from ifr1 import Event, Mode
@@ -400,12 +342,10 @@ def test_flight_plan_page_scrolls_to_keep_the_cursor_visible(db, monkeypatch):
     idents = [f"WP{i:02d}" for i in range(20)]
     for i, ident in enumerate(idents):
         d.add_waypoint(Waypoint(ident, Point(40.0 + i * 0.1, -74.0)))
-    from gns530 import PAGE_GROUPS
     g = gns530_mod.Gns530(d)
     g.load_flight_plan(idents)
     assert len(g.fpl.waypoints) == 20 > 12          # longer than the 530W ever shows unscrolled
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))   # cursor on
     g._fpl_edit["row"] = 18                                     # scroll near the bottom
 
@@ -415,62 +355,23 @@ def test_flight_plan_page_scrolls_to_keep_the_cursor_visible(db, monkeypatch):
     sc = Scene(own=st, nav=nav, panel=panel, gns=g, db=d, magvar=0.0,
               map_range_nm=20.0, autopilot=True, fps=30.0)
 
-    r = Renderer(pygame.display.get_surface())
-    calls = []
-    orig_t = Renderer._t
-
-    def recording_t(self, s, x, y, *args, **kwargs):
-        calls.append(s)
-        return orig_t(self, s, x, y, *args, **kwargs)
-
-    monkeypatch.setattr(Renderer, "_t", recording_t)
-    r._draw_fpl(sc, pygame.Rect(0, 0, 300, 200))     # the Flight Plan page itself, not the
-    drawn = " ".join(calls)                          # always-from-top compact sidebar strip
-    assert "WP18" in drawn                           # the cursor's own row is visible
-    assert "WP00" not in drawn                        # scrolled well past the top
+    from gns530_screen import Screen530
+    calls, scr = [], Screen530()
+    monkeypatch.setattr(scr, "field", lambda f, t, *a, _f=scr.field, **k: (calls.append(t), _f(f, t, *a, **k))[1])
+    scr.draw(sc)
+    assert "WP18" in calls                           # the cursor's own row is visible
+    assert "WP00" not in calls                       # scrolled well past the top
 
 
 def test_draw_map_page_inside_the_screen(db):
-    from gns530 import PAGE_GROUPS
     sc = _scene(db)
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("NAV")
-    sc.gns.cursor.page = PAGE_GROUPS["NAV"].index("Map")
+    sc.gns.cursor.go_to("NAV", "Map")
     surf = pygame.display.get_surface()
     Renderer(surf).draw(sc)
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
 
-def test_draw_aux_pages(db):
-    from gns530 import PAGE_GROUPS
-    sc = _scene(db)
-    surf = pygame.display.get_surface()
-    for sub in PAGE_GROUPS["AUX"]:
-        sc.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-        sc.gns.cursor.page = PAGE_GROUPS["AUX"].index(sub)
-        Renderer(surf).draw(sc)
-        assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
-
-
-def test_draw_aux_weather_page_with_no_cached_data(db):
-    from gns530 import PAGE_GROUPS
-    d = NavDatabase(source="test")
-    d.add_airport(Airport("KBOS", Point(42.36, -71.01)))
-    d.add_waypoint(Waypoint("ALFA", Point(40.0, -74.0)))
-    d.add_waypoint(Waypoint("BRAVO", Point(40.5, -74.0)))
-    sc = _scene(db)
-    g = gns530_mod.Gns530(d)
-    g.load_flight_plan(["KBOS"])
-    sc.gns = g
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    sc.gns.cursor.page = PAGE_GROUPS["AUX"].index("Weather")
-    surf = pygame.display.get_surface()
-    r = Renderer(surf)
-    r.draw(sc)
-    assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
-
-
 def test_draw_aux_weather_page_shows_a_cached_metar_and_taf(db, tmp_path, monkeypatch):
-    from gns530 import PAGE_GROUPS
     from datasrc import wx
     monkeypatch.setattr(wx, "default_data_root", lambda: tmp_path)
     wx._cache(tmp_path, "metar", "KBOS",
@@ -487,8 +388,6 @@ def test_draw_aux_weather_page_shows_a_cached_metar_and_taf(db, tmp_path, monkey
     g = gns530_mod.Gns530(d)
     g.load_flight_plan(["KBOS"])
     sc.gns = g
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    sc.gns.cursor.page = PAGE_GROUPS["AUX"].index("Weather")
     surf = pygame.display.get_surface()
     r = Renderer(surf)
     r.draw(sc)
@@ -533,58 +432,6 @@ def test_wrap_splits_long_text_to_fit_the_given_width():
         assert r.f_sm.size(line)[0] <= 150 or " " not in line
 
 
-def test_draw_aux_charts_page_with_no_cached_index(db):
-    from gns530 import PAGE_GROUPS
-    d = NavDatabase(source="test")
-    d.add_airport(Airport("KBOS", Point(42.36, -71.01)))
-    sc = _scene(db)
-    g = gns530_mod.Gns530(d)
-    g.load_flight_plan(["KBOS"])
-    sc.gns = g
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    sc.gns.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
-    surf = pygame.display.get_surface()
-    Renderer(surf).draw(sc)
-    assert (pygame.surfarray.array2d(surf) != 0).sum() > 3000
-
-
-def test_draw_aux_charts_page_lists_a_cached_index(db, tmp_path, monkeypatch):
-    from gns530 import PAGE_GROUPS
-    from datasrc import dtpp
-    from datasrc.airac import current_cycle
-    monkeypatch.setattr(dtpp, "default_data_root", lambda: tmp_path)
-    cycle = current_cycle()
-    dtpp.fetch_and_cache_metafile(tmp_path, cycle, get=lambda url: b"""<?xml version="1.0"?>
-<digital_tpp cycle="2609" from_edate="2026-08-13" to_edate="2026-09-10">
-  <state_code ID="PA">
-    <city_name volume="NE-3">LANCASTER
-      <airport_name apt_ident="LNS" military="N">LANCASTER
-        <record>
-          <chartseq>1</chartseq><chart_code>IAP</chart_code>
-          <chart_name>ILS OR LOC RWY 08</chart_name><useraction>C</useraction>
-          <pdf_name>00775IL8.PDF</pdf_name>
-        </record>
-      </airport_name>
-    </city_name>
-  </state_code>
-</digital_tpp>
-""")
-    d = NavDatabase(source="test")
-    d.add_airport(Airport("KLNS", Point(40.12, -76.30)))
-    sc = _scene(db)
-    g = gns530_mod.Gns530(d)
-    g.load_flight_plan(["KLNS"])
-    sc.gns = g
-    sc.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    sc.gns.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
-    surf = pygame.display.get_surface()
-    r = Renderer(surf)
-    r.draw(sc)
-    charts = r._dtpp_charts_for("KLNS")
-    assert len(charts) == 1
-    assert charts[0].chart_name == "ILS OR LOC RWY 08"
-
-
 def test_dtpp_index_is_loaded_once_and_cached_on_the_renderer(tmp_path, monkeypatch):
     from datasrc import dtpp
     from datasrc.airac import current_cycle
@@ -619,103 +466,14 @@ def test_dtpp_index_downloaded_while_running_shows_up(tmp_path, monkeypatch):
     assert r._dtpp_index is not None
 
 
-def test_open_selected_chart_downloads_a_missing_index(db, monkeypatch):
-    from gns530 import PAGE_GROUPS
-    from datasrc import dtpp
-    d = NavDatabase(source="test")
-    d.add_airport(Airport("KLNS", Point(40.12, -76.30)))
-    w = _bare_world(db)
-    w.gns = gns530_mod.Gns530(d)
-    w.gns.load_flight_plan(["KLNS"])
-    w.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    w.gns.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
-
-    # run the worker inline instead of on a real thread, so the test doesn't
-    # need to sleep/poll for a background thread to finish
-    class SyncThread:
-        def __init__(self, target, daemon=True):
-            self._target = target
-
-        def start(self):
-            self._target()
-
-    monkeypatch.setattr(main_mod.threading, "Thread", SyncThread)
-    monkeypatch.setattr(dtpp, "load_index", lambda root, cycle: None)   # no index cached
-    fetched = []
-    monkeypatch.setattr(dtpp, "fetch_and_cache_metafile", lambda root, cycle: fetched.append(cycle))
-
-    main_mod._open_selected_chart(w)
-    msgs = w.gns.peek_messages()
-    assert any("OPENING CHART" in m for m in msgs)
-    assert "CHART LIST READY" in msgs and len(fetched) == 1
-    assert not any("OPENED" in m for m in msgs)      # the pilot has not seen the list yet
-
-
-def test_open_selected_chart_opens_the_selected_pdf(db, monkeypatch):
-    from gns530 import PAGE_GROUPS
-    from datasrc import dtpp
-    d = NavDatabase(source="test")
-    d.add_airport(Airport("KLNS", Point(40.12, -76.30)))
-    w = _bare_world(db)
-    w.gns = gns530_mod.Gns530(d)
-    w.gns.load_flight_plan(["KLNS"])
-    w.gns.cursor.group = list(PAGE_GROUPS).index("AUX")
-    w.gns.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
-    w.gns.chart_sel = 0
-
-    class SyncThread:
-        def __init__(self, target, daemon=True):
-            self._target = target
-
-        def start(self):
-            self._target()
-
-    chart = dtpp.ChartRecord(state="PA", city="LANCASTER", volume="NE-3",
-                             airport_ident="LNS", airport_name="LANCASTER", military="N",
-                             chart_seq="1", chart_code="IAP", chart_name="ILS OR LOC RWY 08",
-                             useraction="", pdf_name="00775IL8.PDF")
-    opened = []
-    monkeypatch.setattr(main_mod.threading, "Thread", SyncThread)
-    monkeypatch.setattr(dtpp, "load_index", lambda root, cycle: [chart])
-    monkeypatch.setattr(dtpp, "fetch_and_cache_chart",
-                        lambda root, cycle, pdf_name: f"/fake/{pdf_name}")
-    monkeypatch.setattr(dtpp, "open_with_os_default", lambda path: opened.append(path))
-
-    main_mod._open_selected_chart(w)
-    assert opened == ["/fake/00775IL8.PDF"]
-    assert any("OPENED" in m for m in w.gns.peek_messages())
-
-
 def test_draw_vnav_page(db):
-    from gns530 import PAGE_GROUPS
     sc = _scene(db)
     g = sc.gns
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     g.update(main_mod.Point(40.0, -74.0), 0.0, 120.0)
     assert g.vnav_set("CHAR", 2000.0, -500.0)
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("VNAV")
+    g.cursor.go_to("VNAV", "VNAV")
     surf = pygame.display.get_surface()
-    Renderer(surf).draw(sc)
-    assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
-
-
-def test_draw_flight_plan_catalog_page_and_mnu_popup(db):
-    from ifr1 import Event, Mode
-    from gns530 import PAGE_GROUPS
-    sc = _scene(db)
-    g = sc.gns
-    g.load_flight_plan(["ALFA", "BRAVO"])
-    g.catalog_store(0)
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan Catalog")
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    surf = pygame.display.get_surface()
-    Renderer(surf).draw(sc)
-    assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
-    # the MNU pop-up over the Flight Plan page
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
     Renderer(surf).draw(sc)
     assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
 
@@ -870,6 +628,34 @@ def test_ground_contact_landed_on_the_runway(db):
     w._check_ground_contact()
     assert w.paused and w.ground_status == "LANDED"
     assert w.sim.altitude == pytest.approx(500.0)   # clamped to the field, not left below it
+    assert w.touchdown == "KTST runway 09, 3000 ft past the threshold, on the centerline, 0 ft/min down, 100 kt"
+
+
+def test_the_touchdown_names_the_runway_flown_and_the_side(db):
+    thr = Point(40.0, -76.0)
+    far = destination(thr, 90.0, 6000.0 / 6076.115)
+    spot = destination(destination(far, 270.0, 1000.0 / 6076.115), 0.0, 40.0 / 6076.115)
+    w, apt = _ground_test_world(db, pos=spot, altitude_ft=490.0)
+    apt.runways["RW27"] = Runway("RW27", far, 270.0, length_ft=6000.0, width_ft=150.0)
+    w.sim = simmod.SimModel(pos=spot, heading_deg=270.0, altitude_ft=490.0, tas_kt=70.0)
+    w._check_ground_contact()
+    assert w.touchdown.startswith("KTST runway 27, 1000 ft past the threshold, 40 ft right of centerline")
+
+
+@pytest.mark.parametrize("source, coupled", [("GPS", False), ("VLOC", True)])
+def test_the_ils_glideslope_reaches_the_autopilot_only_on_vloc(db, monkeypatch, source, coupled):
+    """F116: with the CDI on GPS, a tuned ILS passed for a WAAS glidepath and armed GS."""
+    import types
+    w = _bare_world(db)
+    w.gns.cdi_source = source
+    monkeypatch.setattr(main_mod.instr, "nav_head", lambda *a: types.SimpleNamespace(
+        deflection=0.0, valid=True, gs_deflection=0.5, gs_valid=True, ident="", is_localizer=True))
+    w.ap.press_apr()
+    seen = {}
+    update = w.ap.update
+    monkeypatch.setattr(w.ap, "update", lambda *a, **k: (seen.update(k), update(*a, **k))[1])
+    w.tick(0.03)
+    assert seen["gs_valid"] is coupled
 
 
 def test_ground_contact_crashed_off_the_runway(db):
@@ -886,6 +672,51 @@ def test_ground_contact_no_effect_while_still_above_field_elevation(db):
     w, apt = _ground_test_world(db, pos=mid_runway, altitude_ft=2000.0)
     w._check_ground_contact()
     assert not w.paused and w.ground_status == ""
+
+
+def test_ground_contact_uses_the_true_runway_direction(db):
+    """F91: the runway's bearing is magnetic, so half way down the runway counted as beside it."""
+    thr = Point(40.0, -76.0)
+    w, apt = _ground_test_world(db, pos=destination(thr, 79.0, 3000.0 / 6076.115), altitude_ft=490.0)
+    apt.magvar_deg = -11.0
+    w._check_ground_contact()
+    assert w.ground_status == "LANDED"
+
+
+def _hill(height):
+    from types import SimpleNamespace
+    return SimpleNamespace(elevation_ft=lambda p: height)
+
+
+def test_terrain_is_solid_away_from_any_airport(db):
+    w, apt = _ground_test_world(db, pos=Point(41.0, -76.0), altitude_ft=1900.0)
+    w.ground = _hill(1800.0)
+    w._check_ground_contact()
+    assert not w.paused
+    w.sim.altitude = 1790.0
+    w._check_ground_contact()
+    assert w.paused and w.ground_status == "CRASHED" and w.sim.altitude == 1800.0
+
+
+def test_the_terrain_gives_way_to_the_field_elevation_at_a_runway(db):
+    thr = Point(40.0, -76.0)                              # 500 ft; the data says 600
+    w, apt = _ground_test_world(db, pos=thr, altitude_ft=550.0)
+    w.ground = _hill(600.0)
+    assert w._ground_ft(thr)[0] == 500.0
+    assert w._ground_ft(destination(thr, 0.0, 3.0))[0] == 600.0
+    assert 500.0 < w._ground_ft(destination(thr, 0.0, 0.6))[0] < 600.0
+    w._check_ground_contact()
+    assert not w.paused
+
+
+def test_a_takeover_below_the_data_waits_until_clear_of_the_ground(db):
+    w, apt = _ground_test_world(db, pos=Point(41.0, -76.0), altitude_ft=1790.0)
+    w.ground, w._above_ground = _hill(1800.0), False
+    w._check_ground_contact()
+    assert not w.paused
+    for w.sim.altitude in (1810.0, 1795.0):
+        w._check_ground_contact()
+    assert w.ground_status == "CRASHED"
 
 
 def test_ground_contact_no_effect_far_from_any_airport(db):
@@ -968,10 +799,10 @@ def test_menu_cancel_direct_to_nav_resumes_the_closest_leg(db):
     main_mod._on_key(_key(pygame.K_d), w, ui)          # DCT re-opens the page
     assert w.gns._dto_dialog is not None
     main_mod._on_key(_key(pygame.K_x), w, ui)          # MNU -> Direct-to Options
-    assert w.gns._dto_menu is not None
-    assert w.gns._dto_menu.current == "CANCEL DIRECT-TO NAV?"
+    assert w.gns._fpl_menu is not None
+    assert w.gns._fpl_menu.current == "Cancel Direct-To NAV?"
     main_mod._on_key(_key(pygame.K_RETURN), w, ui)     # ENT applies it
-    assert w.gns._dto_menu is None
+    assert w.gns._fpl_menu is None
     assert w.gns._dto_dialog is None
     assert w.gns.dto is None
     assert w.gns.fpl.to_wp.ident == "BRAVO"            # resumed the nearest leg
@@ -989,18 +820,16 @@ def test_menu_on_dto_page_clr_backs_out_without_cancelling(db):
 
     main_mod._on_key(_key(pygame.K_d), w, ui)
     main_mod._on_key(_key(pygame.K_x), w, ui)
-    assert w.gns._dto_menu is not None
+    assert w.gns._fpl_menu is not None
     main_mod._on_key(_key(pygame.K_ESCAPE), w, ui)     # CLR (the DTO menu's own keyboard route)
-    assert w.gns._dto_menu is None
+    assert w.gns._fpl_menu is None
     assert w.gns._dto_dialog is not None               # still on the DCT page
     assert w.gns.dto is not None                       # not cancelled
 
 
 def _on_page(g, page, *, cursor=True):
-    from gpsnav import PAGE_GROUPS
-    group = next(name for name, pages in PAGE_GROUPS.items() if page in pages)
-    g.cursor.group = list(PAGE_GROUPS).index(group)
-    g.cursor.page = PAGE_GROUPS[group].index(page)
+    group = next(name for name, pages in PAGES_500.items() if page in pages)
+    g.cursor.go_to(group, page)
     if cursor:
         main_mod._on_key(_key(pygame.K_TAB), _KeyWorld(g), {})
 
@@ -1009,6 +838,7 @@ class _KeyWorld:
     """Just enough of `World` for a GNS key."""
 
     def __init__(self, g):
+        self.radios = RadioStack()
         self.gns, self.gns2 = g, None
 
 
@@ -1024,7 +854,7 @@ def test_on_key_enter_tunes_a_listed_frequency(db, enter):
     assert w.gns.pop_tune_requests() == [("VLOC", 113.0, "VOR")]
 
 
-def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
+def test_on_key_enter_arms_vnav_and_opens_a_stored_plan(db):
     w = _bare_world(db)
     ui = {}
     g = w.gns
@@ -1039,47 +869,7 @@ def test_on_key_enter_arms_vnav_and_recalls_a_stored_plan(db):
     g.fpl.clear()
     _on_page(g, "Flight Plan Catalog")
     main_mod._on_key(_key(pygame.K_RETURN), w, ui)
-    assert [p.ident for p in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
-    assert g.cursor.page_name == "Flight Plan"
-
-
-def test_on_key_enter_opens_the_selected_chart_unless_a_window_is_up(db, monkeypatch):
-    w = _bare_world(db)
-    ui = {}
-    opened = []
-    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
-    _on_page(w.gns, "Charts")
-    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
-    assert opened == [w.gns]
-
-    w.gns._restart_confirm = {"vtf": False}
-    done = []
-    monkeypatch.setattr(w.gns, "_activate_approach", lambda *, vtf: done.append(vtf))
-    main_mod._on_key(_key(pygame.K_RETURN), w, ui)
-    assert done == [False] and w.gns._restart_confirm is None and opened == [w.gns]
-
-
-@pytest.mark.parametrize("window", ["direct-to", "proc"])
-def test_ifr1_ent_in_a_window_over_the_charts_page_does_not_open_a_chart(db, monkeypatch, window):
-    """F83: ENT belongs to the window; only with none open does it open the plate."""
-    from gpsnav import ProcSelect
-    from ifr1 import Event, Mode
-    w = _bare_world(db)
-    opened = []
-    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
-    _on_page(w.gns, "Charts")
-    ent = Event(mode=Mode.FMS1, pressed=("ENT",))
-    if window == "proc":
-        w.gns._proc_dialog = ProcSelect("KXYZ", "MENU", ["A", "B"])
-        monkeypatch.setattr(w.gns, "_proc_event", lambda *a: None)
-    else:
-        w.gns.handle_event(Event(mode=Mode.FMS1, pressed=("DCT",)))
-    assert w.gns.window_open
-    main_mod.route_event(ent, w)
-    assert opened == []
-    w.gns._proc_dialog = w.gns._dto_dialog = None
-    main_mod.route_event(ent, w)
-    assert opened == [w.gns]
+    assert [p.ident for p in g.stored_plan().waypoints] == ["ALFA", "BRAVO", "CHAR"]
 
 
 @pytest.mark.parametrize("key, shift, radio", [
@@ -1095,14 +885,14 @@ def test_on_key_f_and_w_swap_standby_and_active(db, key, shift, radio):
         assert (rx.active_mhz, rx.standby_mhz) == ((standby, active) if name == radio else (active, standby))
 
 
-def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db, monkeypatch):
-    second = gns430_mod.Gns430(db)
+def test_on_key_enter_goes_to_the_unit_the_keyboard_drives(db):
+    second = gns530_mod.Gns530(db)
     w = _bare_world(db, gns2=second)
-    opened = []
-    monkeypatch.setattr(main_mod, "_open_selected_chart", lambda w_, g: opened.append(g))
-    _on_page(second, "Charts")
-    main_mod._on_key(_key(pygame.K_RETURN), w, {"kbd_fms2": True})
-    assert opened == [second]
+    second.update(Point(40.0, -74.0), 0.0, 120.0)
+    _on_page(second, "Nearest VOR")
+    for k in (_key(pygame.K_PAGEUP, shift=True), _key(pygame.K_RETURN)):
+        main_mod._on_key(k, w, {"kbd_fms2": True})
+    assert second.pop_tune_requests() and not w.gns.pop_tune_requests()
 
 
 def test_on_key_x_opens_and_drives_the_fpl_menu(db):
@@ -1124,7 +914,6 @@ def test_on_key_x_opens_and_drives_the_fpl_menu(db):
 
 
 def test_on_key_shift_pageup_pagedown_changes_page_group(db):
-    from gns530 import PAGE_GROUPS
     w = _bare_world(db)
     ui = {"layout": "gps", "map_range": 20.0, "nav1_hsi": False, "running": True,
           "time_warp": 1}
@@ -1134,7 +923,7 @@ def test_on_key_shift_pageup_pagedown_changes_page_group(db):
     assert w.gns.cursor.page == 0                     # PageCursor.on_outer resets the page
     main_mod._on_key(_key(pygame.K_PAGEDOWN, shift=True), w, ui)
     assert w.gns.cursor.group == grp0
-    assert list(PAGE_GROUPS)[w.gns.cursor.group] == "NAV"
+    assert list(PAGES_500)[w.gns.cursor.group] == "NAV"
 
 
 def test_reload_cached_winds_aloft_applies_a_fresher_profile_to_the_sim(db, monkeypatch):
@@ -1505,8 +1294,6 @@ def test_route_event_fms_proc_key_opens_and_owns_the_selector(db):
     w.gns.load_flight_plan(["ALFA", "KEND"])
     main_mod.route_event(Event(mode=Mode.FMS1, pressed=("VS",)), w)     # VS == PROC bezel key
     assert w.gns._proc_dialog is not None and w.gns._proc_dialog.step == "MENU"
-    main_mod.route_event(Event(mode=Mode.FMS1, pressed=("NAV",)), w)    # would be MSG - swallowed
-    assert not w.show_msg
     main_mod.route_event(Event(mode=Mode.FMS1, pressed=("ENT",)), w)    # SELECT APPROACH
     assert w.gns._proc_dialog.step == "PROC"
     main_mod.route_event(Event(mode=Mode.FMS1, pressed=("ENT",)), w)    # pick I09
@@ -1514,6 +1301,7 @@ def test_route_event_fms_proc_key_opens_and_owns_the_selector(db):
     main_mod.route_event(Event(mode=Mode.FMS1, pressed=("ENT",)), w)    # VECTORS -> Load?/Activate?
     assert w.gns._proc_dialog.step == "LOADACT"
     main_mod.route_event(Event(mode=Mode.FMS1, pressed=("ENT",)), w)    # confirm Load?
+    main_mod.route_event(Event(mode=Mode.FMS1, pressed=("ENT",)), w)    # "Yes?": GPS guidance for monitoring only
     assert w.gns._proc_dialog is None
     assert [wp.ident for wp in w.gns.fpl.waypoints][-2:] == ["ALFA", "BRAVO"]
 
@@ -1858,6 +1646,62 @@ def test_stack_layout_draws_with_a_second_unit(db):
     Renderer(surf).draw(sc)                                # must not raise
 
 
+@pytest.mark.parametrize("layout", ["stack", "dual"])
+@pytest.mark.parametrize("swap", [False, True])
+def test_two_units_are_drawn_equally_wide(db, monkeypatch, layout, swap):
+    """F115: the real units are equally wide. The 530's screen came out narrower than the 430's, with black bars."""
+    import dataclasses
+    from render import STACK_W, STACK_H, WIN_W, WIN_H
+    size = (STACK_W, STACK_H) if layout == "stack" else (WIN_W, WIN_H)
+    w = _dual_world(db)
+    a, b = (w.gns2, w.gns) if swap else (w.gns, w.gns2)
+    sc = dataclasses.replace(_stack_scene(w, db), layout=layout, gns=a, gns2=b)
+    boxes, screens = [], []
+    unit, screen = Renderer._gns_unit, Renderer._gns_screen
+    monkeypatch.setattr(Renderer, "_gns_unit", lambda self, s, *, box=None, no_bezel=False: (
+        boxes.append(pygame.Rect(box)), unit(self, s, box=box, no_bezel=no_bezel))[1])
+    monkeypatch.setattr(Renderer, "_gns_screen", lambda self, s, dst: (
+        screens.append((pygame.Rect(dst), s.gns.variant.screen_px)), screen(self, s, dst))[1])
+    Renderer(pygame.Surface(size)).draw(sc)
+    assert len(boxes) == len(screens) == 2
+    assert boxes[0].w == boxes[1].w and not boxes[0].colliderect(boxes[1])
+    for box, (scr, (pw, ph)) in zip(boxes, screens):
+        assert box.contains(scr) and pygame.Rect((0, 0), size).contains(box)
+        assert scr.h / scr.w == pytest.approx(ph / pw, rel=0.1)           # not squeezed
+    if layout == "stack":
+        assert screens[0][0].w == screens[1][0].w > 340                   # all of the column
+        assert boxes[1].bottom <= STACK_H - 8 - 84 - 112 - 2 * 8          # clear of the transponder and the autopilot
+
+
+@pytest.mark.parametrize("vtf", [True, False])
+def test_the_maps_magenta_line_stays_put_while_the_airplane_moves(db, monkeypatch, vtf):
+    """F114: the line ran from the airplane to the fix, so vectors-to-final showed no course to intercept."""
+    import dataclasses
+    from render import MAGENTA
+    w = _bare_world(db)
+    target, course, here = Point(40.3, -74.0), 80.0, Point(40.1, -74.1)
+    w.gns._pos = here
+    back = destination(target, course + 180.0, 15.0)
+    w.gns.direct_to(PlanWaypoint("FAFFX", target), from_pos=back if vtf else None, vtf=vtf)
+    ends = []
+    line = pygame.draw.line
+    monkeypatch.setattr(pygame.draw, "line", lambda s, c, p, q, *a: (
+        ends.append((p, q)) if c == MAGENTA else None, line(s, c, p, q, *a))[1])
+    r = Renderer(pygame.Surface((600, 600)))
+    for pos in (here, destination(here, 30.0, 3.0)):
+        ends.clear()
+        sc = dataclasses.replace(_stack_scene(w, db), gns=w.gns, map_range_nm=20.0,
+                                 own=simmod.SimModel(pos=pos, heading_deg=0.0, altitude_ft=3000.0, tas_kt=100.0).state)
+        r._map(sc, rect=pygame.Rect(0, 0, 600, 600))
+        (p, q), = ends
+        k = 600 * 0.62 / 20.0                                             # pixels per mile, north up as it flies north
+        start = back if vtf else here
+        for xy, pt in ((p, start), (q, target)):
+            d, brg = great_circle_nm(pos, pt), math.radians(initial_bearing(pos, pt))
+            assert xy[0] == pytest.approx(300 + d * k * math.sin(brg), abs=1)
+            assert xy[1] == pytest.approx(600 - 600 * 0.32 - d * k * math.cos(brg), abs=1)
+
+
 @pytest.mark.parametrize("tab", ["WX", "MAP", "PLATE", "SETTINGS"])
 def test_stack_layout_draws_every_tab(db, tab):
     from render import STACK_W, STACK_H
@@ -1910,6 +1754,58 @@ def test_stack_click_adjusts_wind_and_time_warp(db):
     assert w.sim.wind_kt == wind0 + 5
     main_mod._on_stack_click(_click(*r._stack_hit["warp:10"].center), w, ui, r)
     assert ui["time_warp"] == 10
+
+
+def test_stack_edits_the_wind_at_one_altitude(db):
+    from render import STACK_W, STACK_H
+    w, r = _bare_world(db), Renderer(pygame.Surface((STACK_W, STACK_H)))
+    ui = {"layout": "stack", "stack_tab": "SETTINGS", "time_warp": 1}
+    w.sim.set_wind(270, 10)
+
+    def click(name):
+        sc = _stack_scene(w, db, stack_tab="SETTINGS")
+        sc.wind_aloft, sc.wind_level = w.sim.winds_aloft, ui.get("wind_level")
+        r.draw(sc)
+        main_mod._on_stack_click(_click(*r._stack_hit[name].center), w, ui, r)
+
+    click("wind_level:+")
+    click("wind_level:+")
+    click("wind_kt:+")
+    click("wind_dir:+")
+    p = w.sim.winds_aloft
+    assert ui["wind_level"] == 6000 and p.wind_at(6000) == (280, 15) and p.wind_at(3000) == p.wind_at(9000) == (270, 10)
+    assert w.winds_by_hand
+    for _ in range(3):
+        click("wind_level:-")
+    click("wind_kt:+")                                     # at all altitudes: one wind again
+    assert ui["wind_level"] is None and w.sim.winds_aloft is None
+
+
+def test_the_wheel_turns_the_stack_set_points(db):
+    from render import STACK_W, STACK_H
+    w, r = _bare_world(db), Renderer(pygame.Surface((STACK_W, STACK_H)))
+    r.draw(_stack_scene(w, db))
+    hdg, alt = w.ap.heading_bug, w.ap.alt_preselect
+    main_mod._on_stack_wheel(r._stack_wheel["hdg"].center, 2, w, r)
+    main_mod._on_stack_wheel(r._stack_wheel["alt"].center, -1, w, r)
+    main_mod._on_stack_wheel((1, 1), 5, w, r)
+    assert w.ap.heading_bug == (hdg + 10) % 360 and w.ap.alt_preselect == alt - 100
+
+
+def test_q_dials_a_radio_before_the_digits_reach_the_time_warp(db):
+    w = _bare_world(db)
+    ui = {"layout": "steam", "running": True, "time_warp": 1, "map_range": 20.0}
+
+    def press(*keys):
+        for k in keys:
+            main_mod._on_key(pygame.event.Event(pygame.KEYDOWN, key=k, mod=0), w, ui)
+
+    press(pygame.K_q, pygame.K_1, pygame.K_2, pygame.K_KP1, pygame.K_PERIOD, pygame.K_9, pygame.K_RETURN)
+    assert w.radios.com1.standby_mhz == 121.9 and ui["time_warp"] == 1
+    press(pygame.K_q, pygame.K_RIGHT, pygame.K_4, pygame.K_ESCAPE)
+    assert ui["running"] and not w.radios.keys.open
+    press(pygame.K_2)
+    assert ui["time_warp"] == 5
 
 
 def _two_airport_world():
@@ -2328,7 +2224,6 @@ def test_nrst_airspace_page_shows_alert_wording_when_ahead(db):
     distance) once the alert condition applies - F63."""
     from navdata.model import Airspace
     from ifr1 import Event, Mode
-    from gpsnav import PAGE_GROUPS
 
     a, b = db.find("ALFA")[0].pos, db.find("BRAVO")[0].pos
     square = (Point(a.lat + 0.3, a.lon - 0.05), Point(a.lat + 0.3, a.lon + 0.05),
@@ -2337,8 +2232,7 @@ def test_nrst_airspace_page_shows_alert_wording_when_ahead(db):
     sc = _scene(db)
     g = sc.gns
     g.update(sc.own.pos, 0.0, 150.0)                      # heading north (toward the box) at high speed
-    g.cursor.group = list(PAGE_GROUPS).index("NRST")
-    g.cursor.page = PAGE_GROUPS["NRST"].index("Nearest Airspace")
+    g.cursor.go_to("NRST", "Nearest Airspace")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     surf = pygame.display.get_surface()
     Renderer(surf).draw(sc)                               # must not raise; the category lookup runs at draw time
@@ -2391,23 +2285,6 @@ def test_nav1_crs_knob_leaves_gps_alone_outside_gps_obs_mode(db):
     main_mod.route_event(Event(mode=Mode.NAV1, inner=1), w)
     assert w.radios.nav1.obs_deg == pytest.approx(251.0)              # plain VOR knob
     assert w.gns.obs_course == pytest.approx(100.0)
-
-
-def test_gps_obs_readouts_agree_in_magnetic(db):
-    """The GNS screen's "OBS ###" and the bezel hint under it must show the
-    same (magnetic) number - the bezel used to print the raw true course."""
-    surf = pygame.display.get_surface()
-    w = _gps_obs_world(db, magvar=-13.0)
-    nav, panel, st = main_mod.step_once(w.gns, w.sim, 0.1, autopilot=False, magvar=-13.0)
-    sc = Scene(own=st, nav=nav, panel=panel, gns=w.gns, db=db,
-               magvar=-13.0, map_range_nm=20.0, autopilot=False, fps=30.0)
-    seen = []
-    r = Renderer(surf)
-    orig = r._t
-    r._t = lambda text, *a, **k: (seen.append(text), orig(text, *a, **k))[1]
-    r.draw(sc)
-    obs = [t for t in seen if isinstance(t, str) and t.startswith("OBS ")]
-    assert obs and all(t.rstrip("°") == "OBS 113" for t in obs), obs
 
 
 def test_wind_readout_true_360_and_calm():

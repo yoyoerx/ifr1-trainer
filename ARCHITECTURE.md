@@ -78,17 +78,29 @@ driving X-Plane.
 | `ifr1.py` | IFR-1 USB HID: frames to `State` and `Event`, long presses, LEDs. See `docs/ifr1-protocol.md`. |
 | `gpsnav.py` | **The core.** Flight plan, Direct-To, sequencing, holds, OBS, procedures, CDI source and scale, VNAV, pages and menus. |
 | `gns530.py`, `gns430.py` | Thin views of `gpsnav.GpsNav` that bind a `Variant` (530, 530W, 430). No logic. |
+| `guide_pages.py` | Mixed into `GpsNav`: the page sets, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (every unit). Pure. |
+| `guide_extras.py`, `guide_extras_screen.py` | Mixed into `GpsNav` and `Screen430`: airspace alarms, user waypoint pages, crossfill and the 530W's own pages, and how they are drawn. |
+| `user_waypoints.py`, `stored_plans.py`, `facility_search.py` | User waypoints, the stored flight plans and crossfill, and Direct-To by name or city. Pure. |
+| `scheduler.py` | The Scheduler page: timed reminders that go to the unit's messages. Pure. |
+| `unit_memory.py`, `unit_settings.py` | Keep each unit's settings, user waypoints and stored plans in `data/gns-memory.json`; `unit_settings` says which settings. |
+| `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
+| `gns530_screen.py`, `gns530_font.py` | The same for the 530 and 530W, 320 x 234. `Screen530` is a `Screen430` with its own page layouts, so map, windows and icons are drawn by the same code. |
+| `gns430_map.py` | Part of both screens: the land under the map, Map Setup, and the TERRAIN page. The land is drawn once a second and kept. |
+| `gns430_bezel.py`, `gns530_bezel.py` | The fronts: keys, knobs and case. |
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
-| `ident_audio.py` | Plays the NAV idents `radios.py` keys, on pygame's mixer. |
+| `ident_audio.py` | Plays the NAV idents `radios.py` keys and the autopilot's alert tone, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
 | `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, and the wet compass (`WetCompass`). Pure. |
-| `sim_model.py` | Point-mass aircraft: turns, climb, wind, IAS hold. |
+| `sim_model.py` | Point-mass aircraft: turns and climbs (eased into and out of), wind, IAS hold. |
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
+| `landmap.py` | Reads the land map, `assets/basemap/land.bin`: tiles in three levels of detail, loaded as needed. |
+| `terrain.py` | The TERRAIN option: elevation grid, obstacles, colors, look-ahead and too-low alerts (`TerrainUnit`). Also `GroundGrid`, the ground to hit. |
 | `wmm.py` | World Magnetic Model 2025, for variation and dip at the aircraft. |
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
+| `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |
 | `photo_panel.py`, `photo_controls.py` | The `n7153w` photo panel, and its mouse controls. |
 
 ### 3.2 Connections
@@ -107,8 +119,9 @@ driving X-Plane.
 |---|---|
 | `navdata/` | Parses the cached CIFP and NASR into `NavDatabase`. |
 | `datasrc/airac.py` | AIRAC cycle and date math. The only place it lives. |
-| `datasrc/faa.py` | Downloads CIFP, NASR and the optional `artcc` and `airspace` data, with a manifest. |
+| `datasrc/faa.py` | Downloads CIFP, NASR and the optional `artcc`, `airspace` and `obstacles` data, with a manifest. |
 | `datasrc/aff.py`, `datasrc/shp.py` | Parsers for the ARTCC site file and the Class Airspace shapefile. |
+| `datasrc/landmap_build.py`, `datasrc/terrain_build.py` | Make the files in `assets/basemap/` from USGS and Natural Earth data. Run by hand, need shapely and numpy. |
 | `datasrc/wx.py` | METAR, TAF and winds aloft. |
 | `datasrc/dtpp.py` | Approach plate index and PDFs. |
 | `faa2xp/` | Installs the FAA cycle into X-Plane 12 (§5.4). |
@@ -118,17 +131,18 @@ driving X-Plane.
 
 ### 3.4 Notes on `gpsnav.py`
 
-- **One state machine for every unit.** 530, 530W and 430 differ only by `Variant` fields: screen size, rows,
-  faceplate and the `waas` flag. If a change seems to need an `if` on the unit, it belongs in a field.
+- **One state machine for every unit.** 530, 530W and 430 differ only by `Variant` fields: screen size, page set,
+  data fields, map ranges, faceplate and the `waas` flag. If a change seems to need an `if` on the unit, it belongs in a field.
 - **`update(pos, track, gs, dt)`** returns a `NavState` snapshot. Altitude is not part of it: `vnav_status(alt)`
-  and `glidepath(alt)` are asked separately.
+  and `glidepath(alt)` are asked separately, and `update_terrain(alt, vs, dt)` runs the TERRAIN alerts.
 - **Procedures.** `load_procedure` turns every ARINC leg without a fix into a synthetic one (`_expand_leg`). DME
   and RF arcs are flown as circles (`arc_centre`, F45). Each leg is tagged with its procedure, so loading a second
   one of the same kind replaces the first (F67).
 - **Holds are flown**, not just suspended: AIM entry, then laps as ordinary legs, so the autopilot needs no special
   case. A course reversal (`HF`) continues by itself; `HM` and `HA` repeat until SUSP is released.
-- **CDI scale** ramps between 5.0, 1.0 and 0.30 nm by phase of flight. The 530W uses 2.0 nm enroute and angular
-  scaling on final (F55).
+- **CDI scale** ramps between 5.0, 1.0 and 0.30 nm by phase of flight. The 530W uses 2.0 nm enroute, terminal scale within 31 nm
+  (`Variant.terminal_nm`, 30 on the others) and angular scaling on final (F55).
+- **Vectors-To-Final** is a `DirectTo` with `vtf` set: its course is the final approach course, not the one from the aircraft (F103).
 - **Dialogs are modal** and own the keys while open: Direct-To, PROC, menus and confirmations. ENT confirms an
   identifier first and activates second, as in the Pilot's Guide.
 - **No I/O.** Opening a chart is intercepted in `main.route_event`; weather pages are read in `render.py`.
@@ -142,14 +156,15 @@ driving X-Plane.
 - **`main.py` approaches.** `_auto_vloc` switches the CDI from GPS to VLOC near the FAF once the right station is
   received. It tunes the frequency itself only when nobody is flying (GPS-follow on, autopilot off); otherwise it
   posts a "TUNE VLOC" reminder.
-- **`main.py` ground contact.** There is no terrain data. Near an airport, its field elevation is the ground
-  (F71). While driving X-Plane, a touchdown on a runway hands the aircraft back.
+- **`main.py` ground contact.** The ground is `terrain.GroundGrid` (averages, not the highest points the TERRAIN alerts use). Within
+  1 nm of a runway it blends into the field elevation, and where there is no data the nearest airport's elevation counts (F71, F91). While driving X-Plane, a touchdown on a runway hands the aircraft back.
 - **`radios.py` reception.** A VOR is limited by its service volume and line of sight, and a localizer to 25 nm and
   35° of the centreline. The locked station has hysteresis. The GNS passes the approach's own ident as a hint,
-  because the two ends of a runway can share a frequency (F75).
+  because the two ends of a runway can share a frequency; the other end then counts as off the air (F75, F89). With no approach loaded it is the end being flown (F93).
 - **`radios.py` localizer courses** are magnetic and are converted with the airport's variation, not the WMM's.
 - **`autopilot.py`** flies the GPS track or the localizer whatever the course knob says. The knob matters only on
-  a VOR (F80).
+  a VOR (F80). It works in indicated altitude: `World.tick` converts to and from the true altitude of `SimModel` with
+  `World.altimeter_error_ft` (altimeter setting against the pressure of the nearest cached METAR, F88).
 - **`instruments.py`** feeds the NAV1 head from the GPS or the receiver, following the CDI key (F33). With `--dual`,
   NAV2 follows the second unit the same way.
 - **`instruments.WetCompass`** keeps state from tick to tick (`World.compass`). `World._six_pack` fills
@@ -203,7 +218,7 @@ Fetched by `datasrc/faa.py` into `data/faa/<cycle>/`, then loaded by `navdata/`.
 | Product | Gives us | Format |
 |---|---|---|
 | **CIFP** `FAACIFP18` | Instrument procedures (APPCH/SID/STAR), enroute airways, VHF/NDB navaids, waypoints, runway coding | one ARINC 424-18 fixed-width file |
-| **28 Day NASR Subscription** | Comm frequencies (`navdata/nasr.py` merges TWR/GND/ATIS/CLNC/APP/DEP/CTAF/UNICOM onto `Airport.comms`); `APT_BASE` FAA↔ICAO crosswalk. | CSV bundle (`FRQ.csv`, `APT_BASE.csv`, `NAV_BASE.csv`, `ILS_BASE.csv`, …) |
+| **28 Day NASR Subscription** | Comm frequencies (`navdata/nasr.py` merges TWR/GND/ATIS/CLNC/APP/DEP/CTAF/UNICOM onto `Airport.comms`); `APT_BASE` FAA↔ICAO crosswalk, city, use and fuel; `NAV_BASE` navaid city. | CSV bundle (`FRQ.csv`, `APT_BASE.csv`, `NAV_BASE.csv`, `ILS_BASE.csv`, …) |
 | **d-TPP** | Approach plate PDFs (`aeronav.faa.gov/d-tpp/<cycle>/<pdf_name>`, fetched individually - no bulk archive) + the chart index `d-TPP_Metafile.xml` (`.../xml_data/`, ~16 MB, per-chart `chart_code`/`chart_name`/`useraction` Added-Changed-Deleted flag/`pdf_name`); see `datasrc/dtpp.py` | PDF + XML |
 
 Both core products are US-Government public domain: we may cache, convert, and
@@ -233,14 +248,14 @@ data (training tool) but says so, loudly.
 CIFP into an X-Plane 12 install's `Custom Data/`, so the sim also gets current US
 nav data without a Navigraph subscription. `extract.py` reads `FAACIFP18` into
 X-Plane-shaped rows (reusing `navdata.cifp` line parsers); `merge.py` formats
-them and merges over the pristine `Resources/default data/earth_{nav,fix,awy,hold}.dat`
+them and merges over the pristine `Resources/default data/earth_{nav,fix,awy,hold,msa,mora}.dat`
 (a base row is replaced only when the FAA data supplies the same ident+area+
-region; everything else is kept); `install.py` copies into `Custom Data/` with a
+region; path points and MSAs go airport by airport, grid MORAs square by square;
+everything else is kept, such as markers and GLS); `install.py` copies into `Custom Data/` with a
 SHA-256 manifest and backups so `restore` is exact. Per Laminar's "Navdata in
 X-Plane 11 and 12" article (developer.x-plane.com), `Custom Data/earth_*.dat`
 *completely replace* the base layer (default `CIFP/` included) and must all share
-one cycle, so install also copies `CIFP/` and restamps `earth_mora/msa` to the
-cycle; a `FAACIFP18` there then overrides terminal procedures per US airport
+one cycle, so install also copies `CIFP/`; a `FAACIFP18` there then overrides terminal procedures per US airport
 (and its cycle must match the layer below). Non-US procedures therefore keep the
 bundled 2406 files. Without `CIFP/`, X-Plane stops at start-up with "No Procedures
 found in 'CIFP' folder".
@@ -291,7 +306,7 @@ nothing downloads one.
 | `navmath` / `airac` are pure & dependency-free | Tricky math stays unit-testable in isolation; everything builds on them. |
 | Spherical earth | Sub-knot error at these ranges; keeps the math readable. |
 | IFR-1 byte offsets live only in `ifr1.py` | One place to correct. Confirmed on hardware and pinned by captured frames in `tests/test_ifr1.py`. |
-| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate and the WAAS flag differ. Avoids a fork. |
+| **GPS state machine is one core (`gpsnav.py`), 530/430 are view configs** | The avionics logic is identical; only screen size, row count, faceplate, the WAAS flag and the page set differ. Avoids a fork. |
 | **Instrument faces drawn vector-native; only MIT/OFL assets vendored** | Keeps the repo permissive (see sec.7). We already vector-draw the HSI; CDI/AI/AP are the same kind of work. |
 | Autopilot is a pure state machine emitting `SimModel` commands | Same test discipline as the rest; the AP can later drive an X-Plane feed instead. |
 | **X-Plane feed swaps the motion source, doesn't replace it** | `World.tick` picks `feed.state` when the feed is alive, else the sim; the sim is kept synced to the last live position so a UDP dropout is seamless, not a teleport. |
@@ -316,8 +331,9 @@ be replaced cleanly.
 |---|---|---|---|
 | Cockpit label / data font | **B612** & **B612 Mono** (Airbus + ENAC) | **OFL-1.1** | **bundled** `assets/fonts/`; `render.py` uses it for all text, Consolas fallback |
 | Digital 7-/14-segment readouts (freqs, squawk, altitude, heading) | **DSEG7 / DSEG14 Classic** (keshikan) | **OFL-1.1** | **bundled** `assets/fonts/`; `Renderer.lcd()` — digits / `.` / `:` / `-` only |
-| **GNS 530 faceplate** (bezel outline, button/knob cutouts, engraved labels) | `allanglen/c172-flight-sim-panel` `parts/avionics/garmin-gns-530/faceplate.svg` | **Apache-2.0** | **bundled** `assets/instruments/garmin-gns-530/`; `render._load_bezel` recolours the laser-cut red to grey and draws it as the GPS-layout bezel; hand-drawn panel is the fallback |
-| **GNS 430 faceplate** (shorter unit — same width, ~half height) | `allanglen/c172-flight-sim-panel` `parts/avionics/garmin-gns-430/faceplate.svg` | **Apache-2.0** | **bundled** `assets/instruments/garmin-gns-430/`; used when `--unit 430`, same `_load_bezel` path; `gpsnav.VARIANT_430.screen_frac` measured off a raster |
+| **GNS 530 faceplate** | drawn by `gns530_bezel.py`, to the proportions of Figure 1-1 of its Pilot's Guide | MIT (this repo) | no asset file; `gpsnav.VARIANT_530.screen_frac` is `gns530_bezel.SCREEN`. The SVG used before (`assets/instruments/garmin-gns-530/`, Apache-2.0) is only drawn for a `Variant` that is not `native` |
+| **GNS 430 faceplate** | drawn by `gns430_bezel.py`, to the proportions of Figure 1-1 of its Pilot's Guide | MIT (this repo) | no asset file; `gpsnav.VARIANT_430.screen_frac` is `gns430_bezel.SCREEN` |
+| **Land map and terrain** (GNS map and TERRAIN page) | USGS 1:1,000,000-scale layers and 100 m elevation; Natural Earth 1:10m | public domain | **bundled** `assets/basemap/`, sources in its `PROVENANCE.md` |
 | Six-pack faces (ASI, AI, ALT, TC, HI, VSI) | `sebmatton/jQuery-Flight-Indicators` (+ ports) | **GPL-3.0** *(README says MIT; the LICENSE file is GPLv3 — LICENSE wins)* | **not vendored** — gauges drawn as vectors; provenance noted for a possible later swap |
 | CDI / HSI / RMI faces; S-TEC / King bezels; radio faces | **FlightGear** (`Aircraft/Instruments-3d`) | **GPL-2.0** | visual reference only |
 

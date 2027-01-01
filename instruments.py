@@ -206,7 +206,8 @@ class SixPack:
     airspeed_kt: float = 0.0
     pitch_deg: float = 0.0
     bank_deg: float = 0.0
-    altitude_ft: float = 0.0
+    altitude_ft: float = 0.0        # indicated: what the altimeter reads at its setting
+    pressure_alt_ft: float = 0.0    # the altimeter at 29.92 (what the transponder reports)
     vsi_fpm: float = 0.0
     heading_deg: float = 0.0        # magnetic
     turn_rate_dps: float = 0.0
@@ -531,7 +532,18 @@ class WetCompass:
         return norm360(heading_mag - self.offset)
 
 
-def six_pack(own, magvar_deg: float = 0.0) -> SixPack:
+STD_INHG = 29.92
+_FT_PER_INHG = 1000.0
+
+
+def altimeter_error_ft(setting_inhg: float, pressure_inhg: float) -> float:
+    """Indicated minus true altitude: about 1000 ft for each inch the setting is above the
+    actual sea-level pressure."""
+    return (setting_inhg - pressure_inhg) * _FT_PER_INHG
+
+
+def six_pack(own, magvar_deg: float = 0.0, baro_inhg: float = STD_INHG,
+             pressure_inhg: float = STD_INHG) -> SixPack:
     """Snapshot the six primary flight instruments from a `sim_model.Ownship`."""
     hdg = norm360(getattr(own, "heading_deg", 0.0) - magvar_deg)
     return SixPack(
@@ -539,7 +551,8 @@ def six_pack(own, magvar_deg: float = 0.0) -> SixPack:
         airspeed_kt=getattr(own, "ias_kt", None) or getattr(own, "tas_kt", 0.0),
         pitch_deg=getattr(own, "pitch_deg", 0.0),
         bank_deg=getattr(own, "bank_deg", 0.0),
-        altitude_ft=getattr(own, "altitude_ft", 0.0),
+        altitude_ft=getattr(own, "altitude_ft", 0.0) + altimeter_error_ft(baro_inhg, pressure_inhg),
+        pressure_alt_ft=getattr(own, "altitude_ft", 0.0) + altimeter_error_ft(STD_INHG, pressure_inhg),
         vsi_fpm=getattr(own, "vs_fpm", 0.0),
         heading_deg=hdg,
         turn_rate_dps=getattr(own, "turn_rate_dps", 0.0),

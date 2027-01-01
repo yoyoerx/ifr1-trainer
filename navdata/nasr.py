@@ -21,6 +21,8 @@ __all__ = ["merge_runways", "merge_comms", "load_frequencies", "faa_icao_crosswa
 
 # FREQ_USE (may be a space-joined combo) -> our category. Checked as substrings.
 _USE_MAP = [
+    ("ASOS", "ASOS"),          # "HGR ASOS", "DMW AWOS-3": first, since the airport's id is part of the text
+    ("AWOS", "AWOS"),
     ("ATIS", "ATIS"),
     ("LCL", "TWR"),
     ("GND", "GND"),
@@ -139,6 +141,49 @@ def merge_runways(db: NavDatabase, data_dir: Path) -> int:
         if info:
             apt.rwy_info = dict(info)
             updated += 1
+    return updated
+
+
+def _town(row: dict) -> str:
+    return f"{row.get('CITY', '').strip()} {row.get('STATE_CODE', '').strip()}".strip().upper()
+
+
+def _fuels(codes: str) -> tuple[str, ...]:
+    kinds = {c.strip() for c in codes.upper().split(",")}
+    out = []
+    if any(c.startswith(("100", "80", "UL", "G100")) for c in kinds):
+        out.append("Avgas")
+    if any(c.startswith(("A", "B", "J")) for c in kinds):
+        out.append("Jet")
+    if not out and "MOGAS" in kinds:
+        out.append("Mogas")
+    return tuple(out)
+
+
+def merge_places(db: NavDatabase, data_dir: Path) -> int:
+    """Attach the city, use and fuel of each airport (``APT_BASE.csv``) and the city of each navaid
+    (``NAV_BASE.csv``). Returns airports updated; a missing CSV leaves those lines of the pages blank."""
+    data_dir = Path(data_dir)
+    updated = 0
+    if (data_dir / "APT_BASE.csv").exists():
+        rows: dict[str, dict] = {}
+        for row in _rows(data_dir / "APT_BASE.csv"):
+            for key in (row.get("ARPT_ID", "").strip(), row.get("ICAO_ID", "").strip()):
+                if key:
+                    rows[key] = row
+        for apt in db.airports.values():
+            row = rows.get(apt.ident)
+            if row is None:
+                continue
+            apt.city = _town(row)
+            military = row.get("OWNERSHIP_TYPE_CODE", "").strip().startswith("M")
+            apt.use = "Military" if military else \
+                {"PU": "Public", "PR": "Private"}.get(row.get("FACILITY_USE_CODE", "").strip(), "")
+            apt.fuel = _fuels(row.get("FUEL_TYPES", ""))
+            updated += 1
+    if (data_dir / "NAV_BASE.csv").exists():
+        for row in _rows(data_dir / "NAV_BASE.csv"):
+            db.navaid_city[(row.get("NAV_ID", "").strip(), row.get("NAME", "").strip().upper())] = _town(row)
     return updated
 
 

@@ -13,6 +13,7 @@ Fixed 132-char records. Handled so far:
 * section ``P``/``E`` -- STARs
 * section ``P``/``F`` -- instrument approaches
 * section ``ER``      -- enroute airways (grouped into `Airway` objects)
+* section ``UR``      -- special-use airspace (grouped into `Airspace` objects)
 
 Unknown record types are counted and skipped.
 
@@ -26,7 +27,7 @@ import os
 import re
 from typing import Iterable, Iterator
 
-from navmath import Point, great_circle_nm
+from navmath import Point, arc_points, destination, great_circle_nm
 
 from .arinc424 import (
     opt_int,
@@ -38,7 +39,9 @@ from .arinc424 import (
     parse_vhf_freq_mhz,
 )
 from .model import (
+    SUA_KINDS,
     Airport,
+    Airspace,
     Airway,
     AirwayPoint,
     LegType,
@@ -314,6 +317,45 @@ def _service_from_continuation(ln: str) -> frozenset:
     return frozenset(_SERVICE_RE.findall(ln[40:]))
 
 
+def _sua_limit(field: str, unit: str) -> tuple[int | None, bool]:
+    """A vertical limit: (feet, above the ground). Unlimited and unknown are None."""
+    field = field.strip()
+    if field in ("GND", "SFC", "MSL"):
+        return 0, False
+    return _alt(field), unit == "A"
+
+
+def _sua_from_lines(lines: list[str]) -> Airspace:
+    """One part of a special-use airspace, from its UR records in file order: a point each, with how the boundary goes on
+    from there (G or H straight, L or R an arc around a centre, C a whole circle, E at the end)."""
+    first = next((ln for ln in lines if ln[24] in "01"), None)
+    if first is None:
+        raise ValueError("no primary record")
+    points = [ln for ln in lines if ln[24] in "01" and ln[30:32].strip()]
+    ring: list[Point] = []
+
+    def at(ln: str) -> Point:
+        return parse_latlon(ln[32:41], ln[41:51])
+
+    for i, ln in enumerate(points):
+        via = ln[30]
+        if via == "C":
+            centre, r = parse_latlon(ln[51:60], ln[60:70]), int(ln[70:74]) / 10.0
+            ring = [destination(centre, b, r) for b in range(0, 360, 10)]
+        elif via in "LR":
+            centre, to = parse_latlon(ln[51:60], ln[60:70]), at(points[(i + 1) % len(points)])
+            ring += arc_points(centre, at(ln), to, via)[:-1]
+        else:
+            ring.append(at(ln))
+    floor, floor_agl = _sua_limit(first[81:86], first[86])
+    ceiling, ceiling_agl = _sua_limit(first[87:92], first[92])
+    ident = first[9:19].strip()
+    agency = next((ln[93:123].strip() for ln in lines if ln[24] not in "01" and ln[93:123].strip()), "")
+    return Airspace(ident=ident, name=first[93:123].strip() or ident, cls=SUA_KINDS.get(first[8], "UNSPECIFIED"),
+                    floor_ft=floor, ceiling_ft=ceiling, rings=(tuple(ring),), agency=agency, floor_agl=floor_agl,
+                    ceiling_agl=ceiling_agl)
+
+
 # --------------------------------------------------------------------------- #
 # top-level parse                                                            #
 # --------------------------------------------------------------------------- #
@@ -337,6 +379,7 @@ def parse_cifp(
     # (airport, kind, ident) -> raw procedure record lines (parsed lazily later)
     proc_acc: dict[tuple[str, str, str], list[str]] = {}
     airway_acc: dict[str, list[AirwayPoint]] = {}
+    sua_acc: dict[str, list[str]] = {}
 
     for ln in iter_lines(source):
         if len(ln) < 14 or ln[0] != "S":
@@ -385,6 +428,8 @@ def parse_cifp(
             elif section == "E" and sub_de == "R":
                 ident, pt = _airway_point_from_line(ln)
                 airway_acc.setdefault(ident, []).append(pt)
+            elif section == "U" and sub_de == "R":
+                sua_acc.setdefault(ln[6:20], []).append(ln)      # region, type, designation, part
             # everything else: not in this slice
         except ValueError:
             if strict:
@@ -404,6 +449,14 @@ def parse_cifp(
     for ident, pts in airway_acc.items():
         pts.sort(key=lambda p: p.seq)
         db.add_airway(Airway(ident, tuple(pts)))
+
+    for lines in sua_acc.values():
+        try:
+            db.add_airspace(_sua_from_lines(lines))
+        except ValueError:
+            if strict:
+                raise
+            skipped += 1
 
     if skipped:
         db.notes.append(f"{skipped} record(s) skipped (parse errors)")

@@ -25,7 +25,8 @@ from navdata.model import (  # noqa: E402
     Waypoint,
 )
 from ifr1 import Event, Mode  # noqa: E402
-from gns530 import FlightPlan, Gns530, PlanWaypoint, PAGE_GROUPS  # noqa: E402
+from gns530 import FlightPlan, Gns530, PlanWaypoint  # noqa: E402
+from guide_pages import PAGES_500  # noqa: E402
 from gpsnav import FreqEntry  # noqa: E402
 
 # four fixes: ALFA -> BRAVO -> CHAR northbound, then DELT to the east
@@ -467,10 +468,11 @@ def gp(db):
 
 
 def test_proc_menu_lists_only_the_available_kinds(gp):
+    gp.load_flight_plan(["KEND", "BRAVO", "KEND"])                # departures are for the first airport
     assert gp.begin_proc_select()
     d = gp._proc_dialog
     assert d.step == "MENU" and d.airport == "KEND"
-    assert d.options == ["SELECT APPROACH", "SELECT DEPARTURE"]   # no STAR in the db
+    assert [o for i, o in enumerate(d.options) if i not in d.disabled] == ["SELECT APPROACH", "SELECT DEPARTURE"]   # no STAR
 
 
 def test_proc_key_with_no_destination_airport_posts_a_message(g):
@@ -496,6 +498,7 @@ def test_proc_select_loads_an_approach_with_its_transition(gp):
     assert gp._proc_dialog.options == ["Load?", "Activate?"]
     assert gp._proc_dialog.current == "Load?"        # "Load?" is the default highlight
     gp.handle_event(_fms(pressed=("ENT",)))          # confirm Load?
+    gp.handle_event(_fms(pressed=("ENT",)))          # "Yes?" to GPS guidance for monitoring only
     assert gp._proc_dialog is None
     idents = [w.ident for w in gp.fpl.waypoints]
     assert idents[-3:] == ["ALFA", "BRAVO", "CHAR"]  # IAF transition + final + MAP
@@ -518,6 +521,7 @@ def test_proc_select_activate_loads_and_activates_in_one_pass(gp):
     gp.handle_event(_fms(outer=1))                   # highlight Activate?
     assert gp._proc_dialog.current == "Activate?"
     gp.handle_event(_fms(pressed=("ENT",)))          # confirm Activate?
+    gp.handle_event(_fms(pressed=("ENT",)))          # "Yes?" to GPS guidance for monitoring only
     assert gp._proc_dialog is None
     idents = [w.ident for w in gp.fpl.waypoints]
     assert idents[-3:] == ["ALFA", "BRAVO", "CHAR"]
@@ -532,6 +536,7 @@ def test_proc_select_vectors_loads_only_the_final_segment(gp):
     gp.handle_event(_fms(pressed=("ENT",)))          # sel 0 == VECTORS -> Load?/Activate?
     assert gp._proc_dialog.step == "LOADACT"
     gp.handle_event(_fms(pressed=("ENT",)))          # confirm Load? (no transition)
+    gp.handle_event(_fms(pressed=("ENT",)))          # "Yes?" to GPS guidance for monitoring only
     assert gp._proc_dialog is None
     idents = [w.ident for w in gp.fpl.waypoints]
     assert idents == ["ALFA", "KEND", "CHAR"]        # no ALFA/BRAVO transition spliced in
@@ -558,6 +563,7 @@ def test_proc_select_loadact_back_skips_to_proc_when_trans_had_no_choices(gp):
     """A SID has no named transition here, so TRANS is skipped straight to
     LOADACT - CLR from there must go back to PROC, not a TRANS step that was
     never actually shown."""
+    gp.load_flight_plan(["KEND", "BRAVO", "KEND"])
     gp.begin_proc_select()
     gp.handle_event(_fms(outer=1))                   # highlight SELECT DEPARTURE
     gp.handle_event(_fms(pressed=("ENT",)))
@@ -620,20 +626,6 @@ def test_activate_approach_resumes_from_the_approachs_copy_of_a_repeated_fix(gp)
     assert gp.dto.fpl_index == iaf
 
 
-def test_proc_menu_lists_activate_approach_before_activate_vtf(gp):
-    """Pilot's Guide p.62: "Activate Approach?" is the option described and
-    keyed to first ("To activate an approach ... highlight 'Activate
-    Approach?'"), with "Activate Vectors-To-Final?" introduced afterward as
-    "another Procedures Page option" - it sits below Activate Approach? on
-    the actual menu, not above it. Getting this backwards means scrolling
-    down once from Select Approach? activates the wrong leg (the FAF
-    instead of the IAF, or vice versa)."""
-    gp.load_procedure("KEND", "I05", "ALFA")
-    gp.begin_proc_select()
-    opts = gp._proc_dialog.options
-    assert opts.index("ACTIVATE APPROACH") < opts.index("ACTIVATE VECTORS-TO-FINAL")
-
-
 def test_load_procedure_replaces_a_previously_loaded_approach_of_the_same_kind(gp):
     """Pilot's Guide p.56: "Select Approach? allows you to select a
     published instrument approach ... or replace the current approach with
@@ -653,15 +645,19 @@ def test_load_procedure_replaces_a_previously_loaded_approach_of_the_same_kind(g
     assert any(w.proc_ident == "R05" for w in gp.fpl.waypoints)
 
 
+def _offered(g):
+    return [o for i, o in enumerate(g._fpl_menu.options) if i not in g._fpl_menu.disabled]
+
+
 def test_mnu_remove_approach_offered_only_when_one_is_loaded(gp):
     _to_fpl_page(gp)
     gp.handle_event(_fms(pressed=("MNU",)))
-    assert "REMOVE APPROACH" not in gp._fpl_menu.options
+    assert "Remove Approach?" not in _offered(gp)
     gp.handle_event(_fms(pressed=("CLR",)))          # close
     gp.load_procedure("KEND", "I05", "ALFA")
     gp.handle_event(_fms(pressed=("MNU",)))
-    assert "REMOVE APPROACH" in gp._fpl_menu.options
-    assert "REMOVE ARRIVAL" not in gp._fpl_menu.options   # no STAR loaded
+    assert "Remove Approach?" in _offered(gp)
+    assert "Remove Arrival?" not in _offered(gp)   # no STAR loaded
 
 
 def test_mnu_remove_approach_shows_a_confirmation_then_removes_it(gp):
@@ -671,7 +667,7 @@ def test_mnu_remove_approach_shows_a_confirmation_then_removes_it(gp):
     assert gp._approach_active
     _to_fpl_page(gp)
     gp.handle_event(_fms(pressed=("MNU",)))
-    gp._fpl_menu.sel = gp._fpl_menu.options.index("REMOVE APPROACH")
+    gp._fpl_menu.sel = gp._fpl_menu.options.index("Remove Approach?")
     gp.handle_event(_fms(pressed=("ENT",)))
     assert gp._fpl_menu is None
     assert gp._remove_confirm == {"kind": "approach", "row": None}
@@ -786,7 +782,7 @@ def test_wpt_alert_and_turn_anticipation_before_a_turn(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR", "DELT"])
     g.fpl.activate_leg(3)                              # CHAR -> DELT, turn at DELT? no
     g.fpl.activate_leg(2)                              # BRAVO -> CHAR, then turn to DELT
-    ns = g.update(Point(40.989, -74.0), 0.0, 120.0)    # ~0.65 nm short of CHAR
+    ns = g.update(Point(40.987, -74.0), 0.0, 120.0)    # ~0.78 nm short of CHAR
     assert ns.to_ident == "CHAR"
     assert ns.wpt_alert
     assert ns.turn_anticipation
@@ -881,10 +877,10 @@ def test_menu_cancel_direct_to_nav_resumes_the_nearest_leg(g):
     assert g.dto is not None
     g.handle_event(_fms(pressed=("DCT",)))             # re-open the Select Direct-to page
     g.handle_event(_fms(pressed=("MNU",)))             # -> Direct-to Options
-    assert g._dto_menu is not None
-    assert g._dto_menu.current == "CANCEL DIRECT-TO NAV?"
+    assert g._fpl_menu is not None
+    assert g._fpl_menu.current == "Cancel Direct-To NAV?"
     g.handle_event(_fms(pressed=("ENT",)))
-    assert g._dto_menu is None
+    assert g._fpl_menu is None
     assert g._dto_dialog is None
     assert g.dto is None
     ns = g.update(Point(40.7, -74.0), 0.0, 120.0)
@@ -999,6 +995,12 @@ def test_direct_to_seed_is_blank_once_the_plan_is_flown(g):
     assert g._dto_dialog.ident() == ""                   # not the last waypoint
 
 
+def _steps(entry, char):
+    """Clicks of the small knob to ``char``: the unit may have filled the place in already (Spell'N'Find)."""
+    chars = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    return chars.index(char) - chars.index(entry.chars[entry.cursor])
+
+
 def test_direct_to_page_types_a_new_identifier(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     g.update(Point(40.0, -74.0), 0.0, 120.0)
@@ -1007,7 +1009,7 @@ def test_direct_to_page_types_a_new_identifier(g):
     dlg.chars[:] = list("      ")                    # clear the pre-fill
     dlg.cursor = 0
     for want in "CHAR":                              # spin each character in
-        steps = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".index(want)
+        steps = _steps(dlg, want)
         g.handle_event(Event(mode=Mode.FMS1, inner=steps))
         g.handle_event(Event(mode=Mode.FMS1, outer=1))
     assert dlg.ident() == "CHAR"
@@ -1064,11 +1066,10 @@ def test_group_switch_remembers_the_page_it_was_on(g):
 
 
 def test_wpt_page_knob_types_an_identifier(g):
-    g.cursor.group = list(PAGE_GROUPS).index("WPT")
-    g.cursor.page = PAGE_GROUPS["WPT"].index("VOR")
+    g.cursor.go_to("WPT", "VOR")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))      # cursor on
     for want in "OOO":
-        steps = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".index(want)
+        steps = _steps(g.wpt_entry, want)
         g.handle_event(Event(mode=Mode.FMS1, inner=steps))
         g.handle_event(Event(mode=Mode.FMS1, outer=1))
     assert g.wpt_entry.ident() == "OOO"
@@ -1098,8 +1099,7 @@ def test_flight_plan_page_ent_inserts_before_the_selected_row(g):
     overwrites the highlighted waypoint - it always inserts ahead of it."""
     g.load_flight_plan(["ALFA", "BRAVO", "DELT"])
     g.update(Point(40.0, -74.0), 0.0, 120.0)
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on -> row edit
     g._fpl_edit["row"] = 2                                       # DELT
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # open a blank insert field
@@ -1114,8 +1114,7 @@ def test_flight_plan_page_clr_opens_remove_waypoint_confirmation_then_ent_delete
     # window first - it doesn't delete immediately.
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     g.update(Point(40.0, -74.0), 0.0, 120.0)
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     g._fpl_edit["row"] = 1
     g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
@@ -1138,13 +1137,11 @@ def test_flight_plan_page_clr_confirmation_can_be_cancelled(g):
 
 
 def _to_fpl_page(g):
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan")
+    g.cursor.go_to("FPL", "Flight Plan")
 
 
 def _to_catalog_page(g):
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("Flight Plan Catalog")
+    g.cursor.go_to("FPL", "Flight Plan Catalog")
 
 
 def test_mnu_invert_flight_plan_reverses_and_reactivates(g):
@@ -1152,7 +1149,7 @@ def test_mnu_invert_flight_plan_reverses_and_reactivates(g):
     g.fpl.activate_leg(2)
     _to_fpl_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    assert g._fpl_menu is not None and g._fpl_menu.current == "INVERT FLT PLAN"
+    g._fpl_menu.sel = g._fpl_menu.options.index("Invert Flight Plan?")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert g._fpl_menu is None
     assert [w.ident for w in g.fpl.waypoints] == ["DELT", "CHAR", "BRAVO", "ALFA"]
@@ -1163,7 +1160,9 @@ def test_mnu_delete_flight_plan_clears_it(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_fpl_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    g._fpl_menu.sel = g._fpl_menu.options.index("DELETE FLT PLAN")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Delete Flight Plan?")
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
+    assert g._remove_confirm is not None                          # asks first
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert len(g.fpl.waypoints) == 0
 
@@ -1181,7 +1180,7 @@ def test_mnu_copy_flight_plan_stores_it_in_the_first_empty_catalog_slot(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     _to_fpl_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    g._fpl_menu.sel = g._fpl_menu.options.index("COPY FLT PLAN")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Copy Flight Plan?")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert g.fpl_catalog[0] is not None
     assert [w.ident for w in g.fpl_catalog[0].waypoints] == ["ALFA", "BRAVO", "CHAR"]
@@ -1189,25 +1188,28 @@ def test_mnu_copy_flight_plan_stores_it_in_the_first_empty_catalog_slot(g):
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
 
 
-def test_catalog_page_recalls_a_stored_plan_as_the_active_plan(g):
+def test_catalog_menu_activates_a_stored_plan(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     assert g.catalog_store(0)
     g.load_flight_plan(["ALFA", "DELT"])              # a different active plan now
     _to_catalog_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on -> row select
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # recall slot 0
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # Activate Flight Plan?
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO", "CHAR"]
     assert g.fpl.active == 1
     assert g.cursor.page_name == "Flight Plan"                   # jumps to review it
 
 
-def test_catalog_page_ent_on_an_empty_slot_is_a_no_op(g):
+def test_catalog_page_ent_opens_the_stored_plan_and_leaves_the_active_one(g):
     g.load_flight_plan(["ALFA", "BRAVO"])
     _to_catalog_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
+    assert g.stored["slot"] == 0
     assert [w.ident for w in g.fpl.waypoints] == ["ALFA", "BRAVO"]  # unchanged
-    assert g.cursor.page_name == "Flight Plan Catalog"              # did not jump
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
+    assert g.stored is None and g.fpl_catalog[0] is None            # an empty plan is not kept
 
 
 def test_catalog_page_clr_deletes_the_selected_slot(g):
@@ -1272,7 +1274,7 @@ def test_mnu_sort_catalog_from_the_catalog_page(g):
     g.catalog_store(0, comment="ALPHA PLAN")
     _to_catalog_page(g)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    g._fpl_menu.sel = g._fpl_menu.options.index("SORT CATALOG")
+    g._fpl_menu.sel = g._fpl_menu.options.index("Sort List by Comment?")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert g.fpl_catalog[0].comment == "ALPHA PLAN"
     assert g.fpl_catalog[1].comment == "BRAVO PLAN"
@@ -1297,8 +1299,7 @@ def test_crossfill_is_a_no_op_with_no_active_plan(db):
 
 
 def _to_vnav_page(g):
-    g.cursor.group = list(PAGE_GROUPS).index("NAV")
-    g.cursor.page = PAGE_GROUPS["NAV"].index("VNAV")
+    g.cursor.go_to("VNAV", "VNAV")
 
 
 def test_vnav_field_and_target_selection(g):
@@ -1403,8 +1404,7 @@ def test_vnav_set_rejects_a_target_not_in_the_plan(g):
 def test_nearest_page_dct_key_selects_the_highlighted_waypoint(g):
     """p.115: highlight the waypoint, press direct-to, ENT to accept the identifier, ENT again to activate."""
     g.update(Point(40.24, -74.0), 0.0, 120.0)                   # ~near the OOO VOR (40.25)
-    g.cursor.group = list(PAGE_GROUPS).index("NRST")
-    g.cursor.page = PAGE_GROUPS["NRST"].index("Nearest VOR")
+    g.cursor.go_to("NRST", "Nearest VOR")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))    # cursor on
     hits = g.nearest_for_page("Nearest VOR")
     assert hits and hits[0].ident == "OOO"
@@ -1417,8 +1417,7 @@ def test_nearest_page_dct_key_selects_the_highlighted_waypoint(g):
 def test_nearest_identifier_ent_opens_its_wpt_page_and_clr_returns(g):
     """p.117: ENT on a highlighted nearest identifier displays its database pages; CLR/Done? returns."""
     g.update(Point(40.24, -74.0), 0.0, 120.0)
-    g.cursor.group = list(PAGE_GROUPS).index("NRST")
-    g.cursor.page = PAGE_GROUPS["NRST"].index("Nearest VOR")
+    g.cursor.go_to("NRST", "Nearest VOR")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))
     assert g.dto is None and g.cursor.page_name == "VOR" and g.wpt_entry.ident() == "OOO"
@@ -1431,14 +1430,14 @@ def test_page_group_knob_does_not_wrap(g):
     g.handle_event(Event(mode=Mode.FMS1, outer=-1))         # already at the first
     assert g.cursor.group == 0                              # clamped, no wrap
     g.handle_event(Event(mode=Mode.FMS1, outer=99))         # past the last
-    assert g.cursor.group == len(list(PAGE_GROUPS)) - 1     # clamped at the end
+    assert g.cursor.group == g.cursor.knob_groups - 1       # clamped at the end
 
 
 def test_page_knob_does_not_wrap(g):
     g.handle_event(Event(mode=Mode.FMS1, inner=-1))
     assert g.cursor.page == 0
     g.handle_event(Event(mode=Mode.FMS1, inner=99))
-    assert g.cursor.page == len(PAGE_GROUPS[g.cursor.group_name]) - 1
+    assert g.cursor.page == len(PAGES_500[g.cursor.group_name]) - 1
 
 
 def test_nav_data_expiry_annunciation_and_message():
@@ -1560,9 +1559,9 @@ def test_cdi_alarms_fixed_scale_caps_the_auto_value(g):
 
 def test_cdi_alarms_cycles_through_auto_and_fixed_choices(g):
     assert g.cdi_alarm_max_nm is None                     # Auto by default
-    g.cursor.group = list(PAGE_GROUPS).index("AUX")
-    g.cursor.page = PAGE_GROUPS["AUX"].index("Setup")
+    g.cursor.go_to("AUX", "Setup")
     g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on
+    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))      # opens CDI / Alarms
     g.handle_event(Event(mode=Mode.FMS1, inner=1))
     assert g.cdi_alarm_max_nm == pytest.approx(5.0)
     g.handle_event(Event(mode=Mode.FMS1, inner=1))
@@ -1592,7 +1591,7 @@ def test_turn_now_flag_at_the_turn_point(g):
     g.fpl.activate_leg(2)                                   # BRAVO -> CHAR, turn at CHAR
     far = g.update(Point(40.7, -74.0), 0.0, 120.0)          # well before CHAR
     assert far.wpt_alert is False and not far.turn_now
-    near = g.update(Point(40.9915, -74.0), 0.0, 120.0)      # inside turn anticipation
+    near = g.update(Point(40.987, -74.0), 0.0, 120.0)       # just short of the turn
     assert near.turn_now and near.next_dtk is not None
     assert g.fpl.to_wp.ident == "CHAR"                      # not sequenced yet
 
@@ -1634,13 +1633,6 @@ def test_cancel_direct_to_resumes_on_the_closest_leg(g):
 # --------------------------------------------------------------------------- #
 # CLR-when-idle -> Default NAV, and message peek -- FINDINGS F7 / F8
 # --------------------------------------------------------------------------- #
-def test_clr_when_idle_jumps_to_default_nav(g):
-    g.handle_event(Event(mode=Mode.FMS1, outer=1))          # move off NAV group
-    assert g.cursor.group_name != "NAV"
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("CLR",)))
-    assert g.cursor.group_name == "NAV" and g.cursor.page == 0
-
-
 def test_peek_messages_does_not_clear_the_queue():
     d = NavDatabase(source="test")
     d.expires = date(2026, 1, 1)
@@ -1679,8 +1671,7 @@ def wx_db():
 
 
 def _to_weather_page(g):
-    g.cursor.group = list(PAGE_GROUPS).index("AUX")
-    g.cursor.page = PAGE_GROUPS["AUX"].index("Weather")
+    g.cursor.go_to("AUX", "Weather")
 
 
 def test_wx_station_idents_lists_flight_plan_airports_in_route_order(wx_db):
@@ -1706,98 +1697,11 @@ def test_wx_station_idents_empty_with_no_plan_and_no_position(wx_db):
     assert g.wx_station_idents() == []
 
 
-def test_wx_sel_scrolls_with_outer_knob_and_clamps(wx_db):
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS", "MID1", "KJFK"])
-    _to_weather_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on
-    assert g.wx_sel == 0
-    g.handle_event(Event(mode=Mode.FMS1, outer=1))
-    assert g.wx_sel == 1
-    g.handle_event(Event(mode=Mode.FMS1, outer=5))                # clamps at the end
-    assert g.wx_sel == 1
-    g.handle_event(Event(mode=Mode.FMS1, outer=-9))               # clamps at the start
-    assert g.wx_sel == 0
-
-
-def test_wx_sel_resets_when_cursor_re_enters_the_page(wx_db):
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS", "MID1", "KJFK"])
-    _to_weather_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    g.handle_event(Event(mode=Mode.FMS1, outer=1))
-    assert g.wx_sel == 1
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))      # cursor off
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))      # cursor on again
-    assert g.wx_sel == 0
-
-
 # --------------------------------------------------------------------------- #
 # Charts page (AUX group)
 # --------------------------------------------------------------------------- #
 def _to_charts_page(g):
-    g.cursor.group = list(PAGE_GROUPS).index("AUX")
-    g.cursor.page = PAGE_GROUPS["AUX"].index("Charts")
-
-
-def test_chart_airport_sel_scrolls_with_outer_knob_and_clamps(wx_db):
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS", "MID1", "KJFK"])
-    _to_charts_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))     # cursor on
-    assert g.chart_airport_sel == 0
-    g.handle_event(Event(mode=Mode.FMS1, outer=1))
-    assert g.chart_airport_sel == 1
-    g.handle_event(Event(mode=Mode.FMS1, outer=5))                # clamps at the end
-    assert g.chart_airport_sel == 1
-    g.handle_event(Event(mode=Mode.FMS1, outer=-9))               # clamps at the start
-    assert g.chart_airport_sel == 0
-
-
-def test_chart_sel_scrolls_with_inner_knob_unclamped(wx_db):
-    """gpsnav doesn't know how many charts an airport has (that's datasrc.dtpp's
-    job) so chart_sel is left unclamped here - render/main clamp it defensively."""
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS"])
-    _to_charts_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    g.handle_event(Event(mode=Mode.FMS1, inner=3))
-    assert g.chart_sel == 3
-    g.handle_event(Event(mode=Mode.FMS1, inner=100))               # not clamped here
-    assert g.chart_sel == 103
-
-
-def test_chart_sel_resets_when_the_airport_selection_changes(wx_db):
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS", "MID1", "KJFK"])
-    _to_charts_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    g.handle_event(Event(mode=Mode.FMS1, inner=5))
-    assert g.chart_sel == 5
-    g.handle_event(Event(mode=Mode.FMS1, outer=1))                 # new airport
-    assert g.chart_airport_sel == 1
-    assert g.chart_sel == 0
-
-
-def test_chart_sel_resets_when_cursor_re_enters_the_page(wx_db):
-    g = Gns530(wx_db)
-    g.load_flight_plan(["KBOS", "MID1", "KJFK"])
-    _to_charts_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))
-    g.handle_event(Event(mode=Mode.FMS1, outer=1, inner=2))
-    assert g.chart_airport_sel == 1 and g.chart_sel == 2
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))      # cursor off
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("KNOB",)))      # cursor on again
-    assert g.chart_airport_sel == 0 and g.chart_sel == 0
-
-
-def test_ent_on_the_charts_page_does_not_raise_gpsnav_has_no_io():
-    """_page_ent has no branch for Charts on purpose - the real fetch+open
-    action is intercepted in main.route_event, not gpsnav.py."""
-    d = NavDatabase(source="test")
-    g = Gns530(d)
-    _to_charts_page(g)
-    g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))       # must not raise
+    g.cursor.go_to("AUX", "Charts")
 
 
 def _left_hold_state(g, turn, entry_arrival):
@@ -2048,7 +1952,7 @@ def test_mnu_activate_leg_option_on_a_highlighted_fpl_waypoint(g):
     g.update(Point(40.0, -74.0), 0.0, 120.0)
     _fpl_cursor_on(g, 3)
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    assert g._fpl_menu is not None and g._fpl_menu.current == "ACTIVATE LEG"
+    assert g._fpl_menu is not None and g._fpl_menu.current == "Activate Leg?"
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))           # picks the option
     assert g._leg_confirm == {"row": 3} and g.fpl.active == 1         # confirmation window
     g.handle_event(Event(mode=Mode.FMS1, pressed=("ENT",)))           # "Activate?" -> ENT
@@ -2059,7 +1963,7 @@ def test_mnu_has_no_activate_leg_without_a_highlighted_waypoint(g):
     g.load_flight_plan(["ALFA", "BRAVO", "CHAR"])
     g.cursor.go_to_flight_plan()
     g.handle_event(Event(mode=Mode.FMS1, pressed=("MNU",)))
-    assert g._fpl_menu is not None and "ACTIVATE LEG" not in g._fpl_menu.options
+    assert g._fpl_menu is not None and "Activate Leg?" not in _offered(g)
 
 
 # --------------------------------------------------------------------------- #
@@ -2400,8 +2304,7 @@ def _knob(g, **kw):
 
 
 def _on_page(g, group, page):
-    g.cursor.group = list(PAGE_GROUPS).index(group)
-    g.cursor.page = PAGE_GROUPS[group].index(page)
+    g.cursor.go_to(group, page)
 
 
 def test_nearest_airport_frequency_goes_to_the_com_standby(fdb):

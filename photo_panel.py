@@ -12,12 +12,13 @@ Art is looked up in ``data/panels/n7153w/`` first (gitignored, local), then
     dial-<name>.png             optional sharper faces without needles, 350x350 master px
                                 (airspeed, altimeter, tachometer, egt, clock)
     dial-hobbs.png              optional hour meter with an empty counter window, 300x300
+    button-<word>.png           optional TAXI / TAKEOFF / LAND button: blank, taxi, takeoff, land (196x90 master px)
     digits.png                  optional digits for the hour meters' drums (see DIGIT_SHEET)
 
 Nothing is required: without art the panel is drawn plain, with the same
 instruments in the same places.
 
-Engine and fuel gauges are set dressing. The trainer has no engine model, so
+The fuel gauges follow ``fuel.py``. The engine gauges are set dressing. The trainer has no engine model, so
 the tachometer follows airspeed and climb, and the rest sit at normal readings.
 """
 
@@ -29,6 +30,7 @@ from pathlib import Path
 
 import pygame
 
+from fuel import TANK_GAL
 from navmath import norm360
 
 MASTER_W, MASTER_H = 3168, 1344
@@ -50,7 +52,7 @@ FACE_SIZE = {"clock": 260}
 # right, so this is not quite the middle of the opening.
 PIVOTS = {"airspeed": (507, 422), "altimeter": (526, 785), "tachometer": (2931, 427),
           "egt": (2592, 463), "clock": (1011, 865)}
-SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
+SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1754, 645, 277, 30), "xpdr": (1890, 782, 338, 80)}
 MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
 COMPASS = (88, 517, 134, 100)
 # The edge-meter strips: (rect, gauges). A gauge is (legend, middle as a fraction of the strip,
@@ -71,6 +73,7 @@ STRIPS = {
 _STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
 KNOBS = ((569, 550, 31), (931, 560, 38))
+BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
 PAINT = (226, 226, 212)
@@ -142,8 +145,10 @@ def alt_angles(ft: float) -> tuple[float, float, float]:
     return ft % 1000 * 0.36, ft % 10000 * 0.036, ft % 100000 * 0.0036
 
 
-def rpm_estimate(ias_kt: float, vs_fpm: float) -> float:
+def rpm_estimate(ias_kt: float, vs_fpm: float, *, windmilling: bool = False) -> float:
     """A believable tachometer reading; the trainer has no engine model."""
+    if windmilling:                            # the airflow turns the propeller
+        return ias_kt * 15.0
     if ias_kt < 5:
         return 800.0
     return max(1000.0, min(2650.0, 2430 + (ias_kt - 105) * 11 + max(-600.0, min(600.0, vs_fpm)) * 0.5))
@@ -170,6 +175,24 @@ def drum_positions(units: float, n: int, *, rolling: bool) -> list[float]:
     for i in range(1, n):
         out.append(math.floor(units / 10 ** i) % 10 + max(0.0, out[-1] - 9.0))
     return out[::-1]
+
+
+# 5 x 7 dot-matrix characters, a row per number, for the SL 40
+_DOTS = {
+    "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14), "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (31, 2, 4, 2, 1, 17, 14), "4": (2, 6, 10, 18, 31, 2, 2), "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14), "7": (31, 1, 2, 4, 8, 8, 8), "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 12), ".": (0, 0, 0, 0, 0, 12, 12), "s": (0, 0, 14, 16, 14, 1, 30),
+}
+
+
+_SL40_CELL = .0523           # a character's share of the window's width
+
+
+def sl40_line(active_mhz: float, standby_mhz: float) -> str:
+    """What the SL 40 shows: the active frequency, "s" and the standby, two decimals each."""
+    a, b = (f"{round(m * 1000) // 10 / 100:.2f}" for m in (active_mhz, standby_mhz))
+    return f"{a} s{b}"
 
 
 def _find_art(stem: str, dirs) -> pygame.Surface | None:
@@ -211,6 +234,8 @@ class PhotoPanel:
         self._hobbs = self._tach_face = None           # the same for the hour meters
         self._digits = _find_art("digits", art_dirs)
         self._digit_cache: dict = {}
+        self._button_art = {n: _find_art(f"button-{n}", art_dirs) for n in ("blank", "taxi", "takeoff", "land")}
+        self._buttons: dict = {}
         tile = _find_art("dial-hobbs", art_dirs)
         if tile is not None:
             q = self.rect((*HOBBS_TILE[:2], HOBBS_TILE[2], HOBBS_TILE[2]))
@@ -351,34 +376,49 @@ class PhotoPanel:
         return cut, (round(x * k) - q, round(y * k) - q)
 
     def _paint_strips(self):
-        """The two edge-meter strips. Their pointers never move, so they are
-        painted once into the background."""
+        """Both edge-meter strips, painted into the background."""
+        for name in STRIPS:
+            img, r = self._strip(name)
+            self.bg.blit(img, r)
+
+    def _strip(self, name, values=()):
+        """One strip at window size, and where it goes. ``values``: its pointers, 0..1, if not as in the photo."""
         col = {"g": (38, 140, 110), "r": RED, "y": YELLOW}
-        for (x, y, w, h), gauges in STRIPS.values():
-            K = self.k * _SS
-            s = pygame.Surface((round(w * K), round(h * K)))
-            s.fill((20, 22, 23))
-            W = s.get_width()
-            for f in _STRIP_DIVIDERS:
-                pygame.draw.line(s, (52, 54, 56), (W * f, 0), (W * f, s.get_height()), max(1, round(2 * K)))
-            for legend, mid, half, dots, numbers, val, bands in gauges:
-                cx = W * mid
-                at = lambda f: cx + (2 * f - 1) * half * K
-                for a, b, c in bands:
-                    top, tall = (26, 15) if c == "r" else (29, 9)
-                    pygame.draw.rect(s, col[c], (at(a), top * K, at(b) - at(a), tall * K))
-                for f in dots:
-                    pygame.draw.circle(s, PAINT, (at(f), 34 * K), 3.6 * K)
-                for f, t in numbers.items():
-                    self.text(s, t, at(f), 14 * K, 15 * K)
-                self.text(s, legend, cx, 54 * K, 15 * K)
-                # the pointer turns about a point under the middle of the scale, hidden below the window
-                cy, top = (h + 20) * K, 27 * K
-                tx = cx + (at(val) - cx) * (cy - top) / (cy - 34 * K)      # so it crosses the dots at ``val``
-                pygame.draw.polygon(s, (240, 240, 232), [(tx - 1.4 * K, top), (tx + 1.4 * K, top),
-                                                         (cx + 3.5 * K, cy), (cx - 3.5 * K, cy)])
-            r = self.rect((x, y, w, h))
-            self.bg.blit(pygame.transform.smoothscale(s, r.size), r)
+        (x, y, w, h), gauges = STRIPS[name]
+        K = self.k * _SS
+        s = pygame.Surface((round(w * K), round(h * K)))
+        s.fill((20, 22, 23))
+        W = s.get_width()
+        for f in _STRIP_DIVIDERS:
+            pygame.draw.line(s, (52, 54, 56), (W * f, 0), (W * f, s.get_height()), max(1, round(2 * K)))
+        for i, (legend, mid, half, dots, numbers, val, bands) in enumerate(gauges):
+            val = values[i] if values else val
+            cx = W * mid
+            at = lambda f: cx + (2 * f - 1) * half * K
+            for a, b, c in bands:
+                top, tall = (26, 15) if c == "r" else (29, 9)
+                pygame.draw.rect(s, col[c], (at(a), top * K, at(b) - at(a), tall * K))
+            for f in dots:
+                pygame.draw.circle(s, PAINT, (at(f), 34 * K), 3.6 * K)
+            for f, t in numbers.items():
+                self.text(s, t, at(f), 14 * K, 15 * K)
+            self.text(s, legend, cx, 54 * K, 15 * K)
+            # the pointer turns about a point under the middle of the scale, hidden below the window
+            cy, top = (h + 20) * K, 27 * K
+            tx = cx + (at(val) - cx) * (cy - top) / (cy - 34 * K)      # so it crosses the dots at ``val``
+            pygame.draw.polygon(s, (240, 240, 232), [(tx - 1.4 * K, top), (tx + 1.4 * K, top),
+                                                     (cx + 3.5 * K, cy), (cx - 3.5 * K, cy)])
+        r = self.rect((x, y, w, h))
+        return pygame.transform.smoothscale(s, r.size), r
+
+    _fuel = None                    # (pointer positions, the picture, where)
+
+    def draw_fuel(self, dst, left_gal, right_gal, psi):
+        """Left tank, fuel pressure, right tank."""
+        at = tuple(round(v, 3) for v in (left_gal / TANK_GAL, psi / 15, right_gal / TANK_GAL))
+        if self._fuel is None or self._fuel[0] != at:
+            self._fuel = at, *self._strip("fuel", at)
+        dst.blit(*self._fuel[1:])
 
     # -- faces that never move --------------------------------------------
     def _static(self, name, art_dirs) -> pygame.Surface:
@@ -855,17 +895,35 @@ class PhotoPanel:
         dst.blit(pygame.transform.smoothscale(out, q.size), q)
 
     # -- radios -----------------------------------------------------------
+    _com2 = None                    # (what it shows, the picture)
+
+    def _sl40(self, line: str, size) -> pygame.Surface:
+        """The SL 40's display, each character 5 x 7 LED dots, against the right edge of its window (the user's placing)."""
+        W, H = size[0] * 4, size[1] * 4
+        s = pygame.Surface((W, H))
+        s.fill((16, 7, 5))
+        cell, dot = W * _SL40_CELL, H * .64 / 7
+        pitch = min(dot, cell / 6)
+        left = W - cell * len(line)
+        for i, ch in enumerate(line):
+            x0, y0 = left + cell * i + (cell - 5 * pitch) / 2, (H - 7 * dot) / 2
+            for r, bits in enumerate(_DOTS.get(ch, ())):
+                for c in range(5):
+                    if bits >> (4 - c) & 1:
+                        pygame.draw.ellipse(s, (255, 138, 40), (x0 + c * pitch, y0 + r * dot, math.ceil(pitch * .96), math.ceil(dot * .96)))
+        return pygame.transform.smoothscale(s, size)
+
     def draw_radios(self, dst, radios, markers, t, *, code=None, function=None):
         """``code``: a squawk being typed. ``function``: (label, value) for the GTX 330's right side."""
         q = self.rect(SCREENS["com2"])
-        pygame.draw.rect(dst, (16, 7, 5), q)
+        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None else ""
+        if self._com2 is None or self._com2[0] != (line, q.size):
+            self._com2 = (line, q.size), self._sl40(line, q.size)
+        dst.blit(self._com2[1], q)
         g = self.rect(SCREENS["xpdr"])
         pygame.draw.rect(dst, (20, 16, 8), g)
-        amber = (255, 138, 40)
         if radios is not None:
             seg = "DSEG7Classic-Bold.ttf"
-            self.text(dst, f"{radios.com2.active_mhz:.3f}", q.x + q.w * .27, q.centery, q.h * .72, amber, font=seg)
-            self.text(dst, f"{radios.com2.standby_mhz:.3f}", q.x + q.w * .75, q.centery, q.h * .72, (176, 88, 26), font=seg)
             x = radios.xpdr
             if x.mode != "OFF":
                 self.text(dst, x.mode, g.x + g.w * .16, g.y + g.h * .35, g.h * .28, (240, 190, 90))
@@ -884,6 +942,40 @@ class PhotoPanel:
                 pygame.draw.rect(dst, c, m)
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
 
+    # -- the simulator-action button ---------------------------------------
+    def _button(self, label: str) -> pygame.Surface:
+        """The button with ``label`` lit ("" for none), at window size."""
+        if label not in self._buttons:
+            size, art = self.rect(BUTTON).size, self._button_art.get(label.lower() or "blank")
+            if art is None:                            # drawn: a black bezel round a charcoal cap
+                w, h = size[0] * 4, size[1] * 4
+                art = pygame.Surface((w, h), pygame.SRCALPHA)
+                for inset, c, rad in ((0, (12, 12, 13), .16), (.03, (52, 54, 57), .14), (.05, (10, 10, 11), .13),
+                                      (.09, (47, 48, 50), .10), (.115, (33, 34, 36), .09)):
+                    m = round(h * inset * 1.2)
+                    pygame.draw.rect(art, c, (m, m, w - 2 * m, h - 2 * m), border_radius=round(h * rad))
+                if label:
+                    self.text(art, label, w / 2, h / 2, h * .36, (250, 226, 176))
+            self._buttons[label] = pygame.transform.smoothscale(art, size)
+        return self._buttons[label]
+
+    def draw_button(self, dst, label: str, *, lit: bool, down: bool = False) -> None:
+        q = self.rect(BUTTON)
+        off = max(1, round(5 * self.k))
+        for i in range(3):                             # its shadow: the sun is up and to the left
+            sh = pygame.Surface(q.size, pygame.SRCALPHA)
+            pygame.draw.rect(sh, (0, 0, 0, 45), sh.get_rect(), border_radius=max(2, q.h // 7))
+            dst.blit(sh, q.move(off * (i + 1) // 2, off * (i + 1) // 2))
+        dst.blit(self._button(""), q)
+        if label:
+            face = self._button(label)
+            face.set_alpha(255 if lit else 90)
+            dst.blit(face, q)
+        if down:
+            sh = pygame.Surface(q.size, pygame.SRCALPHA)
+            pygame.draw.rect(sh, (0, 0, 0, 80), sh.get_rect(), border_radius=max(2, q.h // 7))
+            dst.blit(sh, q)
+
     # -- the whole panel --------------------------------------------------
     def draw(self, dst, *, sixpack, nav_head, radios, markers, baro_inhg, t, controls=None):
         dst.blit(self.bg, (0, 0))
@@ -893,21 +985,24 @@ class PhotoPanel:
         self.draw_airspeed(dst, ias, *(() if c is None else (c.tas_factor,)))
         self.draw_attitude(dst, g("pitch_deg"), g("bank_deg"), c.bar_deg if c else 0.0)
         self.draw_heading(dst, norm360(g("heading_deg") + (c.dg_error if c else 0.0)))
-        self.draw_altimeter(dst, g("altitude_ft") + (baro_inhg - 29.92) * 1000.0, baro_inhg)
+        self.draw_altimeter(dst, g("altitude_ft"), baro_inhg)
         self.draw_vsi(dst, vs)
         self.draw_turn(dst, g("turn_rate_dps"), g("slip_skid"))
         self.draw_nav(dst, nav_head)
         self.draw_clock(dst)
         wet = getattr(sixpack, "compass_deg", None)
         self.draw_compass(dst, g("heading_deg") if wet is None else wet)
-        self.draw_tachometer(dst, rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
+        self.draw_tachometer(dst, c.rpm(ias, vs) if c else rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
         self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
+        if c is not None:
+            self.draw_fuel(dst, c.fuel.gal["l"], c.fuel.gal["r"], c.fuel.press_psi)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)
         if controls is None:
             self.draw_radios(dst, radios, markers, t)
         else:
             self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
-                             function=controls.xpdr_function(g("altitude_ft")))
+                             function=controls.xpdr_function(g("pressure_alt_ft")))
             controls.draw_lit(dst, self)
+            controls.draw_next(dst, self)

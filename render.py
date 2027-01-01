@@ -24,10 +24,6 @@ import instruments as instr
 _ASSETS = Path(__file__).resolve().parent / "assets"
 _FONT_DIR = _ASSETS / "fonts"
 _INSTR_DIR = _ASSETS / "instruments"
-_BEZEL_SVG = _INSTR_DIR / "garmin-gns-530" / "faceplate.svg"   # 530 default
-# screen cutout as (x0, y0, x1, y1) fractions of the faceplate (measured from the SVG)
-_SCREEN_FRAC = (0.163, 0.050, 0.838, 0.765)
-_BEZEL_ASPECT = 165.0 / 120.0        # the real 530 faceplate is landscape
 _BEZEL_CACHE: dict = {}
 _WX_CACHE_TTL_S = 5.0   # Weather page: how often to re-read datasrc.wx's local cache
 _HOLD_TURN_RADIUS_NM = 1.0   # stylized - the real 530's moving-map hold symbol
@@ -122,56 +118,12 @@ def _draw_airport_symbol(surf, x: int, y: int, color, size_class: str) -> None:
         pygame.draw.circle(surf, color, (x, y), 1)
 
 
-def _fpl_tag(wp) -> str:
-    """Short procedure annotation for a flight-plan waypoint (GNS Table 3-2)."""
-    if getattr(wp, "is_map", False):
-        return "MAP"
-    if getattr(wp, "hold", False):
-        return "HOLD"
-    if getattr(wp, "is_faf", False):
-        return "FAF"
-    if getattr(wp, "is_iaf", False):
-        return "IAF"
-    if getattr(wp, "manual", False):
-        return "MAN"
-    if getattr(wp, "synthetic", False):
-        return "~"
-    return ""
-
-
 def visible_fpl_rows(n_waypoints: int, screen_rows: int, *, space_rows: int | None = None) -> int:
     """How many flight-plan entries a unit's screen shows: the waypoint count,
     capped by the variant's ``screen_rows`` and by any tighter pixel budget.
     The GNS 430 (screen_rows=5) truncates a long plan the 530 shows in full."""
     cap = screen_rows if space_rows is None else min(screen_rows, max(1, space_rows))
     return max(0, min(n_waypoints, cap))
-
-
-def _bezel_svg(variant) -> Path:
-    """Faceplate SVG path for a gpsnav.Variant (falls back to the 530)."""
-    sub = getattr(variant, "bezel_dir", None) or "garmin-gns-530"
-    return _INSTR_DIR / sub / "faceplate.svg"
-
-
-def _load_bezel(size, svg_path: Path | None = None):
-    """A GNS faceplate SVG (Apache-2.0, allanglen/c172-flight-sim-panel),
-    recoloured from laser-cut red to bezel grey. None if the file is absent."""
-    svg_path = svg_path or _BEZEL_SVG
-    key = (str(svg_path), tuple(size))
-    if key in _BEZEL_CACHE:
-        return _BEZEL_CACHE[key]
-    surf = None
-    if svg_path.is_file():
-        try:
-            img = pygame.image.load_sized_svg(str(svg_path), size)
-            img = img.convert_alpha()
-            img = pygame.transform.grayscale(img)          # red strokes -> dark grey, alpha kept
-            img.fill((150, 156, 162, 0), special_flags=pygame.BLEND_RGB_ADD)  # lift to visible
-            surf = img
-        except Exception:      # pragma: no cover - SVG backend / corrupt file
-            surf = None
-    _BEZEL_CACHE[key] = surf
-    return surf
 
 
 def _load_font(filename: str, size: int, *, sysfallback: str, bold: bool = False):
@@ -209,7 +161,7 @@ _AIRSPACE_STATUS_LABEL = {
 RED = (235, 90, 80)
 
 WIN_W, WIN_H = 1000, 640
-GNS_W = 430                    # left column: the 530 unit
+GNS_W = 560                    # left column: the GPS unit, with a screen drawn at its own pixels, which must not be made smaller than it is
 MAP_MARGIN = 12
 
 # "stack" layout: everything relevant to instrument flight on one page (see
@@ -217,6 +169,7 @@ MAP_MARGIN = 12
 # wider window than the other layouts comfortably need. main.py resizes the
 # window to this only while `stack` is the active layout.
 STACK_W, STACK_H = 1360, 860
+_UNIT_TRIM_H = 70      # around a GNS screen on the stack: a margin above, the row of key names and a line of text below
 _STACK_TABS = ("WX", "MAP", "PLATE", "SETTINGS")
 
 
@@ -246,6 +199,7 @@ class Scene:
     ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
+    touchdown: str = ""              # where and how it landed, see World._touchdown
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
@@ -265,10 +219,12 @@ class Scene:
     stack_tab: str = "WX"             # which left-column tab is showing
     wind_from_deg: float = 0.0        # World.wind_from, for the SETTINGS tab
     wind_kt: float = 0.0              # World.wind_kt, for the SETTINGS tab
-    wind_aloft: bool = False          # wind shown is from a winds-aloft profile
+    wind_aloft: object = None         # the windsaloft profile, or None for one wind everywhere
+    wind_level: float | None = None   # the altitude whose wind SETTINGS edits, None = all
     plate_filter: str = "ALL"         # PLATE tab: "ALL" or one chart_code (IAP/DP/STAR/...)
 
     # -- N7153W photo panel (layout="n7153w") --
+    second_unit: bool = False         # this Scene is FMS2's: its 430 shows COM2 / NAV2
     gns_zoom: bool = False            # show the GNS screen enlarged over the engine gauges
 
 
@@ -297,6 +253,9 @@ class Renderer:
         # after `draw()` to route a click (tab / AP-bug +- / etc.) back into
         # `ui`/`w`. Not populated by any other layout.
         self._stack_hit: dict[str, pygame.Rect] = {}
+        self._stack_wheel: dict[str, pygame.Rect] = {}       # where the mouse wheel turns a set point
+        self._fronts: dict = {}                # the drawn fronts, by unit and size
+        self._screens: dict = {}               # gns430_screen.Screen430 / gns530_screen.Screen530, made when first drawn
         # PLATE tab: rasterized approach-plate pages, keyed by pdf path ->
         # pygame.Surface. Populated off-thread by main._open_stack_plate;
         # `_draw_stack_plate` only ever reads this cache, never fetches.
@@ -314,7 +273,7 @@ class Renderer:
     # -- public ---------------------------------------------------------
     def draw(self, sc: Scene) -> None:
         self.surf.fill(BG)
-        self._annunciator_bar(sc)
+        self._annunciator_bar(sc, width=self.surf.get_width() if sc.layout == "stack" else WIN_W)
         if sc.layout == "steam":
             self._steam_layout(sc)
         elif sc.layout == "stack":
@@ -342,7 +301,9 @@ class Renderer:
         self.surf.blit(shade, (0, 0))
         pygame.draw.rect(self.surf, col, box, width=3)
         self._t(sc.ground_status, w // 2, h // 2 - 20, font=self.f_lg, color=col, center=True)
-        self._t("simulation paused", w // 2, h // 2 + 12, font=self.f_sm, color=DIM, center=True)
+        if landed and sc.touchdown:
+            self._t(sc.touchdown, w // 2, h // 2 + 12, font=self.f_sm, color=TEXT, center=True)
+        self._t("simulation paused", w // 2, h // 2 + 36, font=self.f_sm, color=DIM, center=True)
 
     # -- dual FMS layout (two stacked GNS units) ------------------------
     def _dual_layout(self, sc: Scene) -> None:
@@ -355,12 +316,14 @@ class Renderer:
         import dataclasses
         x0, y0, w = 8, 32, GNS_W - 16
         gap = 8
-        total_h = WIN_H - 44
-        h1 = (total_h - gap) // 2
-        h2 = total_h - gap - h1
-        self._gns_unit(sc, box=(x0, y0, w, h1))
         sc2 = self._unit2_scene(sc)
-        self._gns_unit(sc2, box=(x0, y0 + h1 + gap, w, h2))
+        # one width for both, as in a radio rack: the height left over is what a 530 needs more than a 430
+        a1, a2 = self._variant(sc).bezel_aspect, self._variant(sc2).bezel_aspect
+        uw = min(w, int((WIN_H - 44 - gap) / (1.0 / a1 + 1.0 / a2)))
+        h1, h2 = int(uw / a1), int(uw / a2)
+        x0 += (w - uw) // 2
+        self._gns_unit(sc, box=(x0, y0, uw, h1))
+        self._gns_unit(sc2, box=(x0, y0 + h1 + gap, uw, h2))
         self._map(sc)
         self._hsi(sc)
 
@@ -413,16 +376,17 @@ class Renderer:
         # FMS2 instead, so it has no such panel).
         radio2_h = ap_h if sc.gns2 is None else 0
         n_blocks = n_gns + 1 + (1 if radio2_h else 0)
-        gns_h = (avail - radio_h - ap_h - radio2_h - gap * n_blocks) // n_gns
-        radios = sc.radios
-        self._gns_unit(sc, box=(rx, top, right_w, gns_h), no_bezel=True,
-                       freq=(radios.com1, radios.nav1, "1") if radios else None)
-        y = top + gns_h + gap
-        if sc.gns2 is not None:
-            sc2 = self._unit2_scene(sc)
-            self._gns_unit(sc2, box=(rx, y, right_w, gns_h), no_bezel=True,
-                           freq=(radios.com2, radios.nav2, "2") if radios else None)
-            y += gns_h + gap
+        gns_h = avail - radio_h - ap_h - radio2_h - gap * n_blocks         # for one unit, or both
+        units = [sc] if sc.gns2 is None else [sc, self._unit2_scene(sc)]
+        # both screens get the same width, as in a radio rack; each box is as tall as its own screen needs
+        shapes = [self._screen_shape(u) for u in units]
+        screen_w = min(right_w - 24, (gns_h - _UNIT_TRIM_H * n_gns) / sum(shapes))
+        spare = gns_h - sum(round(screen_w * s) + _UNIT_TRIM_H for s in shapes)
+        y = top
+        for u, s in zip(units, shapes):
+            h = round(screen_w * s) + _UNIT_TRIM_H + spare // n_gns
+            self._gns_unit(u, box=(rx, y, right_w, h), no_bezel=True)
+            y += h + gap
         if radio2_h:
             self._stack_radio2(sc, pygame.Rect(rx, y, right_w, radio2_h))
             y += radio2_h + gap
@@ -544,7 +508,9 @@ class Renderer:
         pygame.draw.rect(self.surf, EDGE, rect, width=1)
         inner = rect.inflate(-16, -12)
         tab = sc.stack_tab
+        self._stack_wheel.pop("wx", None)
         if tab == "WX":
+            self._stack_wheel["wx"] = rect
             self._draw_aux_weather(sc, inner)
         elif tab == "MAP":
             self._map(sc, rect=rect.inflate(-4, -4))
@@ -557,8 +523,7 @@ class Renderer:
         """Renders the selected AUX>Charts plate inline (rasterized by
         `pypdfium2`) instead of handing it to the OS's PDF viewer - the
         "stack" layout's own real behavior change. The fetch+rasterize runs
-        off-thread (`main._open_stack_plate`, same pattern as
-        `main._open_selected_chart`); this only ever reads
+        off-thread (`main._open_stack_plate`); this only ever reads
         `self._plate_cache`/`self._plate_loading`/`self._plate_error`, which
         that worker populates - never blocking I/O in a draw call."""
         gns = sc.gns
@@ -658,10 +623,15 @@ class Renderer:
         of these going forward. Not the GNS's own CDI/Alarms Setup page,
         which stays on the GNS (AUX>Setup) where it already works."""
         y = rect.y
-        self._t("WIND (winds aloft at current altitude; +/- sets a uniform wind)"
-                if sc.wind_aloft else "WIND", rect.x, y, font=self.f_sm, color=DIM)
+        level, profile = sc.wind_level, sc.wind_aloft
+        self._t("WIND", rect.x, y, font=self.f_sm, color=DIM)
         y += 16
-        dir_txt, spd_txt = wind_readout(sc.wind_from_deg, sc.wind_kt)
+        row = pygame.Rect(rect.x, y, rect.w, 22)
+        self._t("AT " + ("ALL ALTITUDES" if level is None else f"{level:.0f} FT"), row.x, row.y, font=self.f_md, color=TEXT)
+        self._stack_step_buttons(row, "wind_level", y)
+        y += 26
+        wind = (sc.wind_from_deg, sc.wind_kt) if level is None or not profile else profile.wind_at(level)
+        dir_txt, spd_txt = wind_readout(*wind)
         row = pygame.Rect(rect.x, y, rect.w, 22)
         self._t(f"FROM {dir_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_dir", y)
@@ -669,7 +639,16 @@ class Renderer:
         row = pygame.Rect(rect.x, y, rect.w, 22)
         self._t(f"SPEED {spd_txt}", row.x, row.y, font=self.f_md, color=TEXT)
         self._stack_step_buttons(row, "wind_kt", y)
-        y += 34
+        y += 26
+        if profile and len(profile.levels) > 1:            # ALL shows the wind here, and +/- makes it the only one
+            x = rect.x
+            for lv in profile.levels:
+                cell = f"{lv.alt_ft / 1000:g}: {lv.from_deg:03.0f}/{lv.kt:.0f}"
+                if x > rect.x and x + self.f_sm.size(cell)[0] > rect.right:
+                    x, y = rect.x, y + 15
+                x = self._t(cell, x, y, font=self.f_sm, color=GPS_GREEN if lv.alt_ft == level else DIM).right + 12
+            y += 15
+        y += 8
 
         self._t("TIME WARP", rect.x, y, font=self.f_sm, color=DIM)
         y += 16
@@ -755,6 +734,7 @@ class Renderer:
                 pygame.draw.rect(self.surf, EDGE, rct, width=1, border_radius=4)
                 self._t(txt, rct.centerx, rct.y + 2, font=self.f_sm, color=TEXT, center=True)
                 self._stack_hit[sign] = rct
+            self._stack_wheel[key] = br
 
     # -- steam-gauge layout ------------------------------------------
     def _steam_layout(self, sc: Scene) -> None:
@@ -795,7 +775,7 @@ class Renderer:
         draw_radio_strip(self.surf, rad_rect, sc.radios, sc.gns, self,
                          selector_mode=getattr(sc, "selector_mode", ""),
                          shift_mode=(getattr(sc, "selector_mode", "")
-                                     if getattr(sc, "shift_hint", "") else ""),
+                                     if getattr(sc, "shift_hint", "").startswith("SHIFT") else ""),
                          t=ident_t)
 
         ap_rect = pygame.Rect(8, rad_rect.bottom + gap, WIN_W - 16, ap_h)
@@ -821,33 +801,21 @@ class Renderer:
         self._stack_hit["gns_zoom"] = slot
         if sc.gns_zoom:
             zoom = pp.rect(photo_panel.ZOOM)
-            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * 0.72)))
+            zoom.size = (zoom.w, min(zoom.h, round(zoom.w * self._screen_shape(sc))))
             zoom.bottom = pp.rect(photo_panel.ZOOM).bottom
+            if getattr(sc.photo, "linked", False):       # leave the taxi / takeoff / land button in reach
+                zoom.bottom = pp.rect(photo_panel.BUTTON).top - 14
             pygame.draw.rect(self.surf, (22, 24, 26), zoom.inflate(12, 12), border_radius=8)
             pygame.draw.rect(self.surf, (92, 98, 104), zoom.inflate(12, 12), 1, border_radius=8)
-            self._gns_into(sc, zoom, max(440, min(zoom.w, 520)))
+            self._gns_screen(sc, zoom)
             self._stack_hit["gns_zoom:off"] = zoom
-        self._gns_into(sc, slot, 400)
-        self._annunciator_bar(sc, width=size[0], status=_ap_status(sc))
+        self._gns_screen(sc, slot)
+        self._annunciator_bar(sc, width=size[0], status="   ".join(
+            s for s in (getattr(sc.photo, "fuel_status", ""), _ap_status(sc)) if s))
         if sc.photo is not None:
             sc.photo.set_scale(pp.k, self._stack_hit.get("gns_zoom:off"))
             sc.photo.draw_hover(self.surf, pp)
 
-    def _gns_into(self, sc: Scene, dst: pygame.Rect, width: int) -> None:
-        """Draw the GNS screen at ``width`` px, where its text fits, then
-        scale it into ``dst``."""
-        page = pygame.Surface((width, max(1, round(width * dst.h / dst.w))))
-        radios = sc.radios
-        main, self.surf = self.surf, page
-        try:
-            self._gns_screen(sc, page.get_rect(), getattr(self._variant(sc), "screen_rows", 12),
-                             (radios.com1, radios.nav1, "1") if radios else None)
-        finally:
-            self.surf = main
-        self.surf.blit(page if page.get_size() == dst.size
-                       else pygame.transform.smoothscale(page, dst.size), dst)
-
-    # -- text helper --------------------------------------------------
     def _t(self, s, x, y, *, font=None, color=TEXT, right=False, center=False):
         font = font or self.f_md
         img = font.render(str(s), True, color)
@@ -893,12 +861,14 @@ class Renderer:
             anns.insert(0, f"SBAS {sbas}")                # trainer control, not something the unit shows
         if getattr(sc, "messages", None):
             anns.insert(0, "MSG")
+        if sc.layout == "n7153w" and sc.photo is not None and not sc.photo.fuel.running:
+            anns.insert(0, "FUEL TANK EMPTY" if sc.photo.fuel.empty else "ENGINE RESTARTING")
         if getattr(sc, "shift_hint", ""):
             anns.insert(0, sc.shift_hint)
         if getattr(sc, "time_warp", 1) > 1:      # hard to miss - flying faster than real time
             anns.insert(0, f"WARP {sc.time_warp}x")
         for a in anns:
-            col = (AMBER if "EXPIRED" in a or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
+            col = (AMBER if "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14
@@ -909,6 +879,11 @@ class Renderer:
     # -- the GPS unit (left column: 530 or 430) ------------------------
     def _variant(self, sc: Scene):
         return sc.variant or getattr(sc.gns, "variant", None) or VARIANT_530
+
+    def _screen_shape(self, sc: Scene) -> float:
+        """Height over width of the unit's own screen."""
+        w, h = self._variant(sc).screen_px
+        return h / w
 
     def _nav1_view(self, sc: Scene):
         """What the round NAV1 head should actually display: this trainer's
@@ -947,10 +922,9 @@ class Renderer:
         return dataclasses.replace(
             sc, gns=sc.gns2, nav=sc.gns2.nav,
             panel=sc.panel2 if sc.panel2 is not None else sc.panel,
-            variant=getattr(sc.gns2, "variant", None))
+            variant=getattr(sc.gns2, "variant", None), second_unit=True)
 
-    def _gns_unit(self, sc: Scene, *, box: tuple | None = None, no_bezel: bool = False,
-                  freq: tuple | None = None):
+    def _gns_unit(self, sc: Scene, *, box: tuple | None = None, no_bezel: bool = False):
         """Draw one GNS unit (bezel + screen + below-bezel FPL strip) in
         ``box`` = (x0, y0, w, h), or the full single-unit column when
         ``box`` is omitted - the "gps" layout's original placement. ``sc``
@@ -958,20 +932,14 @@ class Renderer:
         is `dataclasses.replace`d per unit so the rest of this method and
         everything it calls stays polymorphic over `sc` unchanged).
 
-        ``no_bezel=True`` (the "stack" layout only) skips the photorealistic
-        SVG faceplate entirely and always falls back to the flat vector-panel
+        ``no_bezel=True`` (the "stack" layout only) skips the drawn
+        faceplate entirely and always falls back to the flat vector-panel
         style below, so the unit reads as one visual family with the
-        transponder/AP boxes next to it rather than a cut-out photo.
-
-        ``freq=(com, nav, label)`` (the "stack" layout only) annunciates one
-        COM/NAV active+standby pair inline at the top of the screen, the way
-        the real GNS 530/430 always does and this trainer otherwise never
-        has - ``com``/``nav`` are `radios.ComRadio`/`NavReceiver`, ``label``
-        a short tag ("1"/"2") for which pair this unit is wired to."""
+        transponder/AP boxes next to it rather than a cut-out photo."""
         var = self._variant(sc)
         rows = getattr(var, "screen_rows", 12)
-        aspect = getattr(var, "bezel_aspect", _BEZEL_ASPECT)
-        frac = getattr(var, "screen_frac", _SCREEN_FRAC)
+        aspect = var.bezel_aspect
+        frac = var.screen_frac
 
         x0, y0, w, h = box or (8, 32, GNS_W - 16, WIN_H - 44)
         bw = w
@@ -979,7 +947,7 @@ class Renderer:
         if bh > h:            # box is short (stacked dual layout) - fit by height instead
             bh = h
             bw = int(round(bh * aspect))
-        bezel = None if no_bezel else _load_bezel((bw, bh), _bezel_svg(var))
+        bezel = None if no_bezel else self._drawn_front((bw, bh), var)
 
         if bezel is not None:
             pygame.draw.rect(self.surf, (12, 14, 17), (x0, y0, w, h))
@@ -991,270 +959,44 @@ class Renderer:
         else:
             pygame.draw.rect(self.surf, PANEL, (x0, y0, w, h), border_radius=8)
             pygame.draw.rect(self.surf, EDGE, (x0, y0, w, h), width=1, border_radius=8)
-            scr = pygame.Rect(x0 + 12, y0 + 12, w - 24, h - 150)
-        self._gns_screen(sc, scr, rows, freq)
+            shape = self._screen_shape(sc)
+            sw = min(w - 24, (h - _UNIT_TRIM_H) / shape)
+            scr = pygame.Rect(round(x0 + (w - sw) / 2), y0 + 12, round(sw), round(sw * shape))
+        self._gns_screen(sc, scr)
         if bezel is None:
-            self._bezel_labels(sc, x0, scr.bottom + 22, w)
-        else:
-            self._bezel_key_labels(x0, y0, bw, bh, var)
+            self._bezel_labels(sc, x0, scr.bottom + 8, w)
 
-    def _gns_screen(self, sc: Scene, scr: pygame.Rect, rows: int, freq: tuple | None = None):
-        """The unit's screen alone, without any faceplate, in ``scr``."""
-        pygame.draw.rect(self.surf, (4, 8, 6), scr)
-        pygame.draw.rect(self.surf, EDGE, scr, width=1)
-
-        page = getattr(sc.gns.cursor, "group_name", "NAV")
-        sub = getattr(sc.gns.cursor, "page_name", "")
-        self._t(f"{page}  {sub}", scr.x + 8, scr.y + 6, font=self.f_sm, color=CYAN)
-        if getattr(sc.gns.cursor, "cursor_on", False):
-            self._t("CRSR", scr.right - 8, scr.y + 6, font=self.f_sm, color=AMBER, right=True)
-
-        hdr_h = 20
-        if freq is not None:
-            com, nav, label = freq
-            self._t(f"C{label} {com.active_mhz:.3f} [{com.standby_mhz:.3f}]",
-                    scr.x + 8, scr.y + hdr_h, font=self.f_sm, color=GPS_GREEN)
-            self._t(f"N{label} {nav.active_mhz:.2f} [{nav.standby_mhz:.2f}]",
-                    scr.right - 8, scr.y + hdr_h, font=self.f_sm, color=CYAN, right=True)
-            hdr_h += 14
-
-        cdi_h = 40
-        body = pygame.Rect(scr.x + 8, scr.y + hdr_h + 8, scr.w - 16,
-                           scr.h - (hdr_h + 16) - cdi_h)
-        if page == "NAV" and sub == "Map":
-            self._map(sc, rect=body)
-        elif page == "NAV" and sub == "Flight Plan":
-            self._draw_fpl(sc, body, rows)
-        elif page == "NAV" and sub == "Flight Plan Catalog":
-            self._draw_fpl_catalog(sc, body, rows)
-        elif page == "NAV" and sub == "VNAV":
-            self._draw_vnav_page(sc, body)
-        elif page == "NAV" and sub == "NAV/COM":
-            self._draw_navcom_page(sc, body)
-        elif page == "WPT":
-            self._draw_wpt_page(sc, body, sub)
-        elif page == "NRST":
-            self._draw_nrst_page(sc, body, sub)
-        elif page == "AUX":
-            self._draw_aux_page(sc, body, sub)
-        else:
-            self._draw_nav_default(sc, body)
-
-        self._turn_advisory(sc, scr)
-        self._cdi_strip(sc, pygame.Rect(scr.x, scr.bottom - cdi_h, scr.w, cdi_h))
-        if getattr(sc.gns, "_proc_dialog", None) is not None:
-            self._proc_page(sc, scr)
-        elif getattr(sc.gns, "_leg_confirm", None) is not None:
-            self._activate_leg_page(sc, scr)
-        elif getattr(sc.gns, "_remove_confirm", None) is not None:
-            self._remove_confirm_page(sc, scr)
-        elif getattr(sc.gns, "_restart_confirm", None) is not None:
-            self._restart_confirm_page(sc, scr)
-        elif getattr(sc.gns, "_dto_menu", None) is not None:
-            self._dto_menu_page(sc, scr)
-        elif getattr(sc.gns, "_dto_dialog", None) is not None:
-            self._direct_to_page(sc, scr)
-        elif getattr(sc, "show_messages", False):
-            self._message_page(sc, scr)
-        elif getattr(sc.gns, "_fpl_menu", None) is not None:
-            self._fpl_menu_page(sc, scr)
-        elif getattr(sc.gns, "_airspace_info", None) is not None:
-            self._airspace_info_page(sc, scr)
-
-    def _activate_leg_page(self, sc: Scene, scr: pygame.Rect):
-        """The "Activate Leg?" confirmation (DCT pressed twice on a highlighted
-        flight-plan waypoint): shows the leg that will become active."""
-        wps = sc.gns.fpl.waypoints
-        row = sc.gns._leg_confirm["row"]
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, min(110, scr.h - 34))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, MAGENTA, box, width=1)
-        self._t("ACTIVATE LEG", box.x + 8, box.y + 6, font=self.f_sm, color=MAGENTA)
-        if 1 <= row < len(wps):
-            self._t(f"{wps[row - 1].ident} -> {wps[row].ident}", box.x + 14, box.y + 30,
-                    font=self.f_md, color=WHITE)
-        self._t("Activate?", box.right - 10, box.bottom - 34, font=self.f_sm,
-                color=AMBER, right=True)
-        self._t("ENT=activate  CLR=cancel", box.x + 14, box.bottom - 18,
-                font=self.f_sm, color=DIM)
-
-    def _remove_confirm_page(self, sc: Scene, scr: pygame.Rect):
-        """"REMOVE WAYPOINT" / "Remove Approach?" etc. confirmation window
-        (Pilot's Guide sec.4 p.49, p.58-59): CLR on a flight-plan row, or MNU
-        > Remove Approach/Arrival/Departure - lists what will be removed and
-        requires ENT on "Yes?" before anything actually happens."""
-        rc = sc.gns._remove_confirm
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, min(110, scr.h - 34))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        wps = sc.gns.fpl.waypoints
-        if rc["kind"] == "waypoint":
-            row = rc["row"]
-            wp = wps[row] if 0 <= row < len(wps) else None
-            if wp is not None and wp.proc_kind:
-                label = {"approach": "APPROACH", "star": "ARRIVAL", "sid": "DEPARTURE"}.get(
-                    wp.proc_kind, wp.proc_kind.upper())
-                self._t(f"REMOVE {label}", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-                self._t(wp.proc_ident, box.x + 14, box.y + 30, font=self.f_md, color=WHITE)
+    def _drawn_front(self, size: tuple[int, int], var) -> pygame.Surface:
+        key = (var.short, size)
+        if key not in self._fronts:
+            if var.short == "430":
+                import gns430_bezel as front
             else:
-                self._t("REMOVE WAYPOINT", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-                if wp is not None:
-                    self._t(wp.ident, box.x + 14, box.y + 30, font=self.f_md, color=WHITE)
-        else:
-            label = {"approach": "APPROACH", "star": "ARRIVAL", "sid": "DEPARTURE"}.get(
-                rc["kind"], rc["kind"].upper())
-            ident = next((w.proc_ident for w in wps if w.proc_kind == rc["kind"]), "")
-            self._t(f"REMOVE {label}", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-            self._t(ident, box.x + 14, box.y + 30, font=self.f_md, color=WHITE)
-        self._t("Yes?", box.right - 10, box.bottom - 34, font=self.f_sm, color=AMBER, right=True)
-        self._t("ENT=remove  CLR=cancel", box.x + 14, box.bottom - 18,
-                font=self.f_sm, color=DIM)
+                import gns530_bezel as front
+            self._fronts[key] = front.draw(size, _FONT_DIR, var.name).convert_alpha()
+        return self._fronts[key]
 
-    def _restart_confirm_page(self, sc: Scene, scr: pygame.Rect):
-        """"Restart Approach?" window - PROC > Activate (Vectors-To-Final)
-        while that same approach is already being flown, before the MAP
-        (Pilot's Guide sec.5 p.62)."""
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, min(90, scr.h - 34))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        ident = next((w.proc_ident for w in sc.gns.fpl.waypoints if w.proc_kind == "approach"), "")
-        self._t("RESTART APPROACH", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-        self._t(ident, box.x + 14, box.y + 28, font=self.f_md, color=WHITE)
-        self._t("Yes?", box.right - 10, box.bottom - 34, font=self.f_sm, color=AMBER, right=True)
-        self._t("ENT=restart  CLR=cancel", box.x + 14, box.bottom - 18,
-                font=self.f_sm, color=DIM)
-
-    def _direct_to_page(self, sc: Scene, scr: pygame.Rect):
-        """Select Direct-To Waypoint page: the editable identifier + a live
-        preview of what it resolves to."""
-        dlg = sc.gns._dto_dialog
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, min(150, scr.h - 34))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, MAGENTA, box, width=1)
-        self._t("DIRECT TO  ->", box.x + 8, box.y + 6, font=self.f_sm, color=MAGENTA)
-        # the identifier cells
-        cw = 16
-        x0 = box.x + 14
-        cy = box.y + 30
-        for i, ch in enumerate(dlg.chars):
-            cx = x0 + i * cw
-            col = DIM if dlg.confirming else WHITE
-            self._t(ch if ch.strip() else "_", cx + cw // 2, cy, font=self.f_md,
-                    color=col, center=True)
-            if i == dlg.cursor and not dlg.confirming:
-                pygame.draw.line(self.surf, AMBER, (cx + 2, cy + 20),
-                                 (cx + cw - 2, cy + 20), 2)
-        # live resolution preview
-        ent = None
-        try:
-            ent = sc.gns.lookup(dlg.ident())
-        except Exception:                      # noqa: BLE001 - preview only
-            ent = None
-        if ent is not None:
-            kind = type(ent).__name__.replace("Navaid", "").replace("Vhf", "VOR")
-            self._t(f"{ent.ident}  {kind}", box.x + 14, cy + 34,
-                    font=self.f_sm, color=GPS_GREEN)
-            brg = norm360(initial_bearing(sc.own.pos, ent.pos) - sc.magvar)
-            dis = great_circle_nm(sc.own.pos, ent.pos)
-            self._t(f"{brg:03.0f}deg  {dis:5.1f}nm", box.x + 14, cy + 50,
-                    font=self.f_sm, color=TEXT)
-        elif dlg.ident():
-            self._t("no match", box.x + 14, cy + 34, font=self.f_sm, color=DIM)
-        if dlg.confirming:
-            # "Activate?" highlighted lower-right, per the Pilot's Guide Fig.4-3 -
-            # ENT here (a second press) is what actually activates the direct-to
-            self._t("Activate?", box.right - 10, box.bottom - 34, font=self.f_sm,
-                    color=AMBER, right=True)
-            self._t("ENT=activate  CLR=back",
-                    box.x + 14, box.bottom - 18, font=self.f_sm, color=DIM)
-        else:
-            self._t("knob=char/cursor  ENT=confirm  CLR=x",
-                    box.x + 14, box.bottom - 18, font=self.f_sm, color=DIM)
-
-    def _proc_page(self, sc: Scene, scr: pygame.Rect):
-        """PROC key selector: a scrolling list (menu / procedures / transitions)
-        with a `>` marker on the current row."""
-        dlg = sc.gns._proc_dialog
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, min(168, scr.h - 34))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, CYAN, box, width=1)
-        self._t(dlg.title, box.x + 8, box.y + 6, font=self.f_sm, color=CYAN)
-        opts = list(dlg.options)
-        if not opts:
-            self._t("none available", box.x + 12, box.y + 28, font=self.f_sm, color=DIM)
-        rows = max(1, (box.height - 44) // 15)
-        top = max(0, min(dlg.sel - rows // 2, max(0, len(opts) - rows)))
-        y = box.y + 26
-        for i in range(top, min(len(opts), top + rows)):
-            cur = i == dlg.sel
-            self._t(("> " if cur else "  ") + opts[i], box.x + 10, y,
-                    font=self.f_sm, color=WHITE if cur else TEXT)
-            y += 15
-        self._t("knob=sel  ENT=ok  CLR=back",
-                box.x + 10, box.bottom - 16, font=self.f_sm, color=DIM)
-
-    def _turn_advisory(self, sc: Scene, scr: pygame.Rect):
-        """`NEXT DTK ###` / `TURN TO ###` in the lower-right of the screen
-        (GNS 530 Pilot's Guide Fig 3-2)."""
-        nav = sc.nav
-        nxt = getattr(nav, "next_dtk", None)
-        if nxt is None or not (getattr(nav, "wpt_alert", False)
-                               or getattr(nav, "turn_now", False)):
-            return
-        mag = norm360(nxt - sc.magvar)
-        turning = getattr(nav, "turn_now", False)
-        text = f"{'TURN TO' if turning else 'NEXT DTK'} {mag:03.0f}°"
-        self._t(text, scr.right - 8, scr.bottom - 58, font=self.f_sm,
-                color=AMBER if turning else CYAN, right=True)
-
-    def _message_page(self, sc: Scene, scr: pygame.Rect):
-        """MSG key: a box listing pending system messages over the screen."""
-        box = scr.inflate(-24, -40)
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        self._t("MESSAGES", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-        msgs = list(getattr(sc, "messages", []) or [])
-        if not msgs:
-            self._t("no messages", box.x + 10, box.y + 26, font=self.f_sm, color=DIM)
-        y = box.y + 26
-        for m in msgs[: max(1, (box.height - 34) // 16)]:
-            self._t(m, box.x + 10, y, font=self.f_sm, color=TEXT)
-            y += 16
-
-    def _bezel_key_labels(self, x0, y0, bw, bh, var):
-        """Approximate legends over the faceplate SVG's button cutouts.
-        The IFR-1 is the real input; these are cosmetic orientation only.
-        Fractions are measured off the actual rendered faceplate art (not
-        guessed) for each variant's distinct button layout."""
-        def lab(text, fx, fy):
-            self._t(text, x0 + fx * bw, y0 + fy * bh, font=self.f_sm,
-                    color=DIM, center=True)
-        if getattr(var, "short", "530") == "530":
-            # bottom row: 6 softkey cutouts, left to right CDI/OBS/MSG/FPL/
-            # VNAV/PROC, measured centers at fy ~0.815 (a prior pass had
-            # only 5 fx's here - VNAV was missing and PROC sat in its slot)
-            for text, fx in zip(("CDI", "OBS", "MSG", "FPL", "VNAV", "PROC"),
-                                (0.239, 0.344, 0.448, 0.552, 0.656, 0.760)):
-                lab(text, fx, 0.815)
-            # right column: 5 stacked cutouts, measured centers
-            for text, fy in zip(("RNG", "D>", "MENU", "CLR", "ENT"),
-                                (0.203, 0.359, 0.450, 0.539, 0.630)):
-                lab(text, 0.915, fy)
-        else:
-            # 430: bottom row is the same 5 keys as the 530 minus VNAV
-            # (CDI/OBS/MSG/FPL/PROC), measured centers at fy ~0.905. The
-            # right-side cluster is RNG (one wide cutout, top) over a 2x2
-            # grid of D>/MENU (row 1) and CLR/ENT (row 2) - a prior pass
-            # mislabeled this cluster CDI/OBS/MSG/FPL/PROC and left the
-            # actual bottom-row cutouts unlabeled.
-            for text, fx in zip(("CDI", "OBS", "MSG", "FPL", "PROC"),
-                                (0.291, 0.403, 0.515, 0.627, 0.739)):
-                lab(text, fx, 0.905)
-            lab("RNG", 0.897, 0.144)
-            lab("D>", 0.842, 0.278)
-            lab("MENU", 0.933, 0.278)
-            lab("CLR", 0.843, 0.426)
-            lab("ENT", 0.933, 0.426)
+    def _gns_screen(self, sc: Scene, dst: pygame.Rect) -> None:
+        """The unit's screen alone, without any faceplate: its own 240 x 128 or 320 x 234 pixels (`gns430_screen.py`, `gns530_screen.py`) scaled into ``dst``: whole
+        pixel blocks first, so that they stay sharp, then smoothly to the exact size."""
+        short = self._variant(sc).short
+        if short not in self._screens:
+            if short == "430":
+                from gns430_screen import Screen430 as Screen
+            else:
+                from gns530_screen import Screen530 as Screen
+            self._screens[short] = Screen()
+        img = self._screens[short].draw(sc)
+        w, h = img.get_size()
+        if not 0.9 < dst.w * h / (dst.h * w) < 1.1:          # another shape of box: keep the screen's own
+            pygame.draw.rect(self.surf, (0, 0, 0), dst)
+            dst = img.get_rect().fit(dst)
+        k = max(1, math.ceil(max(dst.w / w, dst.h / h)))
+        if k > 1:
+            img = pygame.transform.scale(img, (w * k, h * k))
+        if img.get_size() != dst.size:
+            img = pygame.transform.smoothscale(img, dst.size)
+        self.surf.blit(img, dst)
 
     def _below_bezel(self, sc: Scene, r: pygame.Rect, rows: int = 12):
         """Compact strip under the (landscape) unit - flight plan + nav-data state.
@@ -1287,622 +1029,7 @@ class Renderer:
             self._t(f"NAV DATA EXP {exp:%m-%d-%y}", r.right - 8, r.bottom - 18,
                     font=self.f_sm, color=AMBER if stale else DIM, right=True)
 
-    def _draw_nav_default(self, sc: Scene, b: pygame.Rect):
-        nav, own, pan = sc.nav, sc.own, sc.panel
-        act = getattr(nav, "valid", False)
-        to = getattr(nav, "to_ident", "") or "----"
-        frm = getattr(nav, "from_ident", "") or "----"
-        mode = getattr(nav, "mode", "") or ""
-        # active-leg symbol (GNS 530 Pilot's Guide Table 3-2): direct-to arrow,
-        # course line, or the mode word for OBS / SUSP.
-        sym = {"DTO": "D>", "OBS": "OBS", "SUSP": "SUSP", "HOLD": "HOLD"}.get(mode, "->")
-        symcol = AMBER if mode in ("OBS", "SUSP", "HOLD") else (MAGENTA if act else DIM)
-        self._t(sym, b.x, b.y, font=self.f_sm, color=symcol)
-        self._t(f"{frm}", b.x + 36, b.y, font=self.f_sm, color=DIM)
-        self._t(f"{to}", b.x + 86, b.y - 4, font=self.f_lg,
-                color=MAGENTA if act else DIM)
-        if getattr(sc.gns, "obs_active", False):
-            oc = norm360(getattr(sc.gns, "obs_course", 0.0) - sc.magvar)
-            self._t(f"OBS {oc:03.0f}°", b.right, b.y, font=self.f_sm,
-                    color=AMBER, right=True)
-
-        def row(label, val, yy, color=TEXT):
-            self._t(label, b.x, yy, font=self.f_sm, color=DIM)
-            self._t(val, b.right, yy - 2, font=self.f_md, color=color, right=True)
-
-        y = b.y + 34
-        mv = sc.magvar
-        # short screens (GNS 430) get tighter rows and drop the last one or two
-        dy = max(15, min(20, (b.height - 40) // 6))
-        room = max(2, (b.height - 34) // dy)
-        dtk = getattr(nav, "dtk", None)
-        dis = getattr(nav, "dist_nm", None)
-        gs = getattr(own, "gs_kt", 0.0)
-        ete = (dis / gs * 60.0) if (dis and gs > 20) else None
-        xtk = getattr(nav, "xtk_nm", None)
-        rows = [
-            ("DTK", f"{norm360(dtk - mv):03.0f}°" if dtk is not None else "---°", TEXT),
-            ("TRK", f"{norm360(getattr(own, 'track_deg', 0.0) - mv):03.0f}°", TEXT),
-            ("DIS", f"{dis:5.1f}nm" if dis is not None else "--.-nm", TEXT),
-            ("GS", f"{gs:3.0f}kt", TEXT),
-            ("ETE", f"{int(ete):02d}:{int((ete*60) % 60):02d}" if ete else "--:--", TEXT),
-        ]
-        if xtk is not None:
-            side = "R" if xtk > 0 else "L"
-            rows.append(("XTK", f"{abs(xtk):4.2f}nm {side}",
-                         AMBER if abs(xtk) > 1.0 else TEXT))
-        for i, (lab, val, col) in enumerate(rows[:room]):
-            row(lab, val, y + i * dy, color=col)
-
-    def _draw_fpl(self, sc: Scene, b: pygame.Rect, rows: int = 12):
-        wps = getattr(sc.gns.fpl, "waypoints", [])
-        active = getattr(sc.gns.fpl, "active", 1)
-        y = b.y
-        mv = sc.magvar
-        dto = getattr(sc.gns, "dto", None)
-        if dto is not None:
-            brg = norm360(initial_bearing(sc.own.pos, dto.target.pos) - mv)
-            dis = great_circle_nm(sc.own.pos, dto.target.pos)
-            self._t(f"D> {dto.target.ident:<6}", b.x, y, font=self.f_sm, color=MAGENTA)
-            self._t(f"{brg:03.0f}°{dis:6.1f}", b.right, y, font=self.f_sm,
-                    color=MAGENTA, right=True)
-            y += 17
-        cap = visible_fpl_rows(len(wps), rows, space_rows=b.height // 17 or rows)
-        ed = getattr(sc.gns, "_fpl_edit", None)
-        sel = ed["row"] if ed else -1
-        buf = ed.get("buf") if ed else None
-        # scroll the window to keep the cursor on-screen (same fix as the
-        # NRST page's list) - the plan always started at row 0 before, so a
-        # flight plan longer than the visible rows (a loaded approach easily
-        # runs past it) could never show its later waypoints at all, even
-        # with the cursor scrolled straight past the bottom of the screen.
-        top = max(0, min(max(0, len(wps) - cap), sel - cap // 2)) if sel >= 0 else 0
-        prev_kind = ""
-        for i, wp in enumerate(wps[top:top + cap], start=top):
-            if wp.proc_kind and wp.proc_kind != prev_kind:
-                # a procedure's title, "in light blue text", directly above
-                # its waypoints (Pilot's Guide sec.4 p.59) - CLR on any of
-                # its legs removes the whole procedure, same as the title.
-                label = {"approach": "APR", "star": "STAR", "sid": "SID"}.get(
-                    wp.proc_kind, wp.proc_kind.upper())
-                self._t(f"{label} {wp.proc_ident}", b.x, y, font=self.f_sm, color=CYAN)
-                y += 15
-            prev_kind = wp.proc_kind
-            leg_to_here = i == active and dto is None
-            col = MAGENTA if leg_to_here else (DIM if dto is not None else TEXT)
-            marker = "->" if leg_to_here else ("[]" if i == sel else "  ")
-            if i == sel and buf is not None:
-                prefix = f"{marker} "
-                r0 = self._t(f"{prefix}{''.join(buf.chars)}", b.x, y, font=self.f_sm, color=AMBER)
-                # underline the character the knob is actually on - same cue
-                # as the Direct-To entry page, so it's clear what typing next
-                # (or scrolling the knob) will change
-                cw = self.f_sm.size("0")[0]
-                ux = b.x + self.f_sm.size(prefix)[0] + buf.cursor * cw
-                pygame.draw.line(self.surf, AMBER, (ux, r0.bottom - 1), (ux + cw, r0.bottom - 1), 3)
-            else:
-                self._t(f"{marker} {wp.ident:<7}", b.x, y, font=self.f_sm,
-                        color=AMBER if i == sel else col)
-            tag = _fpl_tag(wp)                            # IAF / FAF / MAP / HOLD / ~
-            if tag:
-                self._t(tag, b.x + 78, y, font=self.f_sm,
-                        color=AMBER if tag in ("MAP", "HOLD") else DIM)
-            if i >= 1:                                   # per-leg DTK / DIS (sec.5.2)
-                p0 = wps[i - 1].pos
-                dtk = norm360(initial_bearing(p0, wp.pos) - mv)
-                dis = great_circle_nm(p0, wp.pos)
-                self._t(f"{dtk:03.0f}°{dis:6.1f}", b.right, y, font=self.f_sm,
-                        color=DIM, right=True)
-            y += 17
-        if sel == len(wps):                              # the "add a waypoint" row
-            txt = "".join(buf.chars) if buf is not None else "_____"
-            self._t(f"[] {txt}", b.x, y, font=self.f_sm, color=AMBER)
-            y += 17
-        if not wps and sel < 0:
-            self._t("no flight plan", b.x, y, font=self.f_sm, color=DIM)
-
-    def _draw_fpl_catalog(self, sc: Scene, b: pygame.Rect, rows: int = 12):
-        """Flight Plan Catalog page: FPL 01-19, big knob (cursor on) selects
-        a row, ENT recalls it as the active plan, CLR deletes it in place."""
-        gns = sc.gns
-        cat = getattr(gns, "fpl_catalog", [])
-        on = getattr(gns.cursor, "cursor_on", False)
-        sel = getattr(gns, "cat_sel", 0)
-        if on:
-            self._t("ENT=recall  CLR=delete", b.right, b.y, font=self.f_sm,
-                    color=DIM, right=True)
-        y = b.y + 18
-        room = max(1, (b.height - 18) // 15)
-        for i, plan in enumerate(cat[:room]):
-            mk = ">" if (on and i == sel) else " "
-            col = AMBER if (on and i == sel) else (TEXT if plan else DIM)
-            if plan and plan.waypoints:
-                comment = plan.comment or f"{plan.waypoints[0].ident}/{plan.waypoints[-1].ident}"
-                label = f"{comment:<12} {len(plan.waypoints)} wpts"
-            else:
-                label = "-- empty --"
-            self._t(f"{mk} {i + 1:02d}  {label}", b.x, y, font=self.f_sm, color=col)
-            y += 15
-
-    def _draw_vnav_page(self, sc: Scene, b: pygame.Rect):
-        """VNAV profile page: pilot-entered target fix/altitude/VS profile
-        (edited with cursor-on, outer=field/inner=value) + live status once
-        armed. The real GNS 530's own VNAV input is a vertical SPEED, not a
-        flight-path angle (Pilot's Guide sec.10/11 - "VS Profile")."""
-        gns = sc.gns
-        prof = gns.vnav
-        on = getattr(gns.cursor, "cursor_on", False)
-        field = getattr(gns, "vnav_field", 0)
-        alt = getattr(sc.own, "altitude_ft", None)
-        gs = getattr(sc.own, "gs_kt", None)
-        st = gns.vnav_status(alt, gs) if hasattr(gns, "vnav_status") else None
-        y = b.y
-        rows = [
-            ("TARGET", prof.target_ident or "----"),
-            ("TGT ALT", f"{prof.target_alt_ft:.0f} ft"),
-            ("VS PROFILE", f"{prof.vs_fpm:+.0f} fpm"),
-        ]
-        for i, (label, val) in enumerate(rows):
-            col = AMBER if (on and i == field) else TEXT
-            mk = ">" if (on and i == field) else " "
-            self._t(f"{mk} {label:<11}{val}", b.x, y, font=self.f_sm, color=col)
-            y += 17
-        self._t(f"VNV {'ARMED' if prof.armed else 'OFF  '}", b.x, y, font=self.f_sm,
-                color=GPS_GREEN if prof.armed else DIM)
-        y += 20
-        if st is None or not st.valid:
-            if not prof.armed:
-                msg = "no active VNAV target"
-            elif gs is not None and gs <= 35.0:
-                msg = "GS too low (need > 35 kt)"
-            else:
-                msg = "target not ahead"
-            self._t(msg, b.x, y, font=self.f_sm, color=DIM)
-            return
-        self._t(f"DIS {st.distance_to_target_nm:5.1f} nm", b.x, y, font=self.f_sm, color=TEXT)
-        y += 15
-        if st.distance_to_tod_nm is not None:
-            label = "TOD IN" if st.distance_to_tod_nm >= 0 else "PAST TOD"
-            col = AMBER if st.alert else TEXT
-            self._t(f"{label} {abs(st.distance_to_tod_nm):5.1f} nm", b.x, y,
-                    font=self.f_sm, color=col)
-            y += 15
-            if st.time_to_tod_min is not None and st.distance_to_tod_nm >= 0:
-                self._t(f"TIME TO TOD {st.time_to_tod_min:4.1f} min", b.x, y,
-                        font=self.f_sm, color=col)
-                y += 15
-        if st.required_vs_fpm is not None:
-            self._t(f"REQ VS {st.required_vs_fpm:+.0f} fpm", b.x, y, font=self.f_sm, color=TEXT)
-            y += 15
-        if st.deviation_ft is not None:
-            sign = "+" if st.deviation_ft >= 0 else ""
-            self._t(f"DEV {sign}{st.deviation_ft:.0f} ft", b.x, y, font=self.f_sm,
-                    color=AMBER if abs(st.deviation_ft) > 100 else GPS_GREEN)
-
-    def _fpl_menu_page(self, sc: Scene, scr: pygame.Rect):
-        """MNU pop-up on the Flight Plan / Flight Plan Catalog pages."""
-        menu = sc.gns._fpl_menu
-        box = pygame.Rect(scr.x + 24, scr.y + 30, scr.w - 48,
-                          20 + 16 * len(menu.options))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        y = box.y + 8
-        for i, opt in enumerate(menu.options):
-            col = AMBER if i == menu.sel else TEXT
-            mk = ">" if i == menu.sel else " "
-            self._t(f"{mk} {opt}", box.x + 8, y, font=self.f_sm, color=col)
-            y += 16
-
-    def _dto_menu_page(self, sc: Scene, scr: pygame.Rect):
-        """MNU pop-up on the Select Direct-to Waypoint Page ("Direct-to
-        Options" - Pilot's Guide sec.3 p.47-48): its one entry cancels the
-        active Direct-To and resumes the flight plan on the closest leg."""
-        menu = sc.gns._dto_menu
-        box = pygame.Rect(scr.x + 24, scr.y + 30, scr.w - 48,
-                          20 + 16 * len(menu.options))
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        y = box.y + 8
-        for i, opt in enumerate(menu.options):
-            col = AMBER if i == menu.sel else TEXT
-            mk = ">" if i == menu.sel else " "
-            self._t(f"{mk} {opt}", box.x + 8, y, font=self.f_sm, color=col)
-            y += 16
-
-    def _airspace_info_page(self, sc: Scene, scr: pygame.Rect):
-        """The Airspace Information Page + its Frequency Page (Pilot's Guide p.122-123), opened by ENT on a
-        highlighted Nearest Airspace Page row."""
-        gns = sc.gns
-        info = gns._airspace_info
-        aw = info.airspace
-        box = pygame.Rect(scr.x + 8, scr.y + 24, scr.w - 16, scr.h - 34)
-        pygame.draw.rect(self.surf, (10, 14, 18), box)
-        pygame.draw.rect(self.surf, AMBER, box, width=1)
-        if info.freqs_open:
-            self._t("FREQUENCIES", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-            agency = gns.airspace_controlling(aw) if hasattr(gns, "airspace_controlling") else None
-            name, freqs = agency if agency is not None else ("", ())
-            self._t(name, box.x + 8, box.y + 24, font=self.f_sm, color=GPS_GREEN)
-            y = box.y + 44
-            for i, mhz in enumerate(freqs):
-                hot = i == info.freq_sel
-                self._t(f"{'>' if hot else ' '} {mhz:7.3f}", box.x + 8, y,
-                        font=self.f_sm, color=AMBER if hot else TEXT)
-                y += 16
-            done_on = info.freq_sel == len(freqs)
-            self._t("Done?", box.x + 8, y, font=self.f_sm, color=AMBER if done_on else TEXT)
-            self._t("ENT=standby  CLR=back", box.right - 10, box.bottom - 14,
-                    font=self.f_sm, color=DIM, right=True)
-            return
-        self._t("AIRSPACE INFORMATION", box.x + 8, box.y + 6, font=self.f_sm, color=AMBER)
-        self._t(f"{aw.ident}  CLASS {aw.cls}", box.x + 8, box.y + 26, font=self.f_md, color=GPS_GREEN)
-        own = sc.own
-        cat = aw.alert_category(own.pos, getattr(own, "track_deg", 0.0), getattr(own, "gs_kt", 0.0) or 0.0)
-        status = _AIRSPACE_STATUS_LABEL.get(cat) or f"{aw.distance_nm(own.pos):4.1f}nm"
-        self._t(status, box.x + 8, box.y + 44, font=self.f_sm, color=TEXT)
-        floor = "SFC" if (aw.floor_ft or 0) == 0 else f"{aw.floor_ft}ft"
-        ceil = f"{aw.ceiling_ft}ft" if aw.ceiling_ft is not None else "---"
-        self._t(f"{floor} - {ceil}", box.x + 8, box.y + 60, font=self.f_sm, color=TEXT)
-        y = box.y + 82
-        for i, label in enumerate(("View Frequencies?", "Done?")):
-            hot = i == info.sel
-            self._t(f"{'>' if hot else ' '} {label}", box.x + 8, y, font=self.f_sm, color=AMBER if hot else TEXT)
-            y += 16
-        self._t("ENT=select  CLR=back", box.right - 10, box.bottom - 14,
-                font=self.f_sm, color=DIM, right=True)
-
-    def _draw_wpt_page(self, sc: Scene, b: pygame.Rect, sub: str):
-        gns = sc.gns
-        buf = getattr(gns, "wpt_entry", None)
-        chars = "".join(buf.chars) if buf is not None else ""
-        on = getattr(gns.cursor, "cursor_on", False)
-        # the page name (e.g. "INTERSECTION") on its own line - it's the
-        # longest of the four sub-page names and was overlapping the
-        # identifier when both shared a line - then per-character identifier
-        # cells with an underline on the active one, same cue as the
-        # Direct-To page and the Flight Plan edit field.
-        self._t(sub.upper(), b.x, b.y, font=self.f_sm, color=DIM)
-        cw = 16
-        cy = b.y + 22
-        for i, ch in enumerate(buf.chars if buf is not None else "______"):
-            cx = b.x + i * cw
-            self._t(ch if ch.strip() else "_", cx + cw // 2, cy, font=self.f_md,
-                    color=AMBER if on else TEXT, center=True)
-            if on and buf is not None and i == buf.cursor:
-                pygame.draw.line(self.surf, AMBER, (cx + 2, cy + 20),
-                                 (cx + cw - 2, cy + 20), 2)
-        ent = gns.lookup(chars, sub) if buf is not None else None
-        y = cy + 30
-        if ent is None:
-            self._t("no match" if chars.strip() else "knob: enter identifier",
-                    b.x, y, font=self.f_sm, color=DIM)
-            return
-        mv = sc.magvar
-        brg = norm360(initial_bearing(sc.own.pos, ent.pos) - mv)
-        dis = great_circle_nm(sc.own.pos, ent.pos)
-        kind = type(ent).__name__
-        self._t(getattr(ent, "name", "") or kind, b.x, y, font=self.f_sm, color=GPS_GREEN)
-        y += 16
-        if sub == "Airport Runway":
-            rows = gns.wpt_runways()
-            r_on = on and getattr(gns, "wpt_field", 0) == 1
-            if not rows:
-                self._t("no runway data", b.x, y, font=self.f_sm, color=DIM)
-                return
-            rw = rows[getattr(gns, "wpt_sel", 0) % len(rows)]
-            surf, lgt = ent.runway_info(rw.ident)
-            self._t(f"{'>' if r_on else ' '}RWY {rw.number:<4} {getattr(gns, 'wpt_sel', 0) % len(rows) + 1}/{len(rows)}",
-                    b.x, y, font=self.f_sm, color=AMBER if r_on else TEXT)
-            y += 15
-            dims = f"{rw.length_ft or '---'} x {rw.width_ft or '---'} ft"
-            lines = [f"  {dims}", f"  HDG {rw.bearing_deg:03.0f}° mag",
-                     f"  SFC {surf}", f"  LGT {lgt}"]
-            if rw.elev_ft is not None:
-                lines.append(f"  ELEV {rw.elev_ft} ft")
-            ils = next(iter(gns.db.vhf.get(rw.ils_ident, [])), None) if rw.ils_ident else None
-            if ils is not None:
-                lines.append(f"  {'ILS' if rw.ils_category else 'LOC'} {ils.freq_mhz:.2f}")
-            for ln in lines:
-                self._t(ln, b.x, y, font=self.f_sm, color=TEXT)
-                y += 15
-            if on:
-                self._t("small knob" if r_on else "large knob", b.right, b.y,
-                        font=self.f_sm, color=DIM, right=True)
-            return
-        if sub == "Airport Freq":
-            rows = gns.wpt_frequencies(sub)
-            f_on = on and getattr(gns, "wpt_field", 0) == 1
-            self._draw_freq_rows(rows, getattr(gns, "wpt_sel", 0) if f_on else -1, b.x, y, b.bottom, b.right)
-            if on:
-                self._t("ENT = standby" if f_on else "large knob: list", b.right, b.y,
-                        font=self.f_sm, color=DIM, right=True)
-            return
-        if kind == "Airport":
-            info = [f"ELEV {getattr(ent, 'elev_ft', 0) or 0} ft",
-                    f"RWY  {getattr(ent, 'longest_runway_ft', 0) or 0} ft",
-                    f"TWR  {ent.comm('TWR') or '---'}",
-                    f"ATIS {ent.comm('ATIS', 'ASOS', 'AWOS') or '---'}"]
-        elif kind == "VhfNavaid":
-            f_on = on and getattr(gns, "wpt_field", 0) == 1      # frequency field highlighted: ENT -> VLOC standby
-            info = [f"{'>' if f_on else ' '}FREQ {ent.freq_mhz:07.3f}", f"VAR  {ent.magvar_deg:+.0f}°"]
-        elif kind == "NdbNavaid":
-            info = [f"FREQ {ent.freq_khz:.0f} kHz"]
-        else:
-            info = [f"RGN  {getattr(ent, 'region', '') or '--'}"]
-        for line in info:
-            self._t(line, b.x, y, font=self.f_sm, color=TEXT)
-            y += 15
-        self._t(f"BRG {brg:03.0f}°   {dis:6.1f} nm", b.x, y + 2, font=self.f_sm, color=CYAN)
-        if on:
-            hint = "ENT = standby" if (kind == "VhfNavaid" and getattr(gns, "wpt_field", 0) == 1) else ("CLR = back" if getattr(gns, "_wpt_return", None) else "")
-            self._t(hint, b.right, b.y, font=self.f_sm, color=DIM, right=True)
-
-    def _draw_nrst_airports(self, sc: Scene, b: pygame.Rect, hits, on: bool, sel: int, y: int):
-        """Nearest Airport: two lines per airport (the guide shows four) - identifier, bearing, distance and best
-        approach; then the tower / CTAF frequency and the longest runway (p.116)."""
-        gns = sc.gns
-        room = max(1, (b.bottom - y) // 30)
-        top = max(0, min(max(0, len(hits) - room), sel - room // 2))
-        for i, e in enumerate(hits[top:top + room], start=top):
-            brg = norm360(initial_bearing(sc.own.pos, e.pos) - sc.magvar)
-            dis = great_circle_nm(sc.own.pos, e.pos)
-            row_on = on and i == sel
-            id_on = row_on and getattr(gns, "nrst_col", 0) == 0
-            self._t(f"{'>' if id_on else ' '} {e.ident:<5} {brg:03.0f}° {dis:5.1f}nm {gns.best_approach(e.ident):>3}",
-                    b.x, y, font=self.f_sm, color=AMBER if id_on else TEXT)
-            fr = gns.nearest_frequency("Nearest APT", e)
-            fon = row_on and not id_on
-            rwy = f"{e.longest_runway_ft}ft" if e.longest_runway_ft else "---"
-            self._t(f"{'>' if fon else ' '}   {f'{fr.mhz:7.3f}' if fr else '  ---  '}", b.x, y + 15,
-                    font=self.f_sm, color=AMBER if fon else (TEXT if fr else DIM))
-            self._t(rwy, b.right - 18, y + 15, font=self.f_sm, color=CYAN, right=True)
-            y += 30
-        if len(hits) > room:
-            more = ("^" if top > 0 else " ") + ("v" if top + room < len(hits) else " ")
-            self._t(more, b.right - 2, b.y + 16, font=self.f_sm, color=AMBER, right=True)
-
-    def _draw_freq_rows(self, rows, sel: int, x: int, y: int, bottom: int, right: int):
-        """A scrolling list of tunable frequencies (Airport Frequency / NAV/COM pages); ``sel`` -1 = none highlighted."""
-        if not rows:
-            self._t("no frequencies", x, y, font=self.f_sm, color=DIM)
-            return
-        room = max(1, (bottom - y) // 15)
-        top = max(0, min(max(0, len(rows) - room), sel - room // 2)) if sel >= 0 else 0
-        for i, fr in enumerate(rows[top:top + room], start=top):
-            hot = i == sel
-            col = AMBER if hot else (CYAN if fr.radio == "VLOC" else TEXT)
-            note = f" {fr.note}" if fr.note else ""
-            self._t(f"{'>' if hot else ' '} {fr.label:<10} {fr.mhz:7.3f}{note}", x, y, font=self.f_sm, color=col)
-            y += 15
-        if len(rows) > room:
-            more = ("^" if top > 0 else " ") + ("v" if top + room < len(rows) else " ")
-            self._t(more, right - 2, bottom - 15, font=self.f_sm, color=AMBER, right=True)
-
-    def _draw_navcom_page(self, sc: Scene, b: pygame.Rect):
-        """NAV/COM page: the frequencies of the flight-plan airports, tunable (Pilot's Guide p.24)."""
-        gns = sc.gns
-        on = getattr(gns.cursor, "cursor_on", False)
-        apt = gns.navcom_airport()
-        self._t("NAV/COM", b.x, b.y, font=self.f_sm, color=DIM)
-        if apt is None:
-            self._t("no airport in flight plan", b.x, b.y + 20, font=self.f_sm, color=DIM)
-            return
-        f_on = on and gns.navcom_sel >= 0
-        self._t(f"{gns.navcom_role()}  {apt.ident}", b.x, b.y + 20, font=self.f_md,
-                color=AMBER if (on and not f_on) else GPS_GREEN)
-        self._draw_freq_rows(gns.navcom_frequencies(), gns.navcom_sel if on else -1, b.x, b.y + 46, b.bottom, b.right)
-        if on:
-            self._t("ENT = standby" if f_on else "small knob: airport", b.right, b.y,
-                    font=self.f_sm, color=DIM, right=True)
-
-    def _draw_nrst_facility(self, sc: Scene, b: pygame.Rect, hits, on: bool):
-        """Nearest ARTCC / FSS: "one facility at a time" (Pilot's Guide p.119) - name, bearing, distance, then its
-        frequency list; the small knob steps the facility, the large knob the highlighted frequency."""
-        gns = sc.gns
-        i = max(0, min(len(hits) - 1, getattr(gns, "nrst_facility", 0)))
-        fac = hits[i]
-        brg = norm360(initial_bearing(sc.own.pos, fac.pos) - sc.magvar)
-        dis = great_circle_nm(sc.own.pos, fac.pos)
-        # the guide's "facility name" is the controlling ARTCC/FSS, not the ground site itself; full ARTCC names
-        # aren't in this data (only the 3-letter id, F62), so "ZDC CENTER" stands in for "WASHINGTON CENTER"
-        name = f"{fac.voice_call} RADIO" if hasattr(fac, "voice_call") else f"{fac.artcc} CENTER"
-        self._t(f"{name}  ({i + 1}/{len(hits)})", b.x, b.y + 20, font=self.f_md, color=GPS_GREEN)
-        self._t(f"{fac.ident}  {brg:03.0f}°  {dis:5.1f}nm", b.x, b.y + 40, font=self.f_sm, color=TEXT)
-        rows = gns.facility_frequencies(fac)
-        self._draw_freq_rows(rows, getattr(gns, "nrst_freq_sel", 0) if on else -1, b.x, b.y + 60, b.bottom, b.right)
-
-    def _draw_nrst_airspace(self, sc: Scene, b: pygame.Rect, hits, on: bool, sel: int, y: int):
-        """Nearest Airspace: name/class, the alert status (F63: the same four conditions that post an MSG-queue
-        alert, in the page's own wording), floor/ceiling, then the controlling agency and its primary frequency
-        (F64 - ENT on a highlighted row tunes it to COM standby). No drill-down page or sectorized frequency
-        list - see FINDINGS F62/F64 for what isn't modelled here."""
-        gns = sc.gns
-        own = sc.own
-        track = getattr(own, "track_deg", 0.0)
-        gs = getattr(own, "gs_kt", 0.0) or 0.0
-        row_h = 45
-        room = max(1, (b.bottom - y) // row_h)
-        top = max(0, min(max(0, len(hits) - room), sel - room // 2))
-        for i, aw in enumerate(hits[top:top + room], start=top):
-            d = aw.distance_nm(own.pos)
-            cat = aw.alert_category(own.pos, track, gs)
-            status = _AIRSPACE_STATUS_LABEL.get(cat) or f"{d:4.1f}nm"
-            row_on = on and i == sel
-            mk = ">" if row_on else " "
-            self._t(f"{mk} {aw.ident:<5} CLASS {aw.cls}  {status}", b.x, y,
-                    font=self.f_sm, color=AMBER if row_on else TEXT)
-            floor = "SFC" if (aw.floor_ft or 0) == 0 else f"{aw.floor_ft}ft"
-            ceil = f"{aw.ceiling_ft}ft" if aw.ceiling_ft is not None else "---"
-            self._t(f"   {floor} - {ceil}", b.x, y + 15, font=self.f_sm, color=DIM)
-            agency = gns.airspace_controlling(aw) if hasattr(gns, "airspace_controlling") else None
-            if agency is not None and agency[1]:
-                name, freqs = agency
-                more = f" +{len(freqs) - 1}" if len(freqs) > 1 else ""
-                self._t(f"   {name[:14]:<14} {freqs[0]:7.3f}{more}", b.x, y + 30,
-                        font=self.f_sm, color=AMBER if row_on else CYAN)
-            y += row_h
-        if len(hits) > room:
-            more = ("^" if top > 0 else " ") + ("v" if top + room < len(hits) else " ")
-            self._t(more, b.right - 2, b.y + 16, font=self.f_sm, color=AMBER, right=True)
-
-    def _draw_nrst_page(self, sc: Scene, b: pygame.Rect, sub: str):
-        gns = sc.gns
-        hits = gns.nearest_for_page(sub) if hasattr(gns, "nearest_for_page") else []
-        on = getattr(gns.cursor, "cursor_on", False)
-        sel = getattr(gns, "nrst_sel", 0)
-        self._t(sub.upper(), b.x, b.y, font=self.f_sm, color=DIM)
-        if on:
-            if sub in ("Nearest ARTCC", "Nearest FSS"):
-                hint = "sm=site lg=freq"
-            elif sub == "Nearest Airspace":
-                hint = "ENT = standby"
-            else:
-                hint = "ENT = standby" if getattr(gns, "nrst_col", 0) == 1 else "ENT = info  D-> = DCT"
-            if hint:
-                self._t(hint, b.right - 16, b.y, font=self.f_sm, color=DIM, right=True)
-        mv = sc.magvar
-        y = b.y + 20
-        room = max(1, (b.height - 20) // 15)
-        if not hits:
-            msg = "no user waypoints stored" if sub == "Nearest User" else "none within range"
-            self._t(msg, b.x, y, font=self.f_sm, color=DIM)
-            return
-        if sub == "Nearest APT":
-            self._draw_nrst_airports(sc, b, hits, on, sel, y)
-            return
-        if sub in ("Nearest ARTCC", "Nearest FSS"):
-            self._draw_nrst_facility(sc, b, hits, on)
-            return
-        if sub == "Nearest Airspace":
-            self._draw_nrst_airspace(sc, b, hits, on, sel, y)
-            return
-        # scroll the window to keep the selection on-screen (same idea as the
-        # Weather page's CRSR scroll) - the list always started at the top
-        # before, so selecting past the first `room` entries (further-away
-        # POIs) moved the selection off-screen with nothing ever scrolling
-        # to show them.
-        top = max(0, min(max(0, len(hits) - room), sel - room // 2))
-        for i, e in enumerate(hits[top:top + room], start=top):
-            brg = norm360(initial_bearing(sc.own.pos, e.pos) - mv)
-            dis = great_circle_nm(sc.own.pos, e.pos)
-            row_on = on and i == sel
-            id_on = row_on and getattr(gns, "nrst_col", 0) == 0
-            mk = ">" if id_on else " "
-            self._t(f"{mk} {e.ident:<6} {brg:03.0f}° {dis:6.1f}nm", b.x, y,
-                    font=self.f_sm, color=AMBER if id_on else TEXT)
-            fr = gns.nearest_frequency(sub, e) if hasattr(gns, "nearest_frequency") else None
-            if fr is not None:
-                fx = b.right - 64
-                fon = row_on and not id_on
-                self._t(f"{'>' if fon else ' '}{fr.mhz:7.3f}", fx, y, font=self.f_sm,
-                        color=AMBER if fon else (CYAN if fr.radio == "VLOC" else TEXT))
-            elif sub == "Nearest NDB" and getattr(e, "freq_khz", None):
-                self._t(f" {e.freq_khz:.0f}", b.right - 64, y, font=self.f_sm, color=TEXT)
-            y += 15
-        if len(hits) > room:
-            more = ("^" if top > 0 else " ") + ("v" if top + room < len(hits) else " ")
-            self._t(more, b.right - 2, b.y, font=self.f_sm, color=AMBER, right=True)
-
     # -- AUX group: Trip Planning / Utility / Setup / Nav Data -------------
-    def _draw_aux_page(self, sc: Scene, b: pygame.Rect, sub: str):
-        if sub == "Nav Data":
-            self._draw_aux_navdata(sc, b)
-        elif sub == "Trip Planning":
-            self._draw_aux_trip(sc, b)
-        elif sub == "Utility":
-            self._draw_aux_utility(sc, b)
-        elif sub == "Setup":
-            self._draw_aux_setup(sc, b)
-        elif sub == "Weather":
-            self._draw_aux_weather(sc, b)
-        elif sub == "Charts":
-            self._draw_aux_charts(sc, b)
-
-    def _draw_aux_navdata(self, sc: Scene, b: pygame.Rect):
-        db = sc.db
-        y = b.y
-        if db is None:
-            self._t("no nav database", b.x, y, font=self.f_sm, color=DIM)
-            return
-        self._t(f"SOURCE  {db.source or '---'}", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        self._t(f"CYCLE   {db.cycle or '---'}", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        eff = db.effective.isoformat() if db.effective else "---"
-        self._t(f"EFF     {eff}", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        expired = False
-        if db.expires is not None:
-            from datetime import date
-            expired = date.today() > db.expires
-        exp = db.expires.isoformat() if db.expires else "---"
-        self._t(f"EXP     {exp}", b.x, y, font=self.f_sm, color=AMBER if expired else TEXT)
-        y += 20
-        for label, n in (("APT", len(db.airports)), ("VOR", len(db.vhf)),
-                         ("NDB", len(db.ndb)), ("WPT", len(db.waypoints)),
-                         ("AWY", len(db.airways))):
-            self._t(f"{label}  {n}", b.x, y, font=self.f_sm, color=DIM)
-            y += 15
-
-    def _draw_aux_trip(self, sc: Scene, b: pygame.Rect):
-        wps = getattr(sc.gns.fpl, "waypoints", [])
-        if len(wps) < 2:
-            self._t("no flight plan", b.x, b.y, font=self.f_sm, color=DIM)
-            return
-        leg_nm = [great_circle_nm(wps[i].pos, wps[i + 1].pos) for i in range(len(wps) - 1)]
-        total = sum(leg_nm)
-        active = getattr(sc.gns.fpl, "active", 1)
-        dtg = getattr(sc.nav, "dtg_nm", None)
-        if dtg is not None and getattr(sc.gns.fpl, "has_active_leg", False):
-            remaining = dtg + sum(leg_nm[active:])
-        else:
-            remaining = total
-        gs = getattr(sc.own, "gs_kt", 0.0)
-        ete = remaining / gs * 60.0 if gs > 20 else None
-        y = b.y
-        self._t(f"{wps[0].ident} -> {wps[-1].ident}", b.x, y, font=self.f_sm, color=GPS_GREEN)
-        y += 18
-        self._t(f"TOTAL DIS   {total:6.1f} nm", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        self._t(f"DIS REMAIN  {remaining:6.1f} nm", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        self._t(f"GS          {gs:6.0f} kt", b.x, y, font=self.f_sm, color=TEXT); y += 17
-        ete_txt = f"{int(ete):02d}:{int((ete * 60) % 60):02d}" if ete else "--:--"
-        self._t(f"ETE         {ete_txt}", b.x, y, font=self.f_sm, color=TEXT)
-
-    def _draw_aux_utility(self, sc: Scene, b: pygame.Rect):
-        t = getattr(sc, "t", 0.0)
-        hh, rem = divmod(int(t), 3600)
-        mm, ss = divmod(rem, 60)
-        y = b.y
-        self._t("FLIGHT TIMER", b.x, y, font=self.f_sm, color=DIM)
-        y += 17
-        self.lcd(f"{hh:02d}:{mm:02d}:{ss:02d}", b.x, y, color=GPS_GREEN)
-        y += 24
-        own = sc.own
-        self._t(f"GS   {getattr(own, 'gs_kt', 0.0):5.0f} kt", b.x, y, font=self.f_sm, color=TEXT)
-        y += 15
-        self._t(f"TAS  {getattr(own, 'tas_kt', 0.0):5.0f} kt", b.x, y, font=self.f_sm, color=TEXT)
-        y += 15
-        self._t(f"ALT  {getattr(own, 'altitude_ft', 0.0):6.0f} ft", b.x, y,
-                font=self.f_sm, color=TEXT)
-
-    def _draw_aux_setup(self, sc: Scene, b: pygame.Rect):
-        gns = sc.gns
-        variant = getattr(gns, "variant", None)
-        on = getattr(gns.cursor, "cursor_on", False)
-        y = b.y
-        self._t(f"UNIT     {getattr(variant, 'name', '---')}", b.x, y, font=self.f_sm, color=TEXT)
-        y += 17
-        self._t(f"CDI SRC  {getattr(gns, 'cdi_source', 'GPS')}", b.x, y,
-                font=self.f_sm, color=TEXT)
-        y += 17
-        self._t(f"BARO     {getattr(sc, 'baro_inhg', 29.92):.2f} in", b.x, y,
-                font=self.f_sm, color=TEXT)
-        y += 20
-        alarm = getattr(gns, "cdi_alarm_max_nm", None)
-        val = "AUTO" if alarm is None else (f"{alarm:.2f}" if alarm < 1.0 else f"{alarm:.1f}")
-        mk = ">" if on else " "
-        self._t(f"{mk} CDI/ALARMS  {val}", b.x, y, font=self.f_sm,
-                color=AMBER if on else TEXT)
-        y += 20
-        self._t("NAV UNITS  nm / kt / ft", b.x, y, font=self.f_sm, color=DIM)
-
     def _wx_read(self, sc: Scene, ident: str, kind: str):
         """A cached-on-disk METAR/TAF (``datasrc.wx``) for one station, as
         ``(report, age_minutes)`` or ``None`` if nothing is cached - re-read
@@ -2018,100 +1145,6 @@ class Renderer:
         from datasrc import dtpp
         return dtpp.charts_for_airport(self._dtpp_index, ident)
 
-    def _draw_aux_charts(self, sc: Scene, b: pygame.Rect):
-        """Approach plates / airport diagrams for the flight plan's airports,
-        browsed by airport (outer knob) then by chart (inner knob); ENT
-        fetches (if needed) and hands the PDF to the OS's default viewer -
-        `main._open_selected_chart` does that real I/O, off the main thread,
-        not this draw call. The chart list itself comes from `datasrc.dtpp`'s
-        cached index (ENT, or `python -m datasrc.dtpp update-index`, fetches it);
-        nothing here touches the network."""
-        gns = sc.gns
-        idents = gns.wx_station_idents() if hasattr(gns, "wx_station_idents") else []
-        on = getattr(gns.cursor, "cursor_on", False)
-        y = b.y
-        if not idents:
-            self._t("CHARTS", b.x, y, font=self.f_sm, color=DIM)
-            y += 18
-            self._t("no flight-plan airports", b.x, y, font=self.f_sm, color=DIM)
-            return
-        ai = max(0, min(len(idents) - 1, getattr(gns, "chart_airport_sel", 0)))
-        x = b.x
-        for i, ident in enumerate(idents):
-            picked = on and i == ai
-            col = AMBER if picked else (GPS_GREEN if i == ai else DIM)
-            r = self._t(f">{ident}<" if picked else f" {ident} ", x, y,
-                       font=self.f_sm, color=col)
-            x = r.right + 2
-        y += 18
-
-        ident = idents[ai]
-        charts = self._dtpp_charts_for(ident)
-        if not charts:
-            self._t(f"no charts for {ident}", b.x, y, font=self.f_sm, color=DIM)
-            y += 14
-            if self._dtpp_index is None:
-                self._t("ENT to download list", b.x, y, font=self.f_sm, color=DIM)
-            return
-
-        ci = max(0, min(len(charts) - 1, getattr(gns, "chart_sel", 0)))
-        room = max(1, (b.bottom - y) // 14)
-        start = max(0, min(ci - room // 2, max(0, len(charts) - room)))
-        for row, chart in enumerate(charts[start:start + room], start=start):
-            picked = on and row == ci
-            col = AMBER if picked else TEXT
-            mk = ">" if picked else " "
-            flag = (f" [{chart.useraction}]"
-                    if chart.useraction and chart.useraction.upper() != "N" else "")
-            self._t(f"{mk}{chart.chart_code:<4} {chart.chart_name}{flag}", b.x, y,
-                    font=self.f_sm, color=col)
-            y += 14
-        if on:
-            self._t("ENT=open", b.right - 4, b.bottom - 14, font=self.f_sm, color=DIM, right=True)
-
-    def _cdi_strip(self, sc: Scene, r: pygame.Rect):
-        pan = sc.panel
-        cdi = getattr(pan, "cdi", None)
-        cx, cy = r.centerx, r.centery
-        pygame.draw.line(self.surf, EDGE, (r.x + 30, cy), (r.right - 30, cy))
-        for k in (-2, -1, 1, 2):
-            dx = k * (r.w / 2 - 34) / 2
-            pygame.draw.circle(self.surf, DIM, (int(cx + dx), cy), 2)
-        src = getattr(cdi, "source", "GPS")
-        valid = getattr(cdi, "valid", False)
-        self._t(src, r.x + 2, cy - 8, font=self.f_sm,
-                color=GPS_GREEN if src == "GPS" else CYAN)
-        svc = getattr(cdi, "service", "")
-        if src == "GPS" and svc:                # a WAAS unit's flight-mode annunciation (LPV / LNAV / ENR ...)
-            # same row as the "GPS" source label, right after it - not
-            # stacked almost directly on top of it (both were landing within
-            # 2px of each other at the left edge, so e.g. "TERM" visibly
-            # overlapped "GPS")
-            svc_x = r.x + 2 + self.f_sm.size(src)[0] + 8
-            self._t(svc, svc_x, cy - 8, font=self.f_sm, color=GPS_GREEN)
-        fs = getattr(cdi, "full_scale_nm", None)
-        if src == "GPS" and fs:                 # numeric scale at both ends (sec.3.3)
-            lbl = f"{fs:.2f}" if fs < 1.0 else f"{fs:.1f}"
-            self._t(lbl, r.x + 26, r.bottom - 12, font=self.f_sm, color=DIM)
-            self._t(lbl, r.right - 26, r.bottom - 12, font=self.f_sm, color=DIM, right=True)
-        if valid:
-            dfl = max(-1.0, min(1.0, getattr(cdi, "deflection", 0.0)))
-            nx = cx + dfl * (r.w / 2 - 34)
-            col = GPS_GREEN if src == "GPS" else CYAN
-            pygame.draw.line(self.surf, col, (nx, r.y + 6), (nx, r.bottom - 6), 3)
-            tf = getattr(cdi, "to_from", "")
-            if tf in ("TO", "FROM"):
-                # Pilot's Guide sec.1: "the TO/FROM arrow in the CENTER of
-                # the scale" - a fixed mark at the scale's center, not one
-                # that dodges the needle, so on course the two overlap
-                pts = ([(cx, cy - 9), (cx - 7, cy + 4), (cx + 7, cy + 4)] if tf == "TO"
-                       else [(cx, cy + 9), (cx - 7, cy - 4), (cx + 7, cy - 4)])
-                pygame.draw.polygon(self.surf, col, pts)
-                self._t("TO" if tf == "TO" else "FR", r.right - 2, cy - 8,
-                        font=self.f_sm, color=col, right=True)
-        else:
-            self._t("--FLAG--", cx, cy - 8, font=self.f_sm, color=RED, center=True)
-
     def _bezel_labels(self, sc: Scene, x0, y, w):
         keys = ["D>", "MENU", "CLR", "ENT", "CRSR", "OBS", "MSG", "FPL"]
         cw = w / len(keys)
@@ -2120,14 +1153,14 @@ class Renderer:
             pygame.draw.rect(self.surf, (30, 36, 42),
                              (x0 + i * cw + 4, y, cw - 8, 22), border_radius=4)
             self._t(k, rx, y + 3, font=self.f_sm, color=DIM, center=True)
-        self._t("outer: page group / field    inner: page / value", x0 + 6, y + 30,
-                font=self.f_sm, color=DIM)
         # obs_course is TRUE; every other OBS readout (the GNS screen's own
         # "OBS ###", the NAV1 card) is magnetic, so this one must be too
         obs = (f"OBS {norm360(sc.gns.obs_course - sc.magvar):03.0f}"
                if getattr(sc.gns, "obs_active", False) else "")
         if obs:
-            self._t(obs, x0 + w - 6, y + 30, font=self.f_sm, color=AMBER, right=True)
+            self._t(obs, x0 + w - 6, y + 27, font=self.f_sm, color=AMBER, right=True)
+        else:
+            self._t("outer: group / field   inner: page / value", x0 + 6, y + 27, font=self.f_sm, color=DIM)
 
     # -- moving map (right, top) --------------------------------
     def _map(self, sc: Scene, rect: pygame.Rect | None = None):
@@ -2178,7 +1211,7 @@ class Renderer:
             placed.append(rr)
             self.surf.blit(img, rr)
 
-        # Class B/C/D airspace (F62) - sectional-chart-like outline colors; own-position bounding-box prefilter
+        # Class B/C/D airspace (F62) and special use (F98) - sectional-chart-like outline colors; own-position bounding-box prefilter
         # so a nationwide airspace list costs nothing once off-screen.
         db = getattr(sc, "db", None)
         if db is not None and getattr(db, "airspaces", None):
@@ -2186,7 +1219,8 @@ class Renderer:
             # at load) - walking every one of a nationwide list's boundary
             # points here, every frame, was the map's share of a real
             # playtest CPU/framerate regression (F62's ~42k total points).
-            _AIRSPACE_COLOR = {"B": (60, 110, 220), "C": (200, 60, 190), "D": (60, 130, 210)}
+            _AIRSPACE_COLOR = {"B": (60, 110, 220), "C": (200, 60, 190), "D": (60, 130, 210), "MOA": (120, 50, 110), "RESTRICTED": (150, 60, 60),
+                               "PROHIBITED": (190, 60, 60), "WARNING": (150, 60, 60)}
             for aw in db.airspaces:
                 if not aw.rings or not aw.near(own.pos, rng * 1.2):
                     continue
@@ -2246,10 +1280,11 @@ class Renderer:
                 pygame.draw.circle(self.surf, WHITE, (x, yy), 3, 1)
             place(wp.ident, sp[0] + 5, sp[1] - 6, DIM, force=True)
 
-        # DTO course
+        # DTO course: from where it was activated, or the final approach course of vectors-to-final; it stays put
+        # while the airplane moves (F114)
         dto = getattr(sc.gns, "dto", None)
         if dto is not None:
-            pygame.draw.line(self.surf, MAGENTA, (cx, cy), project(dto.target.pos), 2)
+            pygame.draw.line(self.surf, MAGENTA, project(dto.origin), project(dto.target.pos), 2)
 
         # nearby fixes - real chart-style symbols per kind (airport size
         # class, VOR/VOR-DME, NDB), label only if it fits clear. `kind` is
@@ -2363,7 +1398,8 @@ class Renderer:
             self._t(lab, lr.centerx, lr.y + 2, font=self.f_sm,
                     color=(0, 0, 0) if on else DIM, center=True)
 
-        self._t(f"ALT {getattr(own,'altitude_ft',0):6.0f}", rx, rect.bottom - 54,
+        alt = getattr(sc.sixpack or own, "altitude_ft", 0)        # as the altimeter reads it
+        self._t(f"ALT {alt:6.0f}", rx, rect.bottom - 54,
                 font=self.f_sm, color=TEXT)
         self._t(f"VS  {getattr(own,'vs_fpm',0):+5.0f}", rx, rect.bottom - 38,
                 font=self.f_sm, color=TEXT)
@@ -2529,10 +1565,9 @@ def draw_six_pack(surf, rect, sp, r, baro_inhg=29.92, hdg_bug=None, spd_bug=None
     # attitude indicator
     _attitude(surf, atx, aty, rad, getattr(sp, "pitch_deg", 0.0), getattr(sp, "bank_deg", 0.0))
 
-    # altimeter: 100-ft hand + 1000-ft hand; indicated alt reflects the Kollsman
+    # altimeter: 100-ft hand + 1000-ft hand, at the indicated altitude
     _dial(surf, alx, aly, rad)
-    pa = getattr(sp, "altitude_ft", 0.0)
-    alt = pa + (baro_inhg - 29.92) * 1000.0             # ~1000 ft / inHg
+    alt = getattr(sp, "altitude_ft", 0.0)
     _needle(surf, alx, aly, (alt % 1000) / 1000 * 360, rad - 6, WHITE, 3, back=rad * 0.2)
     _needle(surf, alx, aly, (alt % 10000) / 10000 * 360, rad * 0.6, WHITE, 2, back=rad * 0.2)
     _windowed_text(surf, alx, aly + rad * 0.34, f"{alt:.0f}", r.f_lcd, CYAN, r)
@@ -2839,7 +1874,9 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     y = ap_rect.y + 8
 
     # RDY lamp (it flashes for 5 s after a disconnect, POH sec.3.7)
-    ready = getattr(ap, "ready", False)
+    test = getattr(ap, "testing", "")
+    every = test == "ALL"                # the power-up test lights them all
+    ready = every or getattr(ap, "ready", False)
     if "RDY" in getattr(ap, "flashing", ()) and int(pygame.time.get_ticks() / 400) % 2 == 1:
         ready = False
     r._t("S-TEC 55X", ap_rect.x + 10, y, font=r.f_sm, color=DIM)
@@ -2859,6 +1896,7 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     def key(text, lit, armed):
         if text in flashing and blink_off:
             lit = armed = False
+        lit = lit or every
         c = GPS_GREEN if lit else (AMBER if armed else (36, 40, 46))
         box = pygame.Rect(bx[0], y + 4, 40, 26)
         pygame.draw.rect(surf, (24, 27, 32), box, border_radius=4)
@@ -2895,7 +1933,9 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
     r.lcd(f"{getattr(ap, 'vs_target', 0):.0f}", vcol, vy, big=True,
           color=GPS_GREEN if vert in ("VS", "GS") else DIM, right=True)
 
-    ann = []
+    ann = [(t, col) for t, col in (("GPSS", CYAN), ("GS", GPS_GREEN), ("FAIL", RED), ("TRIM UP DN", AMBER)) if every]
+    if test == "REVISION":
+        ann.append(("SOFTWARE REV 05", GPS_GREEN))
     if getattr(ap, "gpss", False) and lat in ("NAV", "APR"):
         ann.append(("GPSS", CYAN))
     gs_blink = "GS" in flashing

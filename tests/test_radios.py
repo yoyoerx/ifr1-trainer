@@ -11,6 +11,7 @@ from navmath import Point, destination, initial_bearing, norm360, reciprocal  # 
 from navdata.model import Airport, NavDatabase, Runway, VhfNavaid  # noqa: E402
 from radios import (  # noqa: E402
     ComRadio,
+    KeyTuner,
     NavReceiver,
     RadioStack,
     Transponder,
@@ -392,7 +393,7 @@ def test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair():
 
     unhinted = NavReceiver(active_mhz=110.1)
     unhinted.resolve(d, on_19l_final)
-    assert unhinted._station.ident == "IIAD"                 # the (wrong) geometry-only pick
+    assert unhinted._station.ident == "ISGC"                 # F93: right without a hint too (was IIAD)
 
     hinted = NavReceiver(active_mhz=110.1)
     hinted.resolve(d, on_19l_final, prefer_ident="ISGC")
@@ -404,6 +405,63 @@ def test_resolve_prefers_the_gns_expected_station_on_a_reciprocal_runway_pair():
     closer_still = destination(Point(38.955331, -77.435975), reciprocal(true_course), 6.0)
     hinted.resolve(d, closer_still, prefer_ident="ISGC")
     assert hinted._station.ident == "ISGC"
+
+
+def test_the_other_runway_end_is_off_the_air_before_the_expected_localizer_is_in_range():
+    """F89: KHGR 111.9 is IHGR (RW27) and IUYK (RW09). Inbound to 27, IUYK's antenna is the nearer
+    one, so it alone was in range for the last mile and turned the autopilot onto the reciprocal."""
+    d = NavDatabase(source="test")
+    apt = Airport("KHGR", Point(39.7085, -77.7265), elev_ft=703, magvar_deg=-11.0)
+    d.add_airport(apt)
+    d.add_vhf(VhfNavaid("IHGR", Point(39.706506, -77.741906), 111.9, nav_class="ILSW",
+                        loc_bearing_deg=271.5, runway_ident="RW27", airport_ident="KHGR"))
+    d.add_vhf(VhfNavaid("IUYK", Point(39.710589, -77.710289), 111.9, nav_class="ILSW",
+                        loc_bearing_deg=91.5, runway_ident="RW09", airport_ident="KHGR"))
+    between, inside = Point(39.7251, -77.1795), Point(39.7586, -77.2150)
+
+    r = NavReceiver(active_mhz=111.9)
+    r.resolve(d, between, prefer_ident="IUYK")
+    assert r.station_ident == "IUYK"
+    r.resolve(d, between, prefer_ident="IHGR")      # also lets go of a station already received
+    assert r.station_ident == "" and r.loc_course_deg is None
+    r.resolve(d, inside, prefer_ident="IHGR")
+    assert r.station_ident == "IHGR"
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_the_runway_end_being_flown_is_received_with_no_approach_loaded(duplicate):
+    """F93: positions and tracks from the flight log of 2026-12-30, ILS 27 at KHGR with nothing loaded
+    in the GNS. The receiver changed between IHGR and IUYK eight times."""
+    d = NavDatabase(source="test")
+    d.add_airport(Airport("KHGR", Point(39.7085, -77.7265), elev_ft=703, magvar_deg=-11.0))
+    for ident, pos, crs, rwy in (("IHGR", Point(39.706506, -77.741906), 271.5, "RW27"),
+                                 ("IUYK", Point(39.710589, -77.710289), 91.5, "RW09")):
+        if duplicate:                                # the course-less Section D record of the same antenna
+            d.add_vhf(VhfNavaid(ident, pos, 111.9, nav_class="ILSW"))
+        d.add_vhf(VhfNavaid(ident, pos, 111.9, nav_class="ILSW", loc_bearing_deg=crs, runway_ident=rwy,
+                            airport_ident="KHGR"))
+    r = NavReceiver(active_mhz=111.9)
+
+    def ident(lat, lon, track_mag):
+        r.resolve(d, Point(lat, lon), 4000.0, track_deg=norm360(track_mag - 11.0))
+        return r.station_ident
+
+    assert ident(39.7251, -77.1795, 324) == ""       # 27 is still out of range; 09 is not a substitute
+    for lat, lon, trk in ((39.7471, -77.3848, 282), (39.7394, -77.4849, 272), (39.7357, -77.5172, 272),
+                          (39.7301, -77.5600, 269), (39.7284, -77.5706, 269), (39.7162, -77.6669, 272),
+                          (39.7149, -77.6776, 271), (39.7074, -77.7526, 274), (39.7038, -77.7913, 273)):
+        assert ident(lat, lon, trk) == "IHGR"        # down final, over the runway, out the other side
+    assert ident(39.7300, -77.7419, 360) in ("", "IHGR")   # abeam the antennas, out of both beams
+    assert ident(39.7038, -77.7913, 273) == "IHGR"
+    assert ident(39.7003, -77.8600, 91) == "IUYK"    # turned back toward runway 09
+    assert ident(39.7070, -77.7600, 91) == "IUYK"
+    assert ident(39.7284, -77.5706, 91) == "IUYK"    # over the field and away to the east: no change
+    assert ident(39.7301, -77.5600, 180) == "IUYK"   # across the final of 27
+    assert ident(39.7271, -77.5820, 271) == "IHGR"   # inbound to 27
+    assert ident(39.7007, -77.8400, 91) == "IUYK"
+    ident(39.7760, -77.7300, 91)                     # downwind for 27, 4 nm abeam the field
+    assert r.loc_course_deg is None
+    assert ident(39.7900, -77.5600, 91) == "IHGR"    # ... and back in the beam on that side
 
 
 # --------------------------------------------------------------------------- #
@@ -499,3 +557,47 @@ def test_nav_audio_selection_volume_and_ident_tone():
     assert a.ident_level("nav2") == .5
     a.turn_volume("nav2", -20)
     assert a.ident_level("nav2") == 0.0
+
+
+# --------------------------------------------------------------------------- #
+# the keyboard's frequency entry (F95)
+# --------------------------------------------------------------------------- #
+def _dial(which, digits):
+    r = RadioStack()
+    t = KeyTuner(r, which=which, open=True)
+    for d in digits:
+        t.type(d)
+    return r, t
+
+
+@pytest.mark.parametrize("which, digits, mhz", [
+    ("com1", "1219", 121.9), ("com2", "12172", 121.725), ("com1", "121725", 121.725), ("com1", "118", 118.0),
+    ("nav1", "1103", 110.3), ("nav2", "11035", 110.35)])
+def test_a_typed_frequency_goes_to_standby(which, digits, mhz):
+    r, t = _dial(which, digits)
+    active = getattr(r, which).active_mhz
+    assert t.accept() and not t.open
+    assert (getattr(r, which).standby_mhz, getattr(r, which).active_mhz) == (mhz, active)
+
+
+@pytest.mark.parametrize("which, digits", [("com1", "12"), ("com1", "137"), ("com1", "121730"), ("nav1", "1219"),
+                                           ("nav1", "11033"), ("xpdr", "120")])
+def test_a_wrong_entry_stays_open_and_says_so(which, digits):
+    r, t = _dial(which, digits)
+    before = (r.com1.standby_mhz, r.nav1.standby_mhz, r.xpdr.code)
+    assert not t.accept() and t.open and t.text.endswith("?")
+    assert before == (r.com1.standby_mhz, r.nav1.standby_mhz, r.xpdr.code)
+
+
+def test_a_squawk_takes_four_octal_digits():
+    r, t = _dial("xpdr", "49271")
+    assert t.text == "XPDR 4271"                            # there is no 9 on a transponder
+    assert t.accept() and r.xpdr.squawk == "4271"
+
+
+def test_the_entry_shows_what_is_typed():
+    _, t = _dial("com1", "1217")
+    assert t.text == "COM1 STBY 121.7__"
+    t.backspace()
+    t.cycle()
+    assert t.text == "COM2 STBY ___.___"

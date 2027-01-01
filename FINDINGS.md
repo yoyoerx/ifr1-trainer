@@ -17,6 +17,8 @@ reuse or renumber them.
 |---|---|
 | F14: CLR cancels a Direct-To | F73: through the Direct-To page's menu |
 | F40: ident Morse speed | F81: FAA dot length |
+| F63: airspace alerts are always on | F98: the Airspace Alarms page |
+| F92: the 530W has the pages of the 530 | F104 |
 | F51, and F52 item 1: NAV and APR fly the course pointer | F80: the pointer steers only on a VOR |
 
 **Find an entry**
@@ -25,14 +27,15 @@ reuse or renumber them.
 |---|---|
 | CDI scale, source and needles | F1-F3, F12, F13, F18, F33, F36, F42, F47, F53, F69 |
 | Flight plan, Direct-To, legs and holds | F5, F10, F11, F14, F16, F17, F43, F45, F46, F67, F69, F73, F77 |
-| Approaches and procedures | F34, F67, F69, F74-F76, F79 |
-| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82, F83 |
-| Airspace, map and centers | F16, F62-F65, F68, F78 |
-| 530W (WAAS) | F55, F56, F58, F70 |
-| Autopilot | F27, F38, F44, F49-F54, F57, F74, F80 |
-| Radios, idents and localizers | F40, F41, F48, F74, F75, F81 |
-| `stack` layout | F29-F32, F35, F37, F72 |
-| Winds, ground contact, performance | F37, F39, F68, F71 |
+| Approaches and procedures | F34, F67, F69, F74-F76, F79, F103 |
+| GPS pages, keys and messages | F4, F6-F9, F15, F19-F26, F28, F59-F66, F82, F83, F99-F102 |
+| Airspace, map and centers | F16, F62-F65, F68, F78, F98 |
+| 530W (WAAS) | F55, F56, F58, F70, F104 |
+| Autopilot | F27, F38, F44, F49-F54, F57, F74, F80, F96 |
+| Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90, F95 |
+| `stack` layout | F29-F32, F35, F37, F72, F95 |
+| Charts, X-Plane data and planner | F97, F105, F106 |
+| Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
 
@@ -1869,6 +1872,223 @@ Found 2026-12-30 while putting VS on the `n7153w` vertical speed indicator. The 
 aircraft was within the capture band, so VS pressed at the selected altitude fell back to ALT on the next frame. It now
 captures only while the vertical speed is closing on the selected altitude (`Autopilot.update`).
 
+### F85 - The 430 was a 530 on a shorter screen
+
+Reported by the user 2026-12-30: the 430 did not feel like the unit in the airplane. It had the 530's pages, menus and
+text layout, cut to five rows. It now follows the GNS 430(A) Pilot's Guide and Reference, 190-00140-00 Rev. P.
+
+| Part | Guide | Now |
+|---|---|---|
+| Screen | all figures | 240 x 128 pixels, with the unit's letters, icons, windows and COM/VLOC/annunciator column (`gns430_screen.py`) |
+| Page groups | sec. 3, 5, 7, 8, 10 | NAV 6 pages, WPT 10, AUX 4, NRST 8; FPL is a group of its own on the FPL key, which also returns |
+| CLR | sec. 3.1 | Held: Default NAV. Pressed on a plain page: nothing. On the map: declutter, four steps |
+| Map | sec. 3.4 | Pointer (pan), measure, orientation, data fields, the unit's range steps, Direct-to `+MAP` |
+| Default NAV | sec. 3.3 | Change Fields? and the Select Field Type window |
+| Direct-to | sec. 4 | Spell'N'Find completion, FPL and NRST fields, CRS course field |
+| Procedures | sec. 6.1 | Loads from the airport's approach, arrival or departure page with its map; five fixed menu lines, greyed if not available; caution before an ILS, LOC, LDA, SDF or BC |
+| Confirmations | sec. 5 | "Yes? or No?" |
+
+The 530 keeps its own behavior: everything above hangs on `Variant.native`, `pages`, `knob_groups` and `map_ranges`. CDI scales
+(5.0, 1.0 and 0.3 nm) and sequencing were already the same in both guides and did not change. The airport page now has the
+city, use and fuel, and navaid pages the city, from NASR `APT_BASE` and `NAV_BASE`.
+
+Guesses, since the guide does not give them: the full list of map range steps, the range at which small airports, VORs and
+NDBs leave the map, and the region name of FAA region K5.
+
+### F86 - The 430's map had no land on it
+
+The Pilot's Guide (sec. 3.4) has a background map of "lakes, rivers, coastlines, highways, railways, and towns". The trainer showed
+aviation data on black.
+
+| Part | Guide | Now |
+|---|---|---|
+| Land | sec. 3.4, all map figures | Water filled blue, rivers blue, state lines dashed white, freeways double cyan lines (single on wide ranges), other roads single, railroads with small crosses, highway shields, towns and lakes named (`landmap.py`, `gns430_map.py`) |
+| overzoom, no map | sec. 3.4, Figure 3-9 | Below 10 nm "overzoom"; below 1 nm "no map", and the land goes |
+| CLR | Figures 3-10, 3-14 to 3-16 | -1 removes roads, railroads and towns, -2 airspace and state lines, -3 the rest but the flight plan. Before, small airports and VORs left at -2, but the figure at 10-2 shows both |
+| Map Setup | Table 3-4, Figures 3-17 to 3-19 | Its own window with groups, ranges and text sizes. "Setup Map?" used to open only the orientation |
+| Auto Zoom | sec. 3.4 | The range that shows the active waypoint, down to 1 nm |
+| Map pointer | sec. 3.4 | Names roads, lakes, rivers and towns; "MAP CURSOR" on an open spot; dotted line and ENT REF when measuring |
+| Airports close in | Figures 3-8, 3-9 | Drawn as runways with numbers at 5 nm and below. Large airports have bold names |
+
+The map moves once a second. Guesses, since the guide does not give them: every default range in Map Setup (chosen to match the
+figures), and the 1 nm limit of "no map". Not simulated: the groups Weather, Traffic and Airspace, user waypoints and the wind vector.
+
+### F87 - TERRAIN, for a 430 that has it
+
+Sec. 3.5 and 11. An option (`--terrain`), because not every unit has it. The page (120 and 360 degree views, seven ranges), its menu,
+the colors (Table 11-1), the obstacle symbols, the annunciator and pop-up window (Tables 11-2 and 11-3), the clearance by phase of flight
+(Table 11-4), the landing inhibit and the premature descent curve (Figure 11-5) follow the guide.
+
+Not in the guide, so chosen here:
+- **How far ahead it looks**: 60 seconds for an advisory, 30 for a caution, along the present track and vertical speed.
+- **Phase of flight** without an approach loaded: within 5 nm of a public runway, descending is Approach, climbing is Departure.
+- **Close to a runway** the grid's half-mile cells, which hold their highest point, stand in for the clearance of Table 11-4, and
+  the path is checked only to 1 nm from the threshold. The unit has a finer airport terrain database for this. Above 200 kt or
+  1,200 fpm down it is checked in full, since that is no approach: in a dive past KTHV at 300 kt on 2026-12-30 the trainer was
+  silent for most of the last minute and a half, and the last alert came 14 seconds before the ground.
+
+Checked by flying 3 degree approaches, departures and a 1,000 ft level pass at every runway of 24 airports with the real data. The ones on open
+ground gave no alert; the alerts left were at mountain airports and those with a hill under the approach (KASE, KEGE, KCBE, KSFO 1L).
+
+### F88 - The autopilot ignored the altimeter setting
+
+Reported in flight 2026-12-30: 2,800 ft selected, 3,050 ft on the altimeter. Two causes:
+
+- **The autopilot compared the selected altitude with the true altitude.** It now works in altimeter feet
+  (`World.altimeter_error_ft`), so the selected altitude, the held altitude and the modifier knob all mean what the altimeter
+  reads. Turning the altimeter knob in ALT moves the aircraft to match (Kevin's choice).
+- **The pressure outside was always 29.92**, so an altimeter set to the real 30.17 read 250 ft high. With only the first fix the
+  aircraft would have flown 250 ft low, against ATC, the glideslope and the terrain. The pressure now comes from the nearest METAR
+  in the cache (up to 3 hours old, within 100 nm), changing at most 30 ft per minute; without one it stays 29.92. The altimeter
+  starts out set to it, unless X-Plane or the pilot has set it.
+
+The altitude beside the heading dial on `stack`, the one on `gps`, the hand-flown altitude of the `n7153w` altimeter and
+the transponder's flight level follow the same rule. The GNS, glideslope, terrain and X-Plane use true altitude.
+
+### F89 - NAV APR turned toward the wrong end of the runway
+
+Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27). With APR armed on 111.90 the aircraft was on a steady heading of
+300 and then turned right to 046. KHGR uses 111.90 at both runway ends. Between 26 and 25 nm the antenna of runway 09 (IUYK) was in
+range and that of 27 (IHGR), at the far end of the runway, was not. The preference of F75 only chose between stations that are both in range.
+Now, with an approach loaded, the other localizers on its frequency at that airport count as off the air, as they are in reality,
+and the receiver shows nothing until the right one is in range.
+
+### F90 - ASOS and AWOS were missing from the airport frequencies
+
+Reported by the user 2026-12-30 for KHGR. The FAA's `FRQ.csv` has them ("HGR ASOS", 126.375), but the loader kept only the uses it
+knew and dropped these. They are now on the Airport Frequency, NAV/COM and nearest pages of every unit, receive only like ATIS (the
+GNS 430 guide, sec. 7.4, lists ATIS, ASOS and AWOS). An airport without a station of its own, such as 2W2, still shows none.
+
+### F91 - Terrain is solid everywhere, and a long landing was a crash
+
+Requested by the user 2026-12-30, after flying into the ground near KTHV. Until now only the elevation of an airport within 8 nm counted (F71),
+so away from airports the aircraft could fly through a mountain.
+
+- **The ground** is `assets/basemap/ground.bin`, the average height of cells of 15 or 30 arc-seconds, blended between cells. The file of the
+  TERRAIN page has the highest point of each cell and would put walls in valleys. Against 2,289 runway thresholds the new one is within
+  about 50 ft for nine in ten. Sharp peaks come out low (Rainier 14,206 ft, Denali 19,385).
+- **Near a runway** the field elevation counts, up to a quarter mile from it, and the terrain takes over by 1 nm.
+- **Starting below the ground** (the default 5,000 ft in the Rockies) raises the start and says so.
+- **The runway test used the magnetic bearing as a true one.** Where the variation is large, touching down past the first part of
+  the runway was off to its side: the middle of 8,948 of 14,835 runways counted as CRASHED. It now uses the true bearing.
+
+Checked with the real data: 191 published approaches at 30 airports, half of them in the mountains (KASE, KEGE, KTEX, KJAC), clear the ground all
+the way at their published altitudes. Obstacles are not solid.
+
+### F92 - The 530 now follows its own guide, as the 430 does
+
+Requested by the user 2026-12-31: carry the work of F85 to F87 over to the 530. The reference is the GNS 530(A) Pilot's Guide and
+Reference, 190-00181-00 Rev. H. The 530 and 530W are now `Variant.native`, so what they share with the 430 is the same code.
+
+| Part | Guide | Now |
+|---|---|---|
+| Screen | all figures | 320 x 234 pixels, with its own letters and layouts (`gns530_screen.py`) and the VLOC Ident window (sec. 9.1) |
+| Page groups | sec. 3, 7, 8, 10, 11 | NAV 4 pages, WPT 10, AUX 3, NRST 8; FPL and VNAV are groups of their own on their keys. The trainer's Weather, Charts and Nav Data pages are gone, as the unit has none |
+| Default NAV | sec. 3.3, Figure 1-18 | A look-ahead map with compass arc, CDI and four data fields; its own range, 5 to 200 nm, and Auto Zoom. No roads or towns, as in the figures |
+| Menus | sec. 5, 6 | Everything the page can do is listed; what does not apply now is grey |
+| Flight plan | sec. 5, 6 | With cumulative distance, approach titles and hold lines; the Procedures page lists what is loaded |
+| Map Setup | Figure 3-18 | The 430's settings in fewer groups |
+| TERRAIN | sec. 3.5, 12 | On every unit with `--terrain`, which used to switch to the 430 |
+| Front | Figure 1-1 | Drawn by `gns530_bezel.py` |
+
+For both units: with the map pointer on an open spot, ENT offers "Review Airspace?" for the airspace around it, which is
+drawn with a heavy outline (sec. 3.4).
+
+CDI scales, sequencing and approach logic did not change. Guesses, since the guide does not give them: the VNAV key pressed again goes
+back, as the FPL key does, and the range steps of the Default NAV map. The 530W has the pages of the 530.
+
+### F93 - NAV1 changed between the two runway ends with no approach loaded
+
+Found in the log of the flight of 2026-12-30 (2W2 to KHGR, ILS 27 tuned by hand): 111.90 changed between IHGR (27) and IUYK (09) eight
+times down one final. F75 and F89 need the approach to be loaded in the GNS; without one the choice was by beam alignment and distance,
+which cannot tell the two ends of a runway apart. In reality only one is on the air. Now it is the one the aircraft is inbound to (on
+its front-course side and flying toward the runway). Climbing out after a missed approach the receiver holds the one it has; once out of its beam
+it takes the one for the side of the airport it is on. A loaded approach still decides first.
+
+### F94 - Turns snapped to their full rate, and flight-plan turns began late
+
+Requested by the user 2026-12-31. `SimModel` went from level to standard rate, and back, in one frame, always at 25 deg of bank. The turn
+rate now builds and dies at 1 deg/s per second (3 s to standard rate), the roll-out starts early enough to stop on the heading, and the
+bank is the coordinated one for the airspeed (about 17 deg at 110 kt).
+
+That showed that the GPS began its turns late: the lead was for 25 deg of bank, but the airplane turns at standard rate, which is wider
+below about 170 kt, so it swung 6 to 19 deg past the next course and back. The lead is now the larger of that one and a standard-rate
+turn's with half the roll time added (`navmath.standard_rate_lead_nm`). The "Steep turn ahead" message still goes by 25 deg.
+
+### F95 - Radios from the keyboard, and the `stack` panel's wind and wheel
+
+Nothing on the keyboard dialed a frequency or a squawk code. `Q` now opens an entry line for COM1, COM2, NAV1, NAV2 and the
+transponder (`radios.KeyTuner`); a frequency goes to standby. The `stack` SETTINGS tab edits a winds-aloft profile level by level,
+where it had one wind for all altitudes, and the wheel works on its autopilot targets.
+
+### F96 - Autopilot alert tone and power-up test
+
+S-TEC POH sec. 2.1, 3.1.7 and 3.7: an audible alert goes with the disconnect and the trim annunciations. It sounds now
+(`ident_audio.AlertAudio`). `--ap-test` runs the power-up test: all annunciations, the software revision, then RDY. It is off by
+default because the trainer starts in the air. Guesses: the tone (800 Hz, 0.2 s every 0.6 s) and RDY after 30 seconds. Found on the way
+and fixed: RDY could flash forever.
+
+### F97 - Charts for Alaska, Hawaii and the territories
+
+The FAA's chart list files these airports under the FAA ident, and the trainer asked only for a `K` ident without its K. They are now
+matched by either ident (`datasrc/dtpp.py`).
+
+### F98 - Special-use airspace, Airspace Alarms and the wind vector
+
+Pilot's Guide sec. 3.4, 9 and 10.4. Prohibited, restricted, warning, alert and military operations areas come from the CIFP's own
+records and need no extra download. They are on the map, in Nearest Airspace and in the alerts. The Airspace Alarms page switches
+each kind of alert and sets the altitude buffer (200 ft); prohibited areas always alert, as in the guide. This ends the "always on"
+of F63. Map Setup has an Airspace group and a wind vector. Guesses: the default map ranges (100 nm) and the look of the wind vector,
+which the guide does not picture.
+
+### F99 - User waypoints, and a memory for the units
+
+Pilot's Guide sec. 7: create a waypoint at the present position, by radial and distance or by position, on the User Waypoint page or
+from the map pointer; list, change and delete them (`user_waypoints.py`). `unit_memory.py` keeps them and the stored flight plans in
+`data/gns-memory.json`, one memory for each unit. Procedures in a stored plan are dropped when the nav data cycle changes.
+
+### F100 - Stored flight plans have their own page
+
+Sec. 5.1: ENT in the catalog opens the plan to view and edit, comment included. It used to load the plan at once. "Activate Flight
+Plan?" on the menu does that now. A plan holds 31 waypoints.
+
+### F101 - Crossfill
+
+Sec. 5: with `--dual`, the catalog menu sends or receives the active plan, a stored one or user waypoints, by hand or automatically.
+Per the 500W guide (p. 32) a WAAS and a non-WAAS unit do not crossfill, so a 530W beside a 430 has none. Guesses: Manual as the
+default method, and the word "Complete".
+
+### F102 - Direct-To by facility name or city
+
+Sec. 4.1: the Direct-To page's name and city lines can be spelled. The unit shows the first match, and turning on steps through
+duplicates (`facility_search.py`).
+
+### F103 - Vectors-To-Final flew direct to the FAF
+
+"Activate Vectors-To-Final" drew a Direct-To from the present position, so the needle was centered at once and showed nothing about
+the final approach course. The guide (sec. 6) gives guidance along that course, extended back from the FAF: the needle is off center until
+you are established. That is what it does now, on every unit, also when an approach is loaded with VECTORS. Default NAV shows
+"VTF" (sec. 6.5). On the 530W, activated past the FAF it stays in SUSP until the aircraft is before the FAF and near the course (500W guide p. 118).
+
+### F104 - The 530W's own pages, alerts and WAAS switch
+
+From the 500W Pilot's Guide: two Setup pages, an SBAS Selection page (off leaves LNAV), up to 25 nearest facilities, a 31 nm terminal
+area, and the approach's WAAS ID and level of service on the Airport Approach page. Turn alerts count down ("Left to 209° in 9 sec",
+"now"), with "Hold" and "Arriving at waypoint". Guess: a course change of 5° or less says "Next DTK". What is missing is in
+`WORKING.md`.
+
+### F105 - More of X-Plane's nav data from the FAA
+
+`faa2xp` kept some rows from 2406 and put a new date on two whole files. From FAA data now: ILS DMEs, LPV and LP path points, MSAs, grid
+MORAs, localizer elevations (NASR) and glide-slope elevations. The waypoint type code in `earth_fix.dat` is the three characters
+of ARINC 424 field 5.42 as one number, as Laminar's XP-FIX1200 specification says. The FAA's grid values can be higher than
+Jeppesen's. Run `faa2xp` again to get them. Compared with X-Plane's own rows, most are identical and the rest differ by cycle.
+
+### F106 - Planner speeds against handbooks
+
+Cherokee 180: Vy 74 kt (85 mph), Vref 66. Cessna 172S: 74 and 65. SR22 at 3,600 lb: Vy 108 (was 101), Vref 80. A330: 175 and 130, from
+SKYbrary. The Baron 58 and 737-800 are typical values; no handbook could be read. Aircraft already saved in the planner keep their numbers.
+
 ## Deferred in the first audit
 
 What was left out of the first audit, and its state now. Gaps that are still open are also in `WORKING.md`.
@@ -1885,11 +2105,78 @@ What was left out of the first audit, and its state now. Gaps that are still ope
 | D8 | **VLOC auto-tune** + **GPS→VLOC CDI auto-switch** on an active LOC/ILS approach are **DONE**: `--approach` stages the frequency to VLOC standby (`GpsNav._approach_vloc_freq`); `World._auto_vloc` auto-*activates* it near the FAF only when nobody is at the controls (GPS-follow, autopilot off) — with the AP flying APR/GS (the normal case) the pilot presses SWAP themselves and a one-shot `TUNE VLOC` message reminds them — and always auto-switches the CDI GPS→VLOC once the correct frequency is received. **Morse ident is DONE (2026-09-11)** as a visual blink beside the station ident, and audible since F81. | mostly done | archive/WORKING-2026-09-11.md |
 | D9 | **IFR-1 long-press events** — **DONE (2026-09-11)**: `ifr1.IFR1.poll()` times a held button off the wall clock (the device only pushes a report on a state change, so a sustained hold produces no further frames) and fires `Event.long_press` past `LONG_PRESS_S`; `route_event` binds `CLR`-hold → Default NAV (F8) and COM `SWAP`-hold → 121.5 (F9) directly to the device, with the keyboard `Home`/`F11` kept as a no-hardware fallback. | **DONE** | archive/WORKING-2026-09-11.md |
 
+### F107 - Climbs and descents snapped to their full rate
+
+Requested by the user 2026-12-31, after flying F94. `SimModel` went from level to the full vertical speed, and back, in one frame, and
+the pitch with it. The vertical speed now builds and dies at 200 fpm per second (2.5 s to 500 fpm, about 1 deg of pitch a second at
+110 kt), for every climb: by hand, on the autopilot, and on a glideslope. The level-off at a selected altitude begins early enough to
+stop there. Leveling by hand, or taking the airplane over from X-Plane in a climb, ends a little past the altitude where it began. ALT
+pressed in a climb still holds the altitude at the press, so the airplane goes past it and comes back.
+
+### F108 - The 430 crashed after Vectors-To-Final
+
+The "VTF" beside the active waypoint (F103) asked for a letter size that only the 530's screen had, so the trainer stopped as soon as a 430
+showed Default NAV with vectors-to-final active. Both screens now have it, and a test checks every letter size and icon the pages name.
+
+### F109 - N7153W's fuel
+
+Requested by the user 2026-12-31. The panel's fuel gauges were painted on. They now show two tanks (`fuel.py`) that run down, one at a
+time. From the Cherokee C owner's handbook, for the PA-28-180: two 25-gallon tanks (p.7), and 10 gal/hr at 75% power (p.2; 7.2 at 55%,
+p.26). The handbook advises one hour on the first tank, two on the other, then back (p.18). For a tank run dry, see F112.
+
+### F110 - The Scheduler
+
+Requested by the user 2026-12-31: the unit in N7153W reminds the pilot every 30 minutes to switch tanks. This is the Scheduler, AUX >
+Flight Planning (430 guide sec. 10.2, Figures 10-27 and 10-28, whose example is "SWITCH TANKS"; 530 guide sec. 10.2, Figures 10-11 and
+10-12). It was greyed out. Now all units have it: nine messages of 20 characters, each an Event, One Time or Periodic. A message that
+is due goes to the top of the message list ("Scheduler message - [user entered text]", sec. 14). On the `n7153w` panel the first run puts in
+SWITCH TANKS, Periodic, 30 minutes. Delete it and it stays deleted. The unit does not know which tank is in use, so switching does
+not restart the time. Guess: the time left carries on after a restart, as the 530's figure of 14 hours left of 100 suggests.
+
+### F111 - The unit forgot its settings
+
+Requested by the user 2026-12-31: map text turned off in Setup Map? came back at the next start. The settings are now in
+`data/gns-memory.json` with the user waypoints (`unit_settings.py` has the list), for each kind of unit. Not kept: OBS, the
+declutter level, and Inhibit Terrain?, since alerts left off by an old flight would go unnoticed.
+
+### F112 - Engine failure when a tank runs dry
+
+Requested by the user 2026-12-31. With the tank in use empty, `SimModel` slows level to the best glide speed at 2 kt/s and then glides.
+The owner's handbook (Cherokee C) gives no glide figures; the later Cherokee 180 handbook gives 80 mph indicated, and says that power
+takes up to ten seconds to return after switching from an empty tank (the trainer takes 5). The 9:1 glide ratio is an estimate: Piper's
+figure for the Archer II, with its longer wing, is 9.9. The propeller's windmilling speed is also an estimate. The autopilot's vertical mode
+goes off, since holding altitude without power would only stall the airplane; its steering stays.
+
+### F113 - The autopilot's alert sounds like a Sonalert
+
+Reported by the user 2027-01-01: the 800 Hz tone of F96 did not sound like the autopilot. An owner's group answer about the 55X
+(piperowner.org) says it drives a Sonalert, a piezo buzzer; the common SC628 is 2900 Hz (+/- 500). A 55X handbook
+(sec. 4.2.12) says the TRIM tone is the disconnect's beep at a slower rate. Both now follow that. Still guesses: the rates, 4 beeps a
+second for a disconnect and 1.7 for TRIM.
+
+### F114 - The trainer's own map drew no course to intercept
+
+Reported by the user 2027-01-01: after Vectors-To-Final, the map on `stack` drew a magenta line from the airplane to the fix, which moved
+with the airplane. The units' own screens were right. `_map` now draws the Direct-To from its origin, which for Vectors-To-Final is a
+point back along the final approach course (F103). A plain Direct-To also stays where it was activated, as on the unit.
+
+### F115 - Two units of different widths
+
+Reported by the user 2027-01-01: with `--dual`, both units got half of the height, so the 530 came out smaller than the 430, with black
+bars beside its screen. The real units are equally wide. Each now gets the same width and the height its own shape needs, on `stack` and
+on `dual`; the flight plan strip below the units of `dual` is gone.
+
+### F116 - GS armed with the CDI on GPS
+
+Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and ALT, tuning the ILS armed GS. The main loop passed the ILS's
+glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
+have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
+
 ---
 
 ## Not applicable to this trainer
 
-TAWS / TERRAIN pages, TIS / GTS traffic, weather data link, FDE/RAIM pages,
+TIS / GTS traffic, weather data link, FDE/RAIM pages,
 Satellite Status page, checklists, fuel planning sensors, the instrument-panel
-self-test page, crossfill to a second unit. These are out of scope per
+self-test page. These are out of scope per
 `ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).

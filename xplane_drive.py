@@ -16,6 +16,10 @@ Everything is X-Plane's stock UDP interface on port 49000 - no plugin:
 * ``CMND`` runs a command - the transponder IDENT.
 * ``RREF`` reads the radios back (codec shared with ``xplane_feed``).
 
+If the simulator side can taxi, take off or land by itself, it can offer the next
+of these in one dataref, ``NEXT_ACTION``; the n7153w panel's button shows it and a
+press writes it back. X-Plane has no such dataref, so the button then stays blank.
+
 Local OpenGL axes for the velocity: +x east, +y up, +z SOUTH, in m/s.
 """
 
@@ -30,7 +34,7 @@ import time
 from xplane_feed import build_rref_request, parse_rref_response
 
 __all__ = ["XPlaneDriver", "SyncChannel", "build_vehx", "build_dref", "build_cmnd",
-           "velocity_vector"]
+           "velocity_vector", "NEXT_ACTION"]
 
 _XPLANE_UDP_PORT = 49000
 _FT_TO_M = 0.3048
@@ -41,6 +45,12 @@ _VEL = ("sim/flightmodel/position/local_vx",
         "sim/flightmodel/position/local_vy",
         "sim/flightmodel/position/local_vz")
 _IDENT_CMD = "sim/transponder/transponder_ident"
+# units: 0 nothing, 1 taxi, 2 take off, 3 land. tens: why it cannot be pressed now
+NEXT_ACTION = "ifr1_trainer/next_action"
+ACTIONS = {1: "TAXI", 2: "TAKEOFF", 3: "LAND"}
+ACTION_WAITS = {0: "", 1: "under way", 2: "waiting for ATC to assign a runway",
+                3: "waiting for a taxi clearance from ground"}
+_ACTION_STALE_S = 3.0
 
 # trainer transponder mode <-> sim/cockpit2/radios/actuators/transponder_mode
 _XPDR_TO_SIM = {"OFF": 0, "SBY": 1, "ON": 2, "ALT": 3, "GND": 5}
@@ -219,6 +229,7 @@ class XPlaneDriver:
         self._channels = [SyncChannel(sim_first=sim_first) for _ in _CHANNELS]
         self._remote: dict[int, float] = {}
         self._identing = False
+        self._action, self._t_action = 0, -1e9
         self._t_override = -1e9
         self._t_subscribe = -1e9
         self._clock = time.monotonic
@@ -279,6 +290,7 @@ class XPlaneDriver:
     def _subscribe(self, hz: int) -> None:
         for i, (path, *_rest) in enumerate(_CHANNELS):
             self._emit(build_rref_request(hz, i, path))
+        self._emit(build_rref_request(hz, len(_CHANNELS), NEXT_ACTION))
 
     def _poll(self, now: float) -> None:
         if now - self._t_subscribe >= 5.0:        # repeated: X-Plane may start later
@@ -291,7 +303,29 @@ class XPlaneDriver:
                 break
             except OSError:                       # Windows: ICMP refused while X-Plane is down
                 break
-            self._remote.update(parse_rref_response(data))
+            got = parse_rref_response(data)
+            if len(_CHANNELS) in got:
+                self._action, self._t_action = int(round(got.pop(len(_CHANNELS)))), now
+            self._remote.update(got)
+
+    # -- the next thing the simulator side can do by itself --------------
+    @property
+    def next_action(self) -> tuple[str, str]:
+        """``(TAXI / TAKEOFF / LAND or "", why it cannot be pressed now or "")``."""
+        if self._clock() - self._t_action > _ACTION_STALE_S:
+            return "", ""
+        wait, what = divmod(self._action, 10)
+        name = ACTIONS.get(what, "")
+        return name, ACTION_WAITS.get(wait, "not available") if name else ""
+
+    def press_action(self) -> str:
+        """Ask for the action on offer; returns its name, or "" if there is none."""
+        name, wait = self.next_action
+        if not name or wait:
+            return ""
+        self._emit(build_dref(NEXT_ACTION, self._action))
+        self._action += 10                        # under way, until the simulator says otherwise
+        return name
 
     def sync_radios(self, world) -> None:
         """``world`` needs ``radios`` (a ``RadioStack``) and ``baro_inhg``."""
