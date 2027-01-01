@@ -81,7 +81,8 @@ driving X-Plane.
 | `guide_pages.py` | Mixed into `GpsNav`: the page sets, menus, Direct-to page, map pointer and page keys of a unit that follows its own Pilot's Guide closely (every unit). Pure. |
 | `guide_extras.py`, `guide_extras_screen.py` | Mixed into `GpsNav` and `Screen430`: airspace alarms, user waypoint pages, crossfill and the 530W's own pages, and how they are drawn. |
 | `user_waypoints.py`, `stored_plans.py`, `facility_search.py` | User waypoints, the stored flight plans and crossfill, and Direct-To by name or city. Pure. |
-| `unit_memory.py` | Keeps each unit's user waypoints and stored plans in `data/gns-memory.json`. |
+| `scheduler.py` | The Scheduler page: timed reminders that go to the unit's messages. Pure. |
+| `unit_memory.py`, `unit_settings.py` | Keep each unit's settings, user waypoints and stored plans in `data/gns-memory.json`; `unit_settings` says which settings. |
 | `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
 | `gns530_screen.py`, `gns530_font.py` | The same for the 530 and 530W, 320 x 234. `Screen530` is a `Screen430` with its own page layouts, so map, windows and icons are drawn by the same code. |
 | `gns430_map.py` | Part of both screens: the land under the map, Map Setup, and the TERRAIN page. The land is drawn once a second and kept. |

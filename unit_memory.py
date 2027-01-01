@@ -1,4 +1,5 @@
-"""unit_memory.py - what a GNS keeps when it is switched off: user waypoints and stored flight plans, in a JSON file.
+"""unit_memory.py - what a GNS keeps when it is switched off: its settings, user waypoints and stored flight plans, in a
+JSON file.
 
 `main` makes one for the units on the panel; each has its own memory, as two real units do. Written when something
 changed, and swapped in whole, so a crash cannot leave half a file.
@@ -10,6 +11,7 @@ import json
 from dataclasses import asdict, fields
 from pathlib import Path
 
+import unit_settings
 from gpsnav import FlightPlan, PlanWaypoint
 from navdata.model import Point
 
@@ -56,19 +58,25 @@ class UnitMemory:
             rows = json.loads(self.path.read_text(encoding="utf-8"))["units"]
         except (OSError, ValueError, TypeError, KeyError):
             rows = []                              # no file yet, or not ours
-        self._others = rows[len(self.units):] if isinstance(rows, list) else []     # the second unit's, without --dual
-        for unit, d in zip(self.units, rows if isinstance(rows, list) else ()):
+        rows = rows if isinstance(rows, list) else []
+        self._settings = [dict(d.get("settings") or {}) if isinstance(d, dict) else {} for d in rows[:len(self.units)]]
+        self._settings += [{} for _ in range(len(self.units) - len(self._settings))]     # by the unit's name: a 430 and a 530 differ
+        self._others = rows[len(self.units):]     # the second unit's, without --dual
+        for unit, d in zip(self.units, rows):
             try:
                 unit.set_user_store(d.get("user_waypoints"))
                 same = d.get("cycle") == self.cycle
                 plans = [_unpack(p, same) for p in d.get("flight_plans", ())][:len(unit.fpl_catalog)]
                 unit.fpl_catalog[:len(plans)] = plans
+                unit_settings.restore(unit, d.get("settings", {}).get(unit.variant.name))
             except (AttributeError, TypeError, ValueError, KeyError) as exc:
                 print(f"note: could not read all of {self.path.name} ({exc})")
 
     def _text(self) -> str:
-        rows = [{"cycle": self.cycle, "user_waypoints": u.user_store(), "flight_plans": [_pack(p) for p in u.fpl_catalog]}
-                for u in self.units]
+        for unit, kept in zip(self.units, self._settings):
+            kept[unit.variant.name] = {**kept.get(unit.variant.name, {}), **unit_settings.store(unit)}
+        rows = [{"cycle": self.cycle, "user_waypoints": u.user_store(), "flight_plans": [_pack(p) for p in u.fpl_catalog],
+                 "settings": kept} for u, kept in zip(self.units, self._settings)]
         return json.dumps({"units": rows + self._others}, indent=1)
 
     def save(self) -> None:
@@ -83,7 +91,7 @@ class UnitMemory:
             self._saved = text
         except OSError as exc:
             if not self._warned:
-                print(f"note: could not save user waypoints and stored flight plans ({exc})")
+                print(f"note: could not save the settings, user waypoints and stored flight plans ({exc})")
             self._warned = True
 
 

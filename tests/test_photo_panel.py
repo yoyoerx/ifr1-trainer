@@ -236,3 +236,33 @@ def test_drums_use_the_digit_sheet(tmp_path):
 def test_sl40_shows_sixteen_characters(active, standby, line):
     assert pp.sl40_line(active, standby) == line and len(line) == 16
     assert set(line) - {" "} <= set(pp._DOTS)
+
+
+def test_the_panels_unit_has_the_switch_tanks_message_once(db, monkeypatch):
+    """N7153W's 430 reminds of the tanks every 30 minutes; a pilot who deletes the message does not get it back."""
+    import unit_memory
+    seen = []
+
+    class Memory:
+        def __init__(self, path, units, cycle=""):
+            units[0].map_range_nm = 50.0
+            if seen:
+                units[0].set_schedule_store({"seeded": True, "messages": []})
+            seen.append(units[0])
+
+        def save(self):
+            raise SystemExit
+
+    monkeypatch.setattr(navdata, "load", lambda *a, **k: db)
+    monkeypatch.setattr(unit_memory, "UnitMemory", Memory)
+    monkeypatch.setattr(main_mod, "_MEMORY_SAVE_S", 0.0)
+    args = ["--no-device", "--no-flight-log", "--plan", "ALFA BRAVO CHAR"]
+    for layout in ("n7153w", "n7153w"):
+        with pytest.raises(SystemExit):
+            main_mod.run(main_mod.parse_args(["--layout", layout, *args]))
+    pygame.init()
+    pygame.display.set_mode((1000, 640))
+    first, second = seen
+    assert [(r.text, r.type, r.time_s) for r in first.reminders if r.text] == [("SWITCH TANKS", "Periodic", 1800)]
+    assert first.reminders[0].remaining_s < 1800 and first.map_range_nm == 50.0
+    assert not any(r.text for r in second.reminders)

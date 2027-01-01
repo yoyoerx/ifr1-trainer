@@ -52,6 +52,8 @@ On every unit the knobs and keys do what its Pilot's Guide says:
 | DCT page, name and city | Large knob down to the facility name or city, small knob to spell it. The unit shows the first match; turning on steps through others of the same name |
 | Flight plan catalog | ENT opens a stored plan to view or edit. MENU has "Activate Flight Plan?", copy, invert, sort and delete. With `--dual` it also has Crossfill, which sends plans and user waypoints between two units (not between a 530W and a 430) |
 | User waypoints | WPT group, User Waypoint page, or ENT with the map pointer on an open spot. They and the stored plans are kept in `data/gns-memory.json` |
+| Scheduler | AUX > Flight Planning: up to nine reminders of your own, such as "SWITCH TANKS". The small knob changes a field, the large knob moves on, ENT accepts. **Periodic** comes every time the set time has gone by, **One Time** once, **Event** at a date and UTC time. When one is due MSG flashes; press MSG to read it. To delete one, press CLR on its text, then ENT |
+| What the unit remembers | Setup Map?, data fields, map ranges, alarms, CDI scale, crossfill method, the TERRAIN view and the Scheduler stay as you left them, for each unit (430, 530, 530W) on its own. Restore Defaults? in the Map page's menu brings the map back. CLR's declutter and Inhibit Terrain? start fresh each time |
 | Vectors-To-Final (PROC) | Guides you along the final approach course, so the needle stays off center until you are on it |
 | Airspace Alarms (AUX, Setup) | Which airspace gives a warning, and the altitude buffer. Prohibited areas always do |
 | ILS, LOC and similar approaches | "NOT APPROVED FOR GPS" asks Yes or No before loading |

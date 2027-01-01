@@ -6,12 +6,24 @@ the table of places, `EXTRAS`. Drawn after the figures of the two Pilot's Guides
 
 from __future__ import annotations
 
+import math
+from datetime import datetime
+
 import pygame
 
 from gns430_map import BLACK, CYAN, GREEN, WHITE
 from guide_extras import ALARMS
+from scheduler import SCHED_MAX, TEXT_CELLS, TYPES
 from stored_plans import TRANSFERS
 from user_waypoints import USER_MAX, position_digits
+
+
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
+
+def _hms(s: int | None) -> str:
+    """hhhmmss, or blanks."""
+    return "_" * 7 if s is None else f"{s // 3600:03d}{s // 60 % 60:02d}{s % 60:02d}"
 
 
 def _dis(nm: float) -> str:
@@ -25,6 +37,14 @@ _USER_430 = dict(tag=(57, 4), name=(81, 0, 198, 14), at=(84, 2), icon=(134, 7), 
 _USER_530 = dict(tag=(71, 7), name=(97, 0, 246, 19), at=(101, 4), icon=(165, 10), labels=((77, "REF WPT"), (155, "RAD"), (218, "DIS")),
                  label_y=30, rows=(40, 59), box=(73, 258), cols=(134, 196), text=(77, 185, 249), h=19, pos=(73, 119, 185, 152),
                  pos_label=(77, 109), pos_at=(87, 123), step=14, act=(260, 139))
+
+
+# Scheduler page: box, entries shown, pitch, first rule, text, label and value places (the middle of TYPE, the right of TIME and of
+# REMAINING, the left of the date and of an Event's time), scroll bar
+_SCHED_430 = dict(box=(60, 9, 234, 113), rows=2, pitch=52, rule=61, x=65, y=(16, 32, 45), mid=(90, 146, 202), right=(168, 232),
+                  event=(111, 188), bar=(236, 14, 112))
+_SCHED_530 = dict(box=(76, 10, 309, 210), rows=3, pitch=66, rule=76, x=84, y=(20, 40, 56), mid=(115, 192, 269), right=(227, 304),
+                  event=(155, 262), bar=(312, 14, 210))
 
 
 class ExtraPages:
@@ -60,6 +80,70 @@ class ExtraPages:
         self.unit("ft", right - 7, yb, GREEN)
         if g.aux_list is not None:
             self.menu(ALARMS[g.aux_row - first][3], ["Off", "On"], g.aux_list, x1=right + 4, y0=y + pitch * (g.aux_row - first) - 8)
+
+    # -- scheduler (sec. 10.2, Figures 10-27 and 10-28) ------------------------------------
+    def _scheduler(self, sc) -> None:
+        g, s = sc.gns, self.s
+        p = _SCHED_530 if self.SIZE[0] > 240 else _SCHED_430
+        self.title("SCHEDULER")
+        self.box(*p["box"])
+        rows, edit, (ty, ly, vy), (m0, m1, m2) = p["rows"], g.sched_edit, p["y"], p["mid"]
+        top = max(0, min(g.sched_row - rows + 1, SCHED_MAX - rows))
+        for k in range(rows):
+            r, y = g.reminders[top + k], p["pitch"] * k
+            hot = g.sched_field if top + k == g.sched_row else ""
+            if k:
+                yr = p["rule"] + p["pitch"] * (k - 1)
+                pygame.draw.line(s, CYAN, (p["box"][0] + 4, yr), (p["box"][2] - 3, yr))
+            if hot == "text" and edit is not None:
+                self._spelled(*edit, p["x"], ty + y)
+            else:
+                self.field("B", r.text or "_" * TEXT_CELLS, p["x"], ty + y, on=hot == "text")
+            event = r.type == "Event" and bool(r.text)
+            for t, x in zip(("TYPE", "DATE", "TIME") if event else ("TYPE", "TIME", "REMAINING"), (m0, m1, m2)):
+                self.label(t, x, ly + y, CYAN, "c")
+            self.field("B", r.type, m0 - self.width("B", r.type) // 2, vy + y, on=hot == "type")
+            if event:
+                when = datetime.fromisoformat(r.when) if r.when else None
+                d = [when.day, when.month, when.year] if when else None
+                c = [when.hour, when.minute] if when else None
+                d, da = edit if hot == "date" and edit is not None else (d, -1)
+                c, ca = edit if hot == "clock" and edit is not None else (c, -1)
+                date = [f"{d[0]:02d}", "-", _MONTHS[d[1] - 1], "-", f"{d[2] % 100:02d}"] if d else ["__", "-", "___", "-", "__"]
+                clock = [f"{c[0]:02d}", ":", f"{c[1]:02d}"] if c else ["__", ":", "__"]
+                self._parts(date, p["event"][0], vy + y, da * 2 if da >= 0 else None, hot == "date")
+                x = self._parts(clock, p["event"][1], vy + y, ca * 2 if ca >= 0 else None, hot == "clock")
+                self.unit("utc", x + 1, vy + y, GREEN)
+                continue
+            n, at = g.variant.schedule_digits, None
+            if hot == "time" and edit is not None:
+                digits, at = [str(c) for c in edit[0]], edit[1]
+            else:
+                digits = list(_hms(r.time_s)[:n])
+            at = None if at is None else at + (at > 2) + (at > 4)             # past the colons
+            parts = [*digits[:3], ":", *digits[3:5], *([":"] + digits[5:] if n > 5 else [])]
+            self._parts(parts, p["right"][0] - self._parts_width(parts), vy + y, at, hot == "time")
+            d = _hms(None if r.remaining_s is None else math.ceil(r.remaining_s))
+            self.text("B", f"{d[:3]}:{d[3:5]}:{d[5:]}", p["right"][1], vy + y, GREEN, "r")
+        self.scrollbar(*p["bar"], top, rows, SCHED_MAX)
+        if g.aux_list is not None:
+            y = vy + p["pitch"] * (g.sched_row - top)
+            self.menu("TYPE", TYPES, g.aux_list, x1=m0 + 45, y0=y)
+
+    def _parts_width(self, parts) -> int:
+        return sum(self.width("B", t) + 1 for t in parts) - 1
+
+    def _parts(self, parts, x: int, y: int, at: int | None, on: bool) -> int:
+        """Text in pieces, with the cursor on all of it or, while it is entered, on one piece. Returns where it ends."""
+        if on and at is None and self.blink:
+            pygame.draw.rect(self.s, GREEN, (x - 2, y - 1, self._parts_width(parts) + 4, self.ROW_H["B"]))
+        for i, t in enumerate(parts):
+            w = self.width("B", t)
+            if i == at and self.blink:
+                pygame.draw.rect(self.s, GREEN, (x - 1, y - 1, w + 2, self.ROW_H["B"]))
+            self.text("B", t, x, y, BLACK if on and self.blink and at in (None, i) else GREEN)
+            x += w + 1
+        return x
 
     # -- user waypoints (sec. 7.11) ---------------------------------------------------------
     def _user_waypoint(self, sc) -> None:

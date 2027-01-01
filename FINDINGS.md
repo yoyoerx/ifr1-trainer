@@ -2125,6 +2125,21 @@ time. From the Cherokee C owner's handbook, for the PA-28-180: two 25-gallon tan
 p.26). The handbook advises one hour on the first tank, two on the other, then back (p.18). Running a tank dry does not stop the
 engine, because the trainer has no engine model.
 
+### F110 - The Scheduler
+
+Requested by the user 2026-12-31: the unit in N7153W reminds the pilot every 30 minutes to switch tanks. This is the Scheduler, AUX >
+Flight Planning (430 guide sec. 10.2, Figures 10-27 and 10-28, whose example is "SWITCH TANKS"; 530 guide sec. 10.2, Figures 10-11 and
+10-12). It was greyed out. Now all units have it: nine messages of 20 characters, each an Event, One Time or Periodic. A message that
+is due goes to the top of the message list ("Scheduler message - [user entered text]", sec. 14). On the `n7153w` panel the first run puts in
+SWITCH TANKS, Periodic, 30 minutes. Delete it and it stays deleted. The unit does not know which tank is in use, so switching does
+not restart the time. Guess: the time left carries on after a restart, as the 530's figure of 14 hours left of 100 suggests.
+
+### F111 - The unit forgot its settings
+
+Requested by the user 2026-12-31: map text turned off in Setup Map? came back at the next start. The settings are now in
+`data/gns-memory.json` with the user waypoints (`unit_settings.py` has the list), for each kind of unit. Not kept: OBS, the
+declutter level, and Inhibit Terrain?, since alerts left off by an old flight would go unnoticed.
+
 ---
 
 ## Not applicable to this trainer

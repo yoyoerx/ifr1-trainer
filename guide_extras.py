@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from navmath import great_circle_nm
 from facility_search import FacilitySearch
+from scheduler import Scheduler
 from stored_plans import Crossfill, StoredPlans
 from user_waypoints import UserWaypoints
 
@@ -24,7 +25,7 @@ ALARMS: tuple[tuple, ...] = (
 ALARM_BUFFER_FT = 200
 
 
-class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
+class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch, Scheduler):
     """Mixed into `guide_pages.GuidePages`."""
 
     def _extras_init(self) -> None:
@@ -32,6 +33,7 @@ class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch):
         self._stored_init()
         self._xfill_init()
         self._search_init()
+        self._sched_init()
         self.alarm_on = {a[0]: a[4] for a in ALARMS}
         self.alarm_buffer_ft = ALARM_BUFFER_FT
         self.own_alt_ft: float | None = None     # set by the caller; None = alerts go by position alone

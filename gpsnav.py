@@ -767,6 +767,7 @@ class Variant:
     alarms_with_cdi: bool = False             # the airspace alarms are on the CDI/Alarms page, not on one of their own
     terminal_nm: float = 30.0                 # the terminal area: the CDI scale, and no airspace alerts on an approach
     nearest_max: int = 9                      # entries on the NRST pages
+    schedule_digits: int = 5                  # a time in the Scheduler: hhhmm, or hhhmmss
     full_menus: bool = False                  # a menu lists what does not apply now too, greyed out
 
     def step_range(self, rng: float, step: int) -> float:
@@ -797,6 +798,7 @@ VARIANT_530 = Variant(
     aux_items=AUX_ITEMS_500,
     map_setup=MAP_SETUP_500,
     full_menus=True,
+    schedule_digits=7,
     alarms_with_cdi=True,
 )
 
@@ -1781,6 +1783,11 @@ class GpsNav(GuidePages):
         cur = max(0, min(len(_CDI_ALARM_CHOICES) - 1, cur + (1 if delta > 0 else -1)))
         self.cdi_alarm_max_nm = _CDI_ALARM_CHOICES[cur]
 
+    def set_cdi_scale(self, nm: float | None) -> None:
+        """The CDI scale kept from the last run, if the unit has such a one."""
+        if nm in _CDI_ALARM_CHOICES:
+            self.cdi_alarm_max_nm = nm
+
     # -- Flight Plan Catalog (Pilot's Guide sec.5.2): store / recall / -----
     # invert / delete whole plans. FPL 00 is always the active plan (`self.
     # fpl`); slots 0..CATALOG_SIZE-1 here are shown to the pilot as 01-19.
@@ -2572,6 +2579,7 @@ class GpsNav(GuidePages):
     def update(self, pos: Point, track_deg: float, gs_kt: float,
                dt: float | None = None) -> NavState:
         self._xfill_auto_send()
+        self.update_scheduler(dt)
         nav = self._update_core(pos, track_deg, gs_kt, dt)
         self._check_airspace_alerts(pos, track_deg, gs_kt)
         if self.variant.waas:

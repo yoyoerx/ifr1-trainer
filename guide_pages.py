@@ -121,7 +121,7 @@ def range_text(nm: float) -> str:
 # AUX pages are lists of further pages (sec. 10); False = the trainer has no data for it, shown greyed out
 AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
     "Flight Planning": (("Fuel Planning", False), ("Trip Planning", True),
-                        ("Density Alt / TAS / Winds", False), ("Crossfill", False), ("Scheduler", False)),
+                        ("Density Alt / TAS / Winds", False), ("Crossfill", False), ("Scheduler", True)),
     "Utility": (("Checklists", False), ("Flight Timers", True), ("Trip Statistics", False),
                 ("RAIM Prediction", False), ("Sunrise / Sunset", False), ("Software Versions", False),
                 ("Database Versions", True)),
@@ -131,7 +131,7 @@ AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
 }
 AUX_ITEMS_500: dict[str, tuple[tuple[str, bool], ...]] = {
     "Flight Planning": (("Fuel Planning", False), ("Trip Planning", True), ("Density Alt / TAS / Winds", False),
-                        ("Scheduler", False), ("Crossfill", False)),
+                        ("Scheduler", True), ("Crossfill", False)),
     "Utility": (("Checklists", False), ("Flight Timers", True), ("Trip Statistics", False),
                 ("RAIM Prediction", False), ("Software Versions", False), ("Database Versions", True)),
     "Setup": (("CDI / Alarms", True), ("Units / Position", True), ("Date / Time", False), ("Display Backlight", False),
@@ -739,6 +739,8 @@ class GuidePages(GuideExtras):
                 self._alarms_event(pressed, outer, inner)
             elif self.aux_open == "Crossfill":
                 self._xfill_event(pressed, outer, inner)
+            elif self.aux_open == "Scheduler":
+                self._sched_event(pressed, outer, inner)
             elif self.aux_open == "SBAS Selection":
                 self._sbas_event(pressed, outer, inner)
             elif set(pressed) & {"CLR", "ENT", "KNOB"}:
@@ -753,6 +755,8 @@ class GuidePages(GuideExtras):
             if there:
                 self.aux_open, self.aux_row, self.aux_list, self.aux_digits = name, 0, None, None
                 self.xfill, self._xfill_return = self._blank_xfill(), None
+                if name == "Scheduler":
+                    self.open_scheduler()
             return True
         if "CLR" in pressed:
             self.cursor.toggle_cursor()

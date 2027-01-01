@@ -545,3 +545,162 @@ def test_these_pages_draw_on_both_units(pair, screen):
             key(u, inner=5)
             seen.add(draw(u))
         assert len(seen) >= 18
+
+
+# -- the Scheduler (sec. 10.2) ------------------------------------------------------
+def _open_scheduler(g):
+    to(g, "Flight Planning")
+    key(g, "KNOB")
+    g.aux_sel = [n for n, _ in g.aux_items("Flight Planning")].index("Scheduler")
+    key(g, "ENT")
+    assert g.aux_open == "Scheduler"
+
+
+def _write(g, text):
+    from scheduler import _TEXT_CHARS
+    for i, c in enumerate(text):
+        key(g, outer=1 if i else 0, inner=_TEXT_CHARS.index(c))
+
+
+def test_a_periodic_message_is_entered_and_comes_every_time(g):
+    _open_scheduler(g)
+    _write(g, "SWITCH TANKS")
+    key(g, "ENT")
+    key(g, inner=1)                                              # the TYPE window, on One Time
+    key(g, outer=1)
+    key(g, "ENT")
+    assert g.sched_field == "time"
+    key(g, outer=0, inner=0)
+    key(g, inner=1)
+    key(g, inner=-1)
+    key(g, outer=3, inner=3)                                     # 000:30
+    key(g, "ENT")
+    r = g.reminders[0]
+    assert (r.text, r.type, r.time_s, r.remaining_s) == ("SWITCH TANKS", "Periodic", 1800, 1800)
+    assert (g.sched_row, g.sched_field) == (1, "text")
+    for _ in range(2):
+        g.messages[:] = ["Inside Airspace"]
+        for _ in range(1799):
+            g.update_scheduler(1.0)
+        assert g.messages == ["Inside Airspace"]
+        g.update_scheduler(1.0)
+        assert g.messages == ["SWITCH TANKS", "Inside Airspace"]
+
+
+def test_one_time_and_event_messages_come_once(g):
+    from datetime import datetime
+    g.add_reminder("CALL FSS", "One Time", 60)
+    g.reminders[1].text, g.reminders[1].type, g.reminders[1].when = "TRANSPONDER", "Event", "2027-02-28T17:55:00"
+    now = [datetime(2027, 2, 28, 17, 54)]
+    g.utc_now = lambda: now[0]
+    g.messages.clear()
+    g.update_scheduler(59.0)
+    assert g.messages == []
+    now[0] = datetime(2027, 2, 28, 17, 55)
+    g.update_scheduler(1.0)
+    assert sorted(g.messages) == ["CALL FSS", "TRANSPONDER"]
+    g.messages.clear()
+    g.update_scheduler(1000.0)
+    assert g.messages == []
+
+
+def test_clr_then_ent_deletes_a_message(g):
+    g.add_reminder("SWITCH TANKS", "Periodic", 1800)
+    _open_scheduler(g)
+    key(g, "CLR")
+    key(g, "CLR")                                                # changed my mind
+    assert g.reminders[0].text == "SWITCH TANKS"
+    key(g, "CLR")
+    key(g, "ENT")
+    assert g.reminders[0].text == "" and g.reminders[0].time_s is None
+    key(g, "CLR")
+    assert g.aux_open == ""
+
+
+def test_an_event_date_that_does_not_exist_is_not_taken(g):
+    from datetime import datetime
+    g.utc_now = lambda: datetime(2027, 2, 28, 12, 0)
+    g.reminders[0].text, g.reminders[0].type = "X", "Event"
+    _open_scheduler(g)
+    key(g, outer=2)
+    key(g, inner=2)                                              # 30 February
+    key(g, "ENT")
+    assert g.sched_edit is not None and g.reminders[0].when is None
+    key(g, outer=1, inner=1)
+    key(g, "ENT")
+    assert g.reminders[0].when.startswith("2027-03-30") and g.sched_field == "clock"
+
+
+@pytest.mark.parametrize("which", ["430", "530"])
+def test_the_scheduler_draws_in_every_state(db, which):
+    from gns430 import Gns430
+    from gns430_screen import Screen430
+    from gns530 import Gns530
+    from gns530_screen import Screen530
+    from render import Scene
+    from test_gns430 import fly
+    import pygame
+    pygame.init()
+    pygame.display.set_mode((64, 64))
+    g, s = (Gns430(db), Screen430()) if which == "430" else (Gns530(db), Screen530())
+    g.load_flight_plan(["ALFA", "BRAVO"])
+    nav, panel, own = fly(g)
+    pics = set()
+
+    def draw():
+        s.draw(Scene(own=own, nav=nav, panel=panel, gns=g, db=db, magvar=-13.0, t=600.0))
+        pics.add(pygame.image.tobytes(s.s, "RGB"))
+
+    for i in range(9):
+        g.add_reminder(f"MESSAGE {i}", "Periodic", 3600 * i + 60)
+    g.reminders[1].type = "Event"
+    _open_scheduler(g)
+    draw()
+    for _ in range(9 * 3 + 1):
+        for ev in (dict(outer=1), dict(inner=1)):
+            key(g, **ev)
+            draw()
+        key(g, "CLR") if g.aux_list is not None or g.sched_edit is not None else None
+    assert g.sched_row == 8 and len(pics) > 40
+
+
+# -- settings that stay --------------------------------------------------------------
+def test_the_settings_stay_after_a_restart(db, tmp_path):
+    from gns430 import Gns430
+    from gns530 import Gns530
+    from unit_memory import UnitMemory
+    path = tmp_path / "m.json"
+    a = Gns430(db)
+    mem = UnitMemory(path, [a])
+    a.map_text["water"] = "None"                                 # the names of lakes and rivers
+    a.map_values.update(rail=0.0, orientation="North up")
+    a.map_range_nm, a.alarm_on["restricted"], a.alarm_buffer_ft = 50.0, True, 500
+    a.nav_fields[1] = "XTK"
+    a.add_reminder("SWITCH TANKS", "Periodic", 1800)
+    a.sched_seeded = True
+    a.update_scheduler(600.0)
+    mem.save()
+
+    b = Gns430(db)
+    UnitMemory(path, [b])
+    assert b.map_text == a.map_text and b.map_values == a.map_values and b.nav_fields == a.nav_fields
+    assert (b.map_range_nm, b.alarm_on, b.alarm_buffer_ft) == (50.0, a.alarm_on, 500)
+    assert b.reminders[0].remaining_s == 1200 and b.sched_seeded
+
+    c = Gns530(db)                                               # another unit in the same place has its own settings ...
+    other = UnitMemory(path, [c])
+    assert c.map_text["water"] != "None" and not c.reminders[0].text
+    c.map_values["rail"] = 5.0
+    other.save()
+    d = Gns430(db)                                               # ... and leaves those of the 430 alone
+    UnitMemory(path, [d])
+    assert d.map_text == a.map_text and d.map_values["rail"] == 0.0
+
+
+def test_stored_settings_that_do_not_fit_are_left_out(db):
+    import unit_settings
+    from gns430 import Gns430
+    g, new = Gns430(db), Gns430(db)
+    unit_settings.restore(g, {"map_values": {"water": 7.77, "land": "x", "orientation": "Down", "gone": 1}, "map_text": {"water": "Huge"},
+                              "nav_fields": ["DIS"], "map_fields": ["ABC"] * 4, "map_range_nm": 3.21, "cdi_scale_nm": 9})
+    assert unit_settings.store(g) == unit_settings.store(new)

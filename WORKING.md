@@ -54,6 +54,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2026-12-31** — F111: a GNS keeps its settings between runs, such as the map's text sizes and ranges.
+- **2026-12-31** — F110: the Scheduler page. On `n7153w` it has SWITCH TANKS every 30 minutes.
 - **2026-12-31** — F109: the `n7153w` fuel gauges run down, and a click on one switches to that tank. `--fuel-burn`.
 - **2026-12-31** — `n7153w`: the SL 40 (COM2) shows its frequencies as the real one does, in 16 dot-matrix characters on the left.
 - **2026-12-31** — F108: the 430 no longer crashes when Vectors-To-Final is activated.

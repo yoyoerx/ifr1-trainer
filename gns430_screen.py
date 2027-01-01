@@ -1663,7 +1663,7 @@ class Screen430(MapPages, ExtraPages):
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Scheduler": self._scheduler, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
              "Units / Position": self._units, "SBAS Selection": self._sbas}[g.aux_open](sc)
         else:
             self._aux_list(g, page)
