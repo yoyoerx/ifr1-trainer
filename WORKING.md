@@ -54,6 +54,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — `n7153w`: the SL 40 (COM2) shows its frequencies as the real one does, in 16 dot-matrix characters on the left.
 - **2026-12-31** — F108: the 430 no longer crashes when Vectors-To-Final is activated.
 - **2026-12-31** — F107: climbs and descents ease in and out, by hand and on the autopilot.
 - **2026-12-31** — The open items of this file:

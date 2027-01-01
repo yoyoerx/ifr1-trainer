@@ -229,3 +229,10 @@ def test_drums_use_the_digit_sheet(tmp_path):
     want = [(7, 0), (3, 1), (4, 1), (5, 1)]                 # the last one halfway between two digits
     for got, (d, row) in zip(seen, want):
         assert got[0] / got[1] == pytest.approx((20 + 20 * d) / (50 * row + 50), rel=.06)
+
+
+@pytest.mark.parametrize("active, standby, line", [
+    (121.9, 121.7, "121.90   s121.70"), (121.925, 136.975, "121.92   s136.97"), (118.0, 121.5, "118.00   s121.50")])
+def test_sl40_shows_sixteen_characters(active, standby, line):
+    assert pp.sl40_line(active, standby) == line and len(line) == 16
+    assert set(line) - {" "} <= set(pp._DOTS)

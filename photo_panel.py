@@ -51,7 +51,7 @@ FACE_SIZE = {"clock": 260}
 # right, so this is not quite the middle of the opening.
 PIVOTS = {"airspeed": (507, 422), "altimeter": (526, 785), "tachometer": (2931, 427),
           "egt": (2592, 463), "clock": (1011, 865)}
-SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1752, 651, 500, 34), "xpdr": (1890, 782, 338, 80)}
+SCREENS = {"gns": (1876, 375, 345, 194), "com2": (1754, 645, 277, 30), "xpdr": (1890, 782, 338, 80)}
 MARKERS = {"inner": (1728, 213, 27, 27), "outer": (1755, 213, 28, 27), "middle": (1783, 213, 27, 27)}
 COMPASS = (88, 517, 134, 100)
 # The edge-meter strips: (rect, gauges). A gauge is (legend, middle as a fraction of the strip,
@@ -172,6 +172,21 @@ def drum_positions(units: float, n: int, *, rolling: bool) -> list[float]:
     for i in range(1, n):
         out.append(math.floor(units / 10 ** i) % 10 + max(0.0, out[-1] - 9.0))
     return out[::-1]
+
+
+# 5 x 7 dot-matrix characters, a row per number, for the SL 40
+_DOTS = {
+    "0": (14, 17, 19, 21, 25, 17, 14), "1": (4, 12, 4, 4, 4, 4, 14), "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (31, 2, 4, 2, 1, 17, 14), "4": (2, 6, 10, 18, 31, 2, 2), "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14), "7": (31, 1, 2, 4, 8, 8, 8), "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 12), ".": (0, 0, 0, 0, 0, 12, 12), "s": (0, 0, 14, 16, 14, 1, 30),
+}
+
+
+def sl40_line(active_mhz: float, standby_mhz: float) -> str:
+    """The SL 40's 16 characters: active on the left, "s" and the standby on the right, two decimals each."""
+    a, b = (f"{round(m * 1000) // 10 / 100:.2f}" for m in (active_mhz, standby_mhz))
+    return f"{a:<6}   s{b:>6}"
 
 
 def _find_art(stem: str, dirs) -> pygame.Surface | None:
@@ -859,17 +874,36 @@ class PhotoPanel:
         dst.blit(pygame.transform.smoothscale(out, q.size), q)
 
     # -- radios -----------------------------------------------------------
+    _com2 = None                    # (what it shows, the picture)
+
+    def _sl40(self, line: str, size) -> pygame.Surface:
+        """The SL 40's display: four blocks of four characters, each 5 x 7 LED dots."""
+        W, H = size[0] * 4, size[1] * 4
+        s = pygame.Surface((W, H))
+        s.fill((16, 7, 5))
+        cell, dot = W / 16, H * .76 / 7
+        pitch = min(dot, cell / 6)
+        for i in range(4):                                  # the blocks show faintly behind the filter
+            pygame.draw.rect(s, (34, 15, 13), (round(i * W / 4) + 2, 2, round(W / 4) - 4, H - 4), 2)
+        for i, ch in enumerate(line):
+            x0, y0 = cell * i + (cell - 5 * pitch) / 2, (H - 7 * dot) / 2
+            for r, bits in enumerate(_DOTS.get(ch, ())):
+                for c in range(5):
+                    if bits >> (4 - c) & 1:
+                        pygame.draw.ellipse(s, (255, 138, 40), (x0 + c * pitch, y0 + r * dot, math.ceil(pitch * .96), math.ceil(dot * .96)))
+        return pygame.transform.smoothscale(s, size)
+
     def draw_radios(self, dst, radios, markers, t, *, code=None, function=None):
         """``code``: a squawk being typed. ``function``: (label, value) for the GTX 330's right side."""
         q = self.rect(SCREENS["com2"])
-        pygame.draw.rect(dst, (16, 7, 5), q)
+        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None else ""
+        if self._com2 is None or self._com2[0] != (line, q.size):
+            self._com2 = (line, q.size), self._sl40(line, q.size)
+        dst.blit(self._com2[1], q)
         g = self.rect(SCREENS["xpdr"])
         pygame.draw.rect(dst, (20, 16, 8), g)
-        amber = (255, 138, 40)
         if radios is not None:
             seg = "DSEG7Classic-Bold.ttf"
-            self.text(dst, f"{radios.com2.active_mhz:.3f}", q.x + q.w * .27, q.centery, q.h * .72, amber, font=seg)
-            self.text(dst, f"{radios.com2.standby_mhz:.3f}", q.x + q.w * .75, q.centery, q.h * .72, (176, 88, 26), font=seg)
             x = radios.xpdr
             if x.mode != "OFF":
                 self.text(dst, x.mode, g.x + g.w * .16, g.y + g.h * .35, g.h * .28, (240, 190, 90))
