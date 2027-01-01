@@ -1356,7 +1356,7 @@ def run(cfg: Config) -> int:
         if ident_audio is not None:
             ident_audio.update(now, w.radios)
         if ap_audio is not None:
-            ap_audio.update(w.ap.alert and not w.paused)
+            ap_audio.update("" if w.paused else w.ap.alert)
 
         if flight_log is not None:
             flight_log.sample(w, fr)

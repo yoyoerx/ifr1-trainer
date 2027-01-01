@@ -186,10 +186,13 @@ _DOTS = {
 }
 
 
+_SL40_CELL = .0523           # a character's share of the window's width
+
+
 def sl40_line(active_mhz: float, standby_mhz: float) -> str:
-    """The SL 40's 16 characters: active on the left, "s" and the standby on the right, two decimals each."""
+    """What the SL 40 shows: the active frequency, "s" and the standby, two decimals each."""
     a, b = (f"{round(m * 1000) // 10 / 100:.2f}" for m in (active_mhz, standby_mhz))
-    return f"{a:<6}   s{b:>6}"
+    return f"{a} s{b}"
 
 
 def _find_art(stem: str, dirs) -> pygame.Surface | None:
@@ -895,16 +898,15 @@ class PhotoPanel:
     _com2 = None                    # (what it shows, the picture)
 
     def _sl40(self, line: str, size) -> pygame.Surface:
-        """The SL 40's display: four blocks of four characters, each 5 x 7 LED dots."""
+        """The SL 40's display, each character 5 x 7 LED dots, against the right edge of its window (the user's placing)."""
         W, H = size[0] * 4, size[1] * 4
         s = pygame.Surface((W, H))
         s.fill((16, 7, 5))
-        cell, dot = W / 16, H * .76 / 7
+        cell, dot = W * _SL40_CELL, H * .64 / 7
         pitch = min(dot, cell / 6)
-        for i in range(4):                                  # the blocks show faintly behind the filter
-            pygame.draw.rect(s, (34, 15, 13), (round(i * W / 4) + 2, 2, round(W / 4) - 4, H - 4), 2)
+        left = W - cell * len(line)
         for i, ch in enumerate(line):
-            x0, y0 = cell * i + (cell - 5 * pitch) / 2, (H - 7 * dot) / 2
+            x0, y0 = left + cell * i + (cell - 5 * pitch) / 2, (H - 7 * dot) / 2
             for r, bits in enumerate(_DOTS.get(ch, ())):
                 for c in range(5):
                     if bits >> (4 - c) & 1:

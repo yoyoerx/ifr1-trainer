@@ -2147,6 +2147,13 @@ takes up to ten seconds to return after switching from an empty tank (the traine
 figure for the Archer II, with its longer wing, is 9.9. The propeller's windmilling speed is also an estimate. The autopilot's vertical mode
 goes off, since holding altitude without power would only stall the airplane; its steering stays.
 
+### F113 - The autopilot's alert sounds like a Sonalert
+
+Reported by the user 2027-01-01: the 800 Hz tone of F96 did not sound like the autopilot. An owner's group answer about the 55X
+(piperowner.org) says it drives a Sonalert, a piezo buzzer; the common SC628 is 2900 Hz (+/- 500). A 55X handbook
+(sec. 4.2.12) says the TRIM tone is the disconnect's beep at a slower rate. Both now follow that. Still guesses: the rates, 4 beeps a
+second for a disconnect and 1.7 for TRIM.
+
 ---
 
 ## Not applicable to this trainer

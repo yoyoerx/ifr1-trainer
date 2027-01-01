@@ -137,8 +137,8 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **GNS**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
   on/off). The left knob tunes COM; push it for
   VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
-- **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL. As on the real radio, the display has 16 characters: the
-  active frequency, then `s` and the standby, with two decimals each, so 121.925 reads 121.92. The tooltips give all three.
+- **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL. The display shows the active
+  frequency, then `s` and the standby, with two decimals each, so 121.925 reads 121.92. The tooltips give all three.
 - **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
   count-up timer.
 - **Timers**: MIN and SEC (click or wheel) set a countdown and STOP/START runs it; with nothing set it counts

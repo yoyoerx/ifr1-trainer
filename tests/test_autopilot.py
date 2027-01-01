@@ -776,7 +776,7 @@ def test_trim_sounds_until_it_flashes():
     seen = []
     for _ in range(9):
         ap._track_trim(500.0, 1.0)
-        seen.append((ap.trim, ap.alert, ap.trim_flash))
+        seen.append((ap.trim, ap.alert == "trim", ap.trim_flash))
     assert seen[1] == (0, False, False)
     assert seen[2] == seen[5] == (1, True, False)
     assert seen[6] == seen[8] == (1, False, True)

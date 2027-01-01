@@ -7,8 +7,8 @@ selected (`AudioPanel.ident_level`); this module only turns that into a tone. Th
 built in the stdlib (`render_ident`); playing them needs pygame's mixer, and with no sound card
 the trainer runs on silently.
 
-`AlertAudio` is the autopilot's audible alert, a "periodic tone" in the S-TEC handbook, which gives neither its
-pitch nor its rhythm: both are the trainer's choice.
+`AlertAudio` is the autopilot's audible alert. The S-TEC 55X drives a Sonalert, a piezo buzzer that sounds at about 2900 Hz.
+Its handbook has it beep on a disconnect, and the same beep at a slower rate for TRIM; how fast is the trainer's choice.
 
 Call `IdentAudio.update` once per rendered frame with a REAL-time clock, not the simulation's:
 time warp must not speed up the code.
@@ -27,17 +27,19 @@ _PEAK = 0.6                  # of full scale at 100% volume, so that both receiv
 _RAMP_S = 0.005              # raised-cosine edges; a hard-keyed tone clicks
 _LATE_S = 0.1                # a frame or two late still plays the whole ident
 _RECEIVERS = ("nav1", "nav2")
-_ALERT_HZ, _ALERT_ON_S, _ALERT_EVERY_S, _ALERT_LEVEL = 800.0, 0.2, 0.6, 0.5
+_ALERT_HZ, _ALERT_LEVEL = 2900.0, 0.5
+_ALERT_S = {"disconnect": (0.12, 0.24), "trim": (0.12, 0.6)}        # a beep, and from one to the next
 
 
-def _tone(seconds: float, hz: float = IDENT_TONE_HZ) -> array:
-    n, ramp = round(seconds * RATE_HZ), round(_RAMP_S * RATE_HZ)
+def _tone(seconds: float, hz: float = IDENT_TONE_HZ, overtone: float = 0.0, ramp_s: float = _RAMP_S) -> array:
+    """``overtone``: how much of it is the third harmonic, for a harder sound."""
+    n, ramp = round(seconds * RATE_HZ), round(ramp_s * RATE_HZ)
     w = 2 * math.pi * hz / RATE_HZ
     out = array("h", bytes(2 * n))
     for i in range(n):
         edge = min(i, n - 1 - i)
         env = 0.5 - 0.5 * math.cos(math.pi * edge / ramp) if edge < ramp else 1.0
-        out[i] = round(32767 * _PEAK * env * math.sin(w * i))
+        out[i] = round(32767 * _PEAK * env * ((1 - overtone) * math.sin(w * i) + overtone * math.sin(3 * w * i)))
     return out
 
 
@@ -54,10 +56,11 @@ def render_ident(ident: str) -> array:
     return out
 
 
-def render_alert() -> array:
+def render_alert(kind: str) -> array:
     """One beep of the autopilot's alert and the pause after it, to be looped."""
-    out = _tone(_ALERT_ON_S, _ALERT_HZ)
-    out.frombytes(bytes(2 * round((_ALERT_EVERY_S - _ALERT_ON_S) * RATE_HZ)))
+    on, every = _ALERT_S[kind]
+    out = _tone(on, _ALERT_HZ, overtone=0.2, ramp_s=0.002)
+    out.frombytes(bytes(2 * round((every - on) * RATE_HZ)))
     return out
 
 
@@ -65,14 +68,15 @@ class AlertAudio:
     """Beeps while the autopilot's `alert` is on, on the mixer channel after the receivers'."""
 
     def __init__(self, mixer):
-        self._channel, self._on = mixer.Channel(len(_RECEIVERS)), False
-        self._sound = mixer.Sound(buffer=render_alert().tobytes())
+        self._channel, self._on = mixer.Channel(len(_RECEIVERS)), ""
+        self._sounds = {k: mixer.Sound(buffer=render_alert(k).tobytes()) for k in _ALERT_S}
 
-    def update(self, on: bool) -> None:
+    def update(self, on: str) -> None:
+        """``on``: which alert, or "" for none."""
         if on != self._on:
             self._on = on
             if on:
-                self._channel.play(self._sound, loops=-1)
+                self._channel.play(self._sounds[on], loops=-1)
                 self._channel.set_volume(_ALERT_LEVEL)
             else:
                 self._channel.stop()

@@ -27,7 +27,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [x] NAV Morse idents: EMI and LRP heard with the right code, 2026-12-31
 - [ ] `faa2xp`: in X-Plane, that the FAA procedures win (HADCI hold at 0G7 should read 7.4° and 3900 ft; the old data
       says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
-- [ ] The autopilot's alert tone and power-up test (`--ap-test`): pitch, timing and the order of the test are guesses to compare with
+- [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
       a real unit
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
 - [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
@@ -54,6 +54,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's
+  active frequency is further right, and its digits are smaller.
 - **2026-12-31** — F112: on `n7153w`, a tank run dry stops the engine and the airplane glides; switching tanks restarts it.
 - **2026-12-31** — F111: a GNS keeps its settings between runs, such as the map's text sizes and ranges.
 - **2026-12-31** — F110: the Scheduler page. On `n7153w` it has SWITCH TANKS every 30 minutes.

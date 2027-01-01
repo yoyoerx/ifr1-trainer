@@ -75,7 +75,7 @@ Status: **OK** matches the text - **PARTIAL** right idea, wrong numbers or missi
 | P2 | Sec.3.1.5 p.3-8: VS holds the captured rate; knob **100 fpm/detent, +/-1600 fpm** from the captured value; **VS flashes** if it cannot hold for 15 s in a climb. | F54: VS engage captures the present rate (rounded to 100 fpm); knob 100 fpm/detent, +/-1600 fpm from the captured rate, 1600 absolute; VS flashes after 15 s of a climb that cannot be held (>200 fpm short - the POH gives no tolerance). | **OK** |
 | P3 | Sec.4.2 p.4-3: max **1600 fpm**, 0.6 g, 32,000 ft. | F54: 1600 fpm limit enforced (was 2000). | **OK** |
 | P4 | Sec.3.1.5: VS shows the captured vertical speed in fpm x100 in the display. | Shown via `vs_target`. | **OK** |
-| P5 | Sec.3.1.7 p.3-9: TRIM UP / TRIM DN annunciations after 3 s of servo loading, flash after 4 more s, audible tone. | F54: TRIM UP/DN appears after 3 s of held vertical rate and flashes 4 s later; the commanded rate stands in for servo loading. F96: with a tone. | **DONE** (the tone's sound is a guess) |
+| P5 | Sec.3.1.7 p.3-9: TRIM UP / TRIM DN annunciations after 3 s of servo loading, flash after 4 more s, audible tone. | F54: TRIM UP/DN appears after 3 s of held vertical rate and flashes 4 s later; the commanded rate stands in for servo loading. F96, F113: with a tone. | **DONE** (how fast it beeps is a guess) |
 | P6 | Altitude preselect capture out of VS is not in this POH (it is the 55X-with-altitude-selector option). | `alt_preselect` capture modelled (documented as an installed option). | **N/A** |
 
 ## 4. Other

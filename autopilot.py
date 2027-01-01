@@ -280,10 +280,10 @@ class Autopilot:
         return "ALL" if t < _TEST_ALL_S else "REVISION" if _TEST_REVISION_S[0] <= t < _TEST_REVISION_S[1] else "BLANK"
 
     @property
-    def alert(self) -> bool:
+    def alert(self) -> str:
         """The audible alert: while RDY flashes after a disconnect (POH steps 50 and 60), and from TRIM UP / DN
-        appearing until it starts to flash (sec.3.1.7)."""
-        return self._rdy_flash_t > 0.0 or bool(self.trim and not self.trim_flash)
+        appearing until it starts to flash (sec.3.1.7). "disconnect", "trim", or "" for silence."""
+        return "disconnect" if self._rdy_flash_t > 0.0 else "trim" if self.trim and not self.trim_flash else ""
 
     @property
     def roll_engaged(self) -> bool:
