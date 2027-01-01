@@ -5,6 +5,7 @@ and that one simulation tick produces a coherent panel. Real visual work is
 eyeballed by running ``python main.py``.
 """
 
+import math
 import os
 import sys
 
@@ -627,6 +628,34 @@ def test_ground_contact_landed_on_the_runway(db):
     w._check_ground_contact()
     assert w.paused and w.ground_status == "LANDED"
     assert w.sim.altitude == pytest.approx(500.0)   # clamped to the field, not left below it
+    assert w.touchdown == "KTST runway 09, 3000 ft past the threshold, on the centerline, 0 ft/min down, 100 kt"
+
+
+def test_the_touchdown_names_the_runway_flown_and_the_side(db):
+    thr = Point(40.0, -76.0)
+    far = destination(thr, 90.0, 6000.0 / 6076.115)
+    spot = destination(destination(far, 270.0, 1000.0 / 6076.115), 0.0, 40.0 / 6076.115)
+    w, apt = _ground_test_world(db, pos=spot, altitude_ft=490.0)
+    apt.runways["RW27"] = Runway("RW27", far, 270.0, length_ft=6000.0, width_ft=150.0)
+    w.sim = simmod.SimModel(pos=spot, heading_deg=270.0, altitude_ft=490.0, tas_kt=70.0)
+    w._check_ground_contact()
+    assert w.touchdown.startswith("KTST runway 27, 1000 ft past the threshold, 40 ft right of centerline")
+
+
+@pytest.mark.parametrize("source, coupled", [("GPS", False), ("VLOC", True)])
+def test_the_ils_glideslope_reaches_the_autopilot_only_on_vloc(db, monkeypatch, source, coupled):
+    """F116: with the CDI on GPS, a tuned ILS passed for a WAAS glidepath and armed GS."""
+    import types
+    w = _bare_world(db)
+    w.gns.cdi_source = source
+    monkeypatch.setattr(main_mod.instr, "nav_head", lambda *a: types.SimpleNamespace(
+        deflection=0.0, valid=True, gs_deflection=0.5, gs_valid=True, ident="", is_localizer=True))
+    w.ap.press_apr()
+    seen = {}
+    update = w.ap.update
+    monkeypatch.setattr(w.ap, "update", lambda *a, **k: (seen.update(k), update(*a, **k))[1])
+    w.tick(0.03)
+    assert seen["gs_valid"] is coupled
 
 
 def test_ground_contact_crashed_off_the_runway(db):
@@ -1615,6 +1644,62 @@ def test_stack_layout_draws_with_a_second_unit(db):
     w = _dual_world(db)
     sc = _stack_scene(w, db, gns2=w.gns2)
     Renderer(surf).draw(sc)                                # must not raise
+
+
+@pytest.mark.parametrize("layout", ["stack", "dual"])
+@pytest.mark.parametrize("swap", [False, True])
+def test_two_units_are_drawn_equally_wide(db, monkeypatch, layout, swap):
+    """F115: the real units are equally wide. The 530's screen came out narrower than the 430's, with black bars."""
+    import dataclasses
+    from render import STACK_W, STACK_H, WIN_W, WIN_H
+    size = (STACK_W, STACK_H) if layout == "stack" else (WIN_W, WIN_H)
+    w = _dual_world(db)
+    a, b = (w.gns2, w.gns) if swap else (w.gns, w.gns2)
+    sc = dataclasses.replace(_stack_scene(w, db), layout=layout, gns=a, gns2=b)
+    boxes, screens = [], []
+    unit, screen = Renderer._gns_unit, Renderer._gns_screen
+    monkeypatch.setattr(Renderer, "_gns_unit", lambda self, s, *, box=None, no_bezel=False: (
+        boxes.append(pygame.Rect(box)), unit(self, s, box=box, no_bezel=no_bezel))[1])
+    monkeypatch.setattr(Renderer, "_gns_screen", lambda self, s, dst: (
+        screens.append((pygame.Rect(dst), s.gns.variant.screen_px)), screen(self, s, dst))[1])
+    Renderer(pygame.Surface(size)).draw(sc)
+    assert len(boxes) == len(screens) == 2
+    assert boxes[0].w == boxes[1].w and not boxes[0].colliderect(boxes[1])
+    for box, (scr, (pw, ph)) in zip(boxes, screens):
+        assert box.contains(scr) and pygame.Rect((0, 0), size).contains(box)
+        assert scr.h / scr.w == pytest.approx(ph / pw, rel=0.1)           # not squeezed
+    if layout == "stack":
+        assert screens[0][0].w == screens[1][0].w > 340                   # all of the column
+        assert boxes[1].bottom <= STACK_H - 8 - 84 - 112 - 2 * 8          # clear of the transponder and the autopilot
+
+
+@pytest.mark.parametrize("vtf", [True, False])
+def test_the_maps_magenta_line_stays_put_while_the_airplane_moves(db, monkeypatch, vtf):
+    """F114: the line ran from the airplane to the fix, so vectors-to-final showed no course to intercept."""
+    import dataclasses
+    from render import MAGENTA
+    w = _bare_world(db)
+    target, course, here = Point(40.3, -74.0), 80.0, Point(40.1, -74.1)
+    w.gns._pos = here
+    back = destination(target, course + 180.0, 15.0)
+    w.gns.direct_to(PlanWaypoint("FAFFX", target), from_pos=back if vtf else None, vtf=vtf)
+    ends = []
+    line = pygame.draw.line
+    monkeypatch.setattr(pygame.draw, "line", lambda s, c, p, q, *a: (
+        ends.append((p, q)) if c == MAGENTA else None, line(s, c, p, q, *a))[1])
+    r = Renderer(pygame.Surface((600, 600)))
+    for pos in (here, destination(here, 30.0, 3.0)):
+        ends.clear()
+        sc = dataclasses.replace(_stack_scene(w, db), gns=w.gns, map_range_nm=20.0,
+                                 own=simmod.SimModel(pos=pos, heading_deg=0.0, altitude_ft=3000.0, tas_kt=100.0).state)
+        r._map(sc, rect=pygame.Rect(0, 0, 600, 600))
+        (p, q), = ends
+        k = 600 * 0.62 / 20.0                                             # pixels per mile, north up as it flies north
+        start = back if vtf else here
+        for xy, pt in ((p, start), (q, target)):
+            d, brg = great_circle_nm(pos, pt), math.radians(initial_bearing(pos, pt))
+            assert xy[0] == pytest.approx(300 + d * k * math.sin(brg), abs=1)
+            assert xy[1] == pytest.approx(600 - 600 * 0.32 - d * k * math.cos(brg), abs=1)
 
 
 @pytest.mark.parametrize("tab", ["WX", "MAP", "PLATE", "SETTINGS"])

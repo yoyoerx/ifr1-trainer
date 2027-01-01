@@ -2154,6 +2154,24 @@ Reported by the user 2027-01-01: the 800 Hz tone of F96 did not sound like the a
 (sec. 4.2.12) says the TRIM tone is the disconnect's beep at a slower rate. Both now follow that. Still guesses: the rates, 4 beeps a
 second for a disconnect and 1.7 for TRIM.
 
+### F114 - The trainer's own map drew no course to intercept
+
+Reported by the user 2027-01-01: after Vectors-To-Final, the map on `stack` drew a magenta line from the airplane to the fix, which moved
+with the airplane. The units' own screens were right. `_map` now draws the Direct-To from its origin, which for Vectors-To-Final is a
+point back along the final approach course (F103). A plain Direct-To also stays where it was activated, as on the unit.
+
+### F115 - Two units of different widths
+
+Reported by the user 2027-01-01: with `--dual`, both units got half of the height, so the 530 came out smaller than the 430, with black
+bars beside its screen. The real units are equally wide. Each now gets the same width and the height its own shape needs, on `stack` and
+on `dual`; the flight plan strip below the units of `dual` is gone.
+
+### F116 - GS armed with the CDI on GPS
+
+Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and ALT, tuning the ILS armed GS. The main loop passed the ILS's
+glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
+have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
+
 ---
 
 ## Not applicable to this trainer

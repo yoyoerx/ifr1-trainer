@@ -169,6 +169,7 @@ MAP_MARGIN = 12
 # wider window than the other layouts comfortably need. main.py resizes the
 # window to this only while `stack` is the active layout.
 STACK_W, STACK_H = 1360, 860
+_UNIT_TRIM_H = 70      # around a GNS screen on the stack: a margin above, the row of key names and a line of text below
 _STACK_TABS = ("WX", "MAP", "PLATE", "SETTINGS")
 
 
@@ -198,6 +199,7 @@ class Scene:
     ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
+    touchdown: str = ""              # where and how it landed, see World._touchdown
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
@@ -271,7 +273,7 @@ class Renderer:
     # -- public ---------------------------------------------------------
     def draw(self, sc: Scene) -> None:
         self.surf.fill(BG)
-        self._annunciator_bar(sc)
+        self._annunciator_bar(sc, width=self.surf.get_width() if sc.layout == "stack" else WIN_W)
         if sc.layout == "steam":
             self._steam_layout(sc)
         elif sc.layout == "stack":
@@ -299,7 +301,9 @@ class Renderer:
         self.surf.blit(shade, (0, 0))
         pygame.draw.rect(self.surf, col, box, width=3)
         self._t(sc.ground_status, w // 2, h // 2 - 20, font=self.f_lg, color=col, center=True)
-        self._t("simulation paused", w // 2, h // 2 + 12, font=self.f_sm, color=DIM, center=True)
+        if landed and sc.touchdown:
+            self._t(sc.touchdown, w // 2, h // 2 + 12, font=self.f_sm, color=TEXT, center=True)
+        self._t("simulation paused", w // 2, h // 2 + 36, font=self.f_sm, color=DIM, center=True)
 
     # -- dual FMS layout (two stacked GNS units) ------------------------
     def _dual_layout(self, sc: Scene) -> None:
@@ -312,12 +316,14 @@ class Renderer:
         import dataclasses
         x0, y0, w = 8, 32, GNS_W - 16
         gap = 8
-        total_h = WIN_H - 44
-        h1 = (total_h - gap) // 2
-        h2 = total_h - gap - h1
-        self._gns_unit(sc, box=(x0, y0, w, h1))
         sc2 = self._unit2_scene(sc)
-        self._gns_unit(sc2, box=(x0, y0 + h1 + gap, w, h2))
+        # one width for both, as in a radio rack: the height left over is what a 530 needs more than a 430
+        a1, a2 = self._variant(sc).bezel_aspect, self._variant(sc2).bezel_aspect
+        uw = min(w, int((WIN_H - 44 - gap) / (1.0 / a1 + 1.0 / a2)))
+        h1, h2 = int(uw / a1), int(uw / a2)
+        x0 += (w - uw) // 2
+        self._gns_unit(sc, box=(x0, y0, uw, h1))
+        self._gns_unit(sc2, box=(x0, y0 + h1 + gap, uw, h2))
         self._map(sc)
         self._hsi(sc)
 
@@ -370,13 +376,17 @@ class Renderer:
         # FMS2 instead, so it has no such panel).
         radio2_h = ap_h if sc.gns2 is None else 0
         n_blocks = n_gns + 1 + (1 if radio2_h else 0)
-        gns_h = (avail - radio_h - ap_h - radio2_h - gap * n_blocks) // n_gns
-        self._gns_unit(sc, box=(rx, top, right_w, gns_h), no_bezel=True)
-        y = top + gns_h + gap
-        if sc.gns2 is not None:
-            sc2 = self._unit2_scene(sc)
-            self._gns_unit(sc2, box=(rx, y, right_w, gns_h), no_bezel=True)
-            y += gns_h + gap
+        gns_h = avail - radio_h - ap_h - radio2_h - gap * n_blocks         # for one unit, or both
+        units = [sc] if sc.gns2 is None else [sc, self._unit2_scene(sc)]
+        # both screens get the same width, as in a radio rack; each box is as tall as its own screen needs
+        shapes = [self._screen_shape(u) for u in units]
+        screen_w = min(right_w - 24, (gns_h - _UNIT_TRIM_H * n_gns) / sum(shapes))
+        spare = gns_h - sum(round(screen_w * s) + _UNIT_TRIM_H for s in shapes)
+        y = top
+        for u, s in zip(units, shapes):
+            h = round(screen_w * s) + _UNIT_TRIM_H + spare // n_gns
+            self._gns_unit(u, box=(rx, y, right_w, h), no_bezel=True)
+            y += h + gap
         if radio2_h:
             self._stack_radio2(sc, pygame.Rect(rx, y, right_w, radio2_h))
             y += radio2_h + gap
@@ -949,11 +959,12 @@ class Renderer:
         else:
             pygame.draw.rect(self.surf, PANEL, (x0, y0, w, h), border_radius=8)
             pygame.draw.rect(self.surf, EDGE, (x0, y0, w, h), width=1, border_radius=8)
-            sw, sh = w - 24, h - 150
-            scr = pygame.Rect(x0 + 12, y0 + 12, sw, min(sh, round(sw * self._screen_shape(sc))))
+            shape = self._screen_shape(sc)
+            sw = min(w - 24, (h - _UNIT_TRIM_H) / shape)
+            scr = pygame.Rect(round(x0 + (w - sw) / 2), y0 + 12, round(sw), round(sw * shape))
         self._gns_screen(sc, scr)
         if bezel is None:
-            self._bezel_labels(sc, x0, scr.bottom + 22, w)
+            self._bezel_labels(sc, x0, scr.bottom + 8, w)
 
     def _drawn_front(self, size: tuple[int, int], var) -> pygame.Surface:
         key = (var.short, size)
@@ -1142,14 +1153,14 @@ class Renderer:
             pygame.draw.rect(self.surf, (30, 36, 42),
                              (x0 + i * cw + 4, y, cw - 8, 22), border_radius=4)
             self._t(k, rx, y + 3, font=self.f_sm, color=DIM, center=True)
-        self._t("outer: page group / field    inner: page / value", x0 + 6, y + 30,
-                font=self.f_sm, color=DIM)
         # obs_course is TRUE; every other OBS readout (the GNS screen's own
         # "OBS ###", the NAV1 card) is magnetic, so this one must be too
         obs = (f"OBS {norm360(sc.gns.obs_course - sc.magvar):03.0f}"
                if getattr(sc.gns, "obs_active", False) else "")
         if obs:
-            self._t(obs, x0 + w - 6, y + 30, font=self.f_sm, color=AMBER, right=True)
+            self._t(obs, x0 + w - 6, y + 27, font=self.f_sm, color=AMBER, right=True)
+        else:
+            self._t("outer: group / field   inner: page / value", x0 + 6, y + 27, font=self.f_sm, color=DIM)
 
     # -- moving map (right, top) --------------------------------
     def _map(self, sc: Scene, rect: pygame.Rect | None = None):
@@ -1269,10 +1280,11 @@ class Renderer:
                 pygame.draw.circle(self.surf, WHITE, (x, yy), 3, 1)
             place(wp.ident, sp[0] + 5, sp[1] - 6, DIM, force=True)
 
-        # DTO course
+        # DTO course: from where it was activated, or the final approach course of vectors-to-final; it stays put
+        # while the airplane moves (F114)
         dto = getattr(sc.gns, "dto", None)
         if dto is not None:
-            pygame.draw.line(self.surf, MAGENTA, (cx, cy), project(dto.target.pos), 2)
+            pygame.draw.line(self.surf, MAGENTA, project(dto.origin), project(dto.target.pos), 2)
 
         # nearby fixes - real chart-style symbols per kind (airport size
         # class, VOR/VOR-DME, NDB), label only if it fits clear. `kind` is

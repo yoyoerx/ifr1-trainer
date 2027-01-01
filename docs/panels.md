@@ -28,7 +28,7 @@ started on it. `H` switches the NAV1 head between a round CDI and an HSI on `ste
 start on the same plan, and then each keeps its own plan, cursor and nav state. [Crossfill](controls.md#the-pages-and-windows)
 copies plans between two units that are both WAAS or both not. The IFR-1's FMS1 and
 FMS2 selector positions drive them. On the keyboard, `U` swaps which one the GNS keys work, and
-`KBD FMS2` shows while it is the second. Without `--layout`, `--dual` starts on the `dual` panel.
+`KBD FMS2` shows while it is the second. Both are drawn equally wide, as the real ones are. Without `--layout`, `--dual` starts on the `dual` panel.
 
 NAV1 follows the GNS's CDI key: GPS course and deviation on GPS, the tuned receiver on VLOC. With
 `--dual`, NAV2 follows the second unit the same way.

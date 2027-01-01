@@ -5,7 +5,7 @@ each fix (F1 onward). Finished task lists are in `archive/`.
 
 `[ ]` open · `[x]` done · `[-]` decided against
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
 ## Status
 
@@ -35,6 +35,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 ## Known gaps
 
 **GNS**
+- [ ] SUSP at the missed approach point comes 0.3 nm early; the real unit waits until the point is crossed
 - [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
 - [ ] Several AUX items are greyed out, such as Fuel Planning and Checklists
 
@@ -54,6 +55,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
+  `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
 - **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's
   active frequency is further right, and its digits are smaller.
 - **2026-12-31** — F112: on `n7153w`, a tank run dry stops the engine and the airplane glides; switching tanks restarts it.

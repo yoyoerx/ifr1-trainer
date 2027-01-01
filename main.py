@@ -87,8 +87,8 @@ import threading
 import time
 from dataclasses import replace
 
-from navmath import Point, destination, great_circle_nm, initial_bearing, norm360, point_on_runway, \
-    runway_distance_nm
+from navmath import Point, along_track_nm, angle_diff, cross_track_nm, destination, great_circle_nm, initial_bearing, norm360, \
+    point_on_runway, runway_distance_nm
 
 import navdata
 import config as config_mod
@@ -383,6 +383,8 @@ def _load_obstacles() -> Obstacles:
 
 
 class World:
+    touchdown = ""                       # after LANDED: where and how, for the screen and the flight log
+
     def __init__(self, cfg: Config):
         self.db = navdata.load()
         from datetime import date
@@ -751,7 +753,8 @@ class World:
                 vloc_course_deg=self.radios.nav1.course_deg,   # the beam on a localizer, the OBS card on a VOR
                 vloc_deflection=n1.deflection, vloc_valid=n1.valid,
                 gs_deflection=gp_dev if gp_live else n1.gs_deflection,
-                gs_valid=gp_live or n1.gs_valid,
+                # the ILS's glideslope only with the CDI on VLOC: on GPS the tuned ILS drives no needle
+                gs_valid=gp_live or (n1.gs_valid and getattr(nav, "cdi_source", "GPS") == "VLOC"),
                 gs_angle_deg=gp.gpa_deg if gp_live else 3.0,
                 vloc_is_loc=bool(getattr(self.radios.nav1, "is_localizer", False)),
             )
@@ -838,9 +841,36 @@ class World:
             print(f"Touchdown at {apt.ident}: X-Plane has the aircraft")
             return
         self.ground_status = "LANDED" if on_runway else "CRASHED"
+        self.touchdown = self._touchdown(apt, st) if on_runway else ""
         self.paused = True
         print(f"{self.ground_status}{f' at {apt.ident}' if apt else ''} ({st.pos.lat:.4f}, {st.pos.lon:.4f}, "
               f"{ground:.0f} ft) - simulation paused")
+        if self.touchdown:
+            print(self.touchdown)
+
+    @staticmethod
+    def _touchdown(apt, st) -> str:
+        """Where and how it touched down: the runway, the distance past its threshold and from its centerline, the
+        rate of descent and the groundspeed."""
+        best = None
+        for rwy in apt.runways.values():
+            if not rwy.length_ft:
+                continue
+            true = rwy.bearing_deg + apt.magvar_deg
+            if point_on_runway(rwy.threshold, true, rwy.length_ft, rwy.width_ft or 100.0, st.pos):
+                off = abs(angle_diff(true, st.track_deg))               # the end it came in over, not the other one
+                if best is None or off < best[0]:
+                    best = off, rwy, true
+        if best is None:
+            return ""
+        _, rwy, true = best
+        far = destination(rwy.threshold, true, rwy.length_ft / 6076.115)
+        along = along_track_nm(rwy.threshold, far, st.pos) * 6076.115
+        side = cross_track_nm(rwy.threshold, far, st.pos) * 6076.115
+        where = f"{abs(along):.0f} ft {'past' if along >= 0 else 'short of'} the threshold"
+        line = "on the centerline" if abs(side) < 5 else f"{abs(side):.0f} ft {'right' if side > 0 else 'left'} of centerline"
+        return (f"{apt.ident} runway {rwy.ident.removeprefix('RW')}, {where}, {line}, "
+                f"{max(0.0, -st.vs_fpm):.0f} ft/min down, {st.gs_kt:.0f} kt")
 
     def _apply_tunes(self) -> None:
         """A frequency picked on a GNS page (NRST / WPT / NAV/COM: ENT on a highlighted frequency) goes to the STANDBY
@@ -1418,7 +1448,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            ground_status=w.ground_status, gns_zoom=ui["gns_zoom"], photo=photo,
+            ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 
