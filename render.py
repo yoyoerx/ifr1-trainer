@@ -800,7 +800,8 @@ class Renderer:
             self._gns_screen(sc, zoom)
             self._stack_hit["gns_zoom:off"] = zoom
         self._gns_screen(sc, slot)
-        self._annunciator_bar(sc, width=size[0], status=_ap_status(sc))
+        self._annunciator_bar(sc, width=size[0], status="   ".join(
+            s for s in (getattr(sc.photo, "fuel_status", ""), _ap_status(sc)) if s))
         if sc.photo is not None:
             sc.photo.set_scale(pp.k, self._stack_hit.get("gns_zoom:off"))
             sc.photo.draw_hover(self.surf, pp)
@@ -850,12 +851,14 @@ class Renderer:
             anns.insert(0, f"SBAS {sbas}")                # trainer control, not something the unit shows
         if getattr(sc, "messages", None):
             anns.insert(0, "MSG")
+        if sc.layout == "n7153w" and sc.photo is not None and sc.photo.fuel.empty:
+            anns.insert(0, "FUEL TANK EMPTY")
         if getattr(sc, "shift_hint", ""):
             anns.insert(0, sc.shift_hint)
         if getattr(sc, "time_warp", 1) > 1:      # hard to miss - flying faster than real time
             anns.insert(0, f"WARP {sc.time_warp}x")
         for a in anns:
-            col = (AMBER if "EXPIRED" in a or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
+            col = (AMBER if "EXPIRED" in a or "EMPTY" in a or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14

@@ -50,6 +50,7 @@ DEFAULTS: dict[str, object] = {
     "wx_winds_aloft_minutes": 60.0,
     "tas": 140.0,
     "altitude": 5000.0,
+    "fuel_burn": 0.0,      # gal/hr in cruise on the n7153w panel; 0 = the handbook's 10
     "layout": "gps",
     "unit": "530",
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2

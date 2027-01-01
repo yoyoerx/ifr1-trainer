@@ -2118,6 +2118,13 @@ pressed in a climb still holds the altitude at the press, so the airplane goes p
 The "VTF" beside the active waypoint (F103) asked for a letter size that only the 530's screen had, so the trainer stopped as soon as a 430
 showed Default NAV with vectors-to-final active. Both screens now have it, and a test checks every letter size and icon the pages name.
 
+### F109 - N7153W's fuel
+
+Requested by the user 2026-12-31. The panel's fuel gauges were painted on. They now show two tanks (`fuel.py`) that run down, one at a
+time. From the Cherokee C owner's handbook, for the PA-28-180: two 25-gallon tanks (p.7), and 10 gal/hr at 75% power (p.2; 7.2 at 55%,
+p.26). The handbook advises one hour on the first tank, two on the other, then back (p.18). Running a tank dry does not stop the
+engine, because the trainer has no engine model.
+
 ---
 
 ## Not applicable to this trainer

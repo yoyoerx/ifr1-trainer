@@ -134,6 +134,7 @@ class Config:
         self.wx_winds_aloft_minutes = float(c.get("wx_winds_aloft_minutes", 60.0))
         self.tas = float(c["tas"])
         self.altitude = float(c["altitude"])
+        self.fuel_burn = float(c.get("fuel_burn", 0.0))
         self.gps_follow = not bool(c["manual"])
         self.ap_course = str(c.get("ap_course", "manual")).lower()   # manual | auto
         if self.ap_course not in ("manual", "auto"):
@@ -202,6 +203,8 @@ def parse_args(argv=None) -> Config:
                    default=S, help="winds-aloft refresh interval in minutes (default: 60)")
     p.add_argument("--tas", default=S)
     p.add_argument("--altitude", default=S)
+    p.add_argument("--fuel-burn", dest="fuel_burn", type=float, default=S, metavar="GPH",
+                   help="fuel burn in cruise on the n7153w panel, gal/hr (default: 10, from the handbook)")
     p.add_argument("--layout", default=S, choices=("gps", "steam", "stack", "dual", "n7153w"),
                    help="panel to start on; n7153w is the photo panel of that Cherokee, with a "
                         "GNS 430 unless --unit says otherwise")
@@ -1263,7 +1266,7 @@ def run(cfg: Config) -> int:
     ui = {"layout": cfg.layout, "map_range": 20.0, "nav1_hsi": False, "running": True,
           "time_warp": cfg.time_warp, "stack_tab": "WX", "plate_filter": "ALL",
           "gns_zoom": False, "photo_panel": cfg.layout == "n7153w"}
-    photo = _photo_controls(w, ui, keep_hours=ui["photo_panel"] and not cfg.headless)
+    photo = _photo_controls(w, ui, keep_hours=ui["photo_panel"] and not cfg.headless, fuel_gph=cfg.fuel_burn)
     ident_audio = ap_audio = None
     if not cfg.headless:
         try:
@@ -1566,12 +1569,12 @@ def _stepped_wind(from_deg: float, kt: float, key: str) -> tuple[float, float]:
     return from_deg, kt
 
 
-def _photo_controls(w: World, ui: dict, *, keep_hours: bool = False):
+def _photo_controls(w: World, ui: dict, *, keep_hours: bool = False, fuel_gph: float = 0.0):
     """The N7153W panel's mouse, wired to the actions that live in this file."""
     import photo_panel
     from photo_controls import PhotoControls
     return PhotoControls(w, ui, bezel=_fms_bezel, turn_obs=_turn_nav1_obs,
-                         ias_step=_IAS_STEP_KT, hours_file=photo_panel.ART_DIRS[0] / "hours.json" if keep_hours else None)
+                         ias_step=_IAS_STEP_KT, fuel_gph=fuel_gph, hours_file=photo_panel.ART_DIRS[0] / "hours.json" if keep_hours else None)
 
 
 def _turn_nav1_obs(w: World, delta: float) -> None:

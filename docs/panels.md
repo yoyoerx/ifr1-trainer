@@ -106,8 +106,8 @@ instruments, CDI with glideslope, GNS 430, SL 40 (COM2), GTX 330 and marker lamp
 is in the airplane. It uses a GNS 430 unless `--unit` says otherwise, and the window fits the
 screen. The GNS 430 is as small as the real one, so press `Z` or click its screen to show it
 enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
-The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine and
-fuel gauges are for looks: the trainer has no engine model. There is no NAV2 or DME indicator.
+The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine
+gauges are for looks: the trainer has no engine model. The fuel gauges run. There is no NAV2 or DME indicator.
 
 The magnetic compass has the errors of a real one, sized by the magnetic dip where you are:
 
@@ -162,6 +162,12 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
   follows the plan again.
 
+- **Fuel gauges**: the left gauge is the left tank. Click a gauge to switch to that tank. Each flight starts with 25 gallons
+  a side, on the left tank, and only the tank in use runs down. The wheel over a gauge adds or drains a gallon (5 with Shift). The
+  cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the
+  [flight planner](beyondatc.md) sends its aircraft's own. A climb burns up to 35% more and a descent up to 40% less. The top bar
+  shows the tank in use and what is left in it, also while the enlarged GNS covers the gauges. If that tank runs dry, the
+  fuel pressure drops to zero and the top bar shows FUEL TANK EMPTY, but the airplane keeps flying.
 - **TAXI / TAKEOFF / LAND button** (lower right, only with [`--xplane-drive`](beyondatc.md#flying-x-planes-aircraft)): for
   simulator software that can taxi, take off and land by itself and offers the next step in the dataref
   `ifr1_trainer/next_action`. The word is lit when you can click it and dim while it is under way or waiting for ATC;

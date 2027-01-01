@@ -21,6 +21,7 @@ import pygame
 
 import autopilot
 import photo_panel
+from fuel import Fuel
 from ifr1 import LONG_PRESS_S, Event, Mode
 
 TIP_S = 4.0              # a tooltip goes away this long after the mouse last did something
@@ -82,6 +83,7 @@ CONTROLS = {
     # have the simulator side taxi, take off or land (only there when linked to one)
     "next": ("r", *photo_panel.BUTTON),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
+    "fuel:l": ("r", 2529, 668, 146, 72), "fuel:r": ("r", 2858, 668, 153, 72),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
 _LCD, _LCD_OFF, _LCD_ON = (163, 165, 163), (152, 154, 152), (26, 29, 27)      # glass, unlit and lit segments
@@ -140,7 +142,7 @@ class Timer:
 
 class PhotoControls:
     def __init__(self, w, ui: dict, *, bezel, turn_obs, ias_step: float = 5.0, clock=time.monotonic,
-                 hours_file=None):
+                 fuel_gph: float = 0.0, hours_file=None):
         self.w, self.ui = w, ui
         self._bezel, self._turn_obs, self._ias_step = bezel, turn_obs, ias_step
         self._clock = clock
@@ -162,6 +164,7 @@ class PhotoControls:
         self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
         self.dg_error = 0.0                   # heading indicator minus magnetic heading; it starts out set
         self.dg_drift = random.choice((-1, 1)) * random.uniform(*DG_DRIFT)
+        self.fuel = Fuel(fuel_gph)             # full, on the left tank
         self._hours_t = w.t
         self._hours_file = Path(hours_file) if hours_file else None
         self._hours_saved_at, self._hours_warned = self._clock(), False
@@ -261,6 +264,7 @@ class PhotoControls:
         h = (t - was) / 3600.0
         self.hobbs_hours += h
         self._turn_dg(self.dg_drift * h)
+        self.fuel.burn(h, st.ias_kt, st.vs_fpm)
         self.tach_hours += h * photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
         if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
             self.save_hours()
@@ -335,6 +339,8 @@ class PhotoControls:
             w.press_sim_action()
         elif unit == "turn":
             w.turn_by_hand(_TURN_DPS[key])
+        elif unit == "fuel":
+            self.fuel.select(key)
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
             x = CONTROLS[name][1]
             self.wheel(name, 1 if pos[0] / self._k >= x else -1, False)
@@ -368,6 +374,8 @@ class PhotoControls:
                 self._audio.turn_volume(_VOLUME[name], n * (2 if fast else 1))
         elif name[0] == "t" and name[-3:] in ("min", "sec"):
             self.timers[int(name[1])].add(n * (60 if name.endswith("min") else 1) * big)
+        elif name[:5] == "fuel:":
+            self.fuel.add(name[5:], n * (5 if fast else 1))
         elif name == "baro":
             w.baro_inhg = round(max(_BARO[0], min(_BARO[1], w.baro_inhg + n * .01 * big)), 2)
         elif name == "tas":                    # up turns the ring toward higher or hotter
@@ -532,6 +540,11 @@ class PhotoControls:
             hint = {"TAXI": "click when ATC has cleared you", "TAKEOFF": "click when ATC has cleared you",
                     "LAND": "click: it flies the approach and lands"}[what]
             return {"TAXI": "Taxi", "TAKEOFF": "Take off", "LAND": "Land"}[what], wait or hint
+        if unit == "fuel":
+            side = "Left" if key == "l" else "Right"
+            used = f"in use, {self.fuel.gph:.1f} gal/hr" if key == self.fuel.tank else "not in use"
+            return f"{side} tank {self.fuel.gal[key]:.1f} gal, {used}", \
+                ("" if key == self.fuel.tank else "click: switch to this tank   ") + "wheel: add or drain 1 gal   Shift: 5"
         turn = "wheel or click left/right"
         if name == "baro":
             return f"Altimeter setting {w.baro_inhg:.2f}", f"{turn}   Shift: x10"
@@ -576,6 +589,11 @@ class PhotoControls:
         return name, ""
 
     # -- drawing ----------------------------------------------------------
+    @property
+    def fuel_status(self) -> str:
+        """For the top bar, as the enlarged GNS covers the gauges."""
+        return f"FUEL {'LEFT' if self.fuel.tank == 'l' else 'RIGHT'} {self.fuel.gal[self.fuel.tank]:.0f} GAL"
+
     def xpdr_text(self) -> str | None:
         return self.entry.ljust(4, "-") if self.entry else None
 
@@ -630,7 +648,10 @@ class PhotoControls:
         f1, f2 = pp.font(15), pp.font(12, "B612-Regular.ttf")
         rows = [f1.render(head, True, (240, 240, 232))] + ([f2.render(hint, True, (176, 182, 188))] if hint else [])
         box = pygame.Rect(0, 0, max(i.get_width() for i in rows) + 16, sum(i.get_height() for i in rows) + 10)
-        if self.pos[0] > 1690 * pp.k and name != "screen":     # beside the radios, not over their displays
+        if name[:5] == "fuel:":                                # under the gauges, so they stay in view
+            x, y, gw, gh = CONTROLS[name][1:]
+            box.midtop = ((x + gw / 2) * pp.k, (y + gh + 14) * pp.k)
+        elif self.pos[0] > 1690 * pp.k and name != "screen":   # beside the radios, not over their displays
             box.midleft = (2392 * pp.k, self.pos[1])
             if self._zoom is not None:
                 box.right = 1690 * pp.k

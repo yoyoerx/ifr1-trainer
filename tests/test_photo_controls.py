@@ -551,3 +551,24 @@ def test_a_flight_plan_turn_rolls_out_on_the_next_leg(monkeypatch):
         right, left = right + max(r, 0.0), left - min(r, 0.0)
     assert w.gns.fpl.active == 2 and right == pytest.approx(90, abs=3) and left < 2       # no swing past and back
     assert abs(w.gns.nav.xtk_nm) < 0.05
+
+
+def test_clicking_a_fuel_gauge_switches_tanks(rig):
+    c, w, ui = rig
+    w.sim.command(altitude=w.sim.altitude, clear_vs=True)
+    fly(w, 1)
+    c.tick()
+    start = dict(c.fuel.gal)
+    w.t += 1800
+    c.tick()
+    assert start["l"] - c.fuel.gal["l"] == pytest.approx(5, abs=.01) and c.fuel.gal["r"] == start["r"] == 25
+    press(c, "fuel:r")
+    left = c.fuel.gal["l"]
+    w.t += 3600
+    c.tick()
+    assert c.fuel.gal["l"] == left and c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+    assert c.fuel_status == "FUEL RIGHT 15 GAL" and "click" not in c.describe("fuel:r")[1]
+    w.paused = True
+    w.t += 3600
+    c.tick()
+    assert c.fuel.gal["r"] == pytest.approx(15, abs=.01)

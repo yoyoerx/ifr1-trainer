@@ -51,6 +51,7 @@ under a name.
 - **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
   uses one wind profile, from the middle of the route. Close a trainer started this way
   before starting another.
+- **Fuel (lb/hr)**, under **Edit aircraft**, also sets how fast the `n7153w` panel burns fuel.
 - **Dashboard in the IFR trainer**, under **Edit aircraft**, picks the panel an aircraft opens in
   the trainer. An aircraft with tail number N7153W starts with its own.
 - **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can

@@ -18,7 +18,7 @@ Art is looked up in ``data/panels/n7153w/`` first (gitignored, local), then
 Nothing is required: without art the panel is drawn plain, with the same
 instruments in the same places.
 
-Engine and fuel gauges are set dressing. The trainer has no engine model, so
+The fuel gauges follow ``fuel.py``. The engine gauges are set dressing. The trainer has no engine model, so
 the tachometer follows airspeed and climb, and the rest sit at normal readings.
 """
 
@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pygame
 
+from fuel import TANK_GAL
 from navmath import norm360
 
 MASTER_W, MASTER_H = 3168, 1344
@@ -370,34 +371,49 @@ class PhotoPanel:
         return cut, (round(x * k) - q, round(y * k) - q)
 
     def _paint_strips(self):
-        """The two edge-meter strips. Their pointers never move, so they are
-        painted once into the background."""
+        """Both edge-meter strips, painted into the background."""
+        for name in STRIPS:
+            img, r = self._strip(name)
+            self.bg.blit(img, r)
+
+    def _strip(self, name, values=()):
+        """One strip at window size, and where it goes. ``values``: its pointers, 0..1, if not as in the photo."""
         col = {"g": (38, 140, 110), "r": RED, "y": YELLOW}
-        for (x, y, w, h), gauges in STRIPS.values():
-            K = self.k * _SS
-            s = pygame.Surface((round(w * K), round(h * K)))
-            s.fill((20, 22, 23))
-            W = s.get_width()
-            for f in _STRIP_DIVIDERS:
-                pygame.draw.line(s, (52, 54, 56), (W * f, 0), (W * f, s.get_height()), max(1, round(2 * K)))
-            for legend, mid, half, dots, numbers, val, bands in gauges:
-                cx = W * mid
-                at = lambda f: cx + (2 * f - 1) * half * K
-                for a, b, c in bands:
-                    top, tall = (26, 15) if c == "r" else (29, 9)
-                    pygame.draw.rect(s, col[c], (at(a), top * K, at(b) - at(a), tall * K))
-                for f in dots:
-                    pygame.draw.circle(s, PAINT, (at(f), 34 * K), 3.6 * K)
-                for f, t in numbers.items():
-                    self.text(s, t, at(f), 14 * K, 15 * K)
-                self.text(s, legend, cx, 54 * K, 15 * K)
-                # the pointer turns about a point under the middle of the scale, hidden below the window
-                cy, top = (h + 20) * K, 27 * K
-                tx = cx + (at(val) - cx) * (cy - top) / (cy - 34 * K)      # so it crosses the dots at ``val``
-                pygame.draw.polygon(s, (240, 240, 232), [(tx - 1.4 * K, top), (tx + 1.4 * K, top),
-                                                         (cx + 3.5 * K, cy), (cx - 3.5 * K, cy)])
-            r = self.rect((x, y, w, h))
-            self.bg.blit(pygame.transform.smoothscale(s, r.size), r)
+        (x, y, w, h), gauges = STRIPS[name]
+        K = self.k * _SS
+        s = pygame.Surface((round(w * K), round(h * K)))
+        s.fill((20, 22, 23))
+        W = s.get_width()
+        for f in _STRIP_DIVIDERS:
+            pygame.draw.line(s, (52, 54, 56), (W * f, 0), (W * f, s.get_height()), max(1, round(2 * K)))
+        for i, (legend, mid, half, dots, numbers, val, bands) in enumerate(gauges):
+            val = values[i] if values else val
+            cx = W * mid
+            at = lambda f: cx + (2 * f - 1) * half * K
+            for a, b, c in bands:
+                top, tall = (26, 15) if c == "r" else (29, 9)
+                pygame.draw.rect(s, col[c], (at(a), top * K, at(b) - at(a), tall * K))
+            for f in dots:
+                pygame.draw.circle(s, PAINT, (at(f), 34 * K), 3.6 * K)
+            for f, t in numbers.items():
+                self.text(s, t, at(f), 14 * K, 15 * K)
+            self.text(s, legend, cx, 54 * K, 15 * K)
+            # the pointer turns about a point under the middle of the scale, hidden below the window
+            cy, top = (h + 20) * K, 27 * K
+            tx = cx + (at(val) - cx) * (cy - top) / (cy - 34 * K)      # so it crosses the dots at ``val``
+            pygame.draw.polygon(s, (240, 240, 232), [(tx - 1.4 * K, top), (tx + 1.4 * K, top),
+                                                     (cx + 3.5 * K, cy), (cx - 3.5 * K, cy)])
+        r = self.rect((x, y, w, h))
+        return pygame.transform.smoothscale(s, r.size), r
+
+    _fuel = None                    # (pointer positions, the picture, where)
+
+    def draw_fuel(self, dst, left_gal, right_gal, psi):
+        """Left tank, fuel pressure, right tank."""
+        at = tuple(round(v, 3) for v in (left_gal / TANK_GAL, psi / 15, right_gal / TANK_GAL))
+        if self._fuel is None or self._fuel[0] != at:
+            self._fuel = at, *self._strip("fuel", at)
+        dst.blit(*self._fuel[1:])
 
     # -- faces that never move --------------------------------------------
     def _static(self, name, art_dirs) -> pygame.Surface:
@@ -975,6 +991,8 @@ class PhotoPanel:
         self.draw_tachometer(dst, rpm_estimate(ias, vs), c.tach_hours if c else TACH_HOURS)
         self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
+        if c is not None:
+            self.draw_fuel(dst, c.fuel.gal["l"], c.fuel.gal["r"], c.fuel.press_psi)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)
         if controls is None:

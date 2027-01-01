@@ -23,6 +23,7 @@ from urllib.parse import parse_qsl, urlsplit
 import navdata
 import xplane_feed
 from datasrc.airac import cycle_from_ident
+from fuel import LB_PER_GAL
 
 from . import mora, ofp, route
 from .route import PlanError
@@ -161,6 +162,9 @@ class App:
         panel = form["aircraft"].get("panel", default_panel(form["aircraft"].get("reg")))
         if panel in PANELS:
             cmd += ["--layout", panel, "--unit", "430"]
+            burn = float(form["aircraft"].get("burn") or 0)            # lb/hr; the gauges are in gallons
+            if burn > 0:
+                cmd += ["--fuel-burn", f"{burn / LB_PER_GAL:.1f}"]
         prof = winds.profile(p.legs[len(p.legs) // 2].point.pos)
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]

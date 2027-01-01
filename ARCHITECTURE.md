@@ -99,6 +99,7 @@ driving X-Plane.
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
+| `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |
 | `photo_panel.py`, `photo_controls.py` | The `n7153w` photo panel, and its mouse controls. |
 
 ### 3.2 Connections

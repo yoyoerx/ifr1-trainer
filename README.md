@@ -81,6 +81,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--ap-test` | off | The autopilot runs its [power-up test](docs/controls.md#modifier-knob-and-disconnect) when switched on |
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |
 | `--no-device` | off | Do not look for an IFR-1 |
+| `--fuel-burn GPH` | 10 | [Fuel burn](docs/panels.md) in cruise on the `n7153w` panel, gal/hr |
 | `--wind DIR/SPD` | calm | One wind for all altitudes |
 | `--winds-aloft "ALT:DIR/SPD[/TEMPC] ..."` | | [Wind by altitude](docs/weather.md) |
 | `--wx-station IDENT` | | Fly the downloaded forecast for a station |

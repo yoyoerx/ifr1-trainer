@@ -388,6 +388,7 @@ def test_aircraft_dashboard_reaches_the_trainer(db, tmp_path, monkeypatch):
         return cfg.layout, cfg.unit
     assert layout(panel="n7153w") == ("n7153w", "430")
     assert layout(reg="N7153W") == ("n7153w", "430")            # the aircraft it was made for
+    assert main.parse_args(started[-1][2:]).fuel_burn == 11.5   # 69 lb/hr
     assert layout(reg="N7153W", panel="")[0] == "gps"           # turned off by the pilot
     assert layout(panel="; rm")[0] == "gps"
     app.post("/api/aircraft/save", AC | {"reg": "N7153W"})
