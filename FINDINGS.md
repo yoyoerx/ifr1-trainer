@@ -2176,7 +2176,7 @@ have descended on it. It now reaches the autopilot only with the CDI on VLOC, as
 
 Reported by the user 2027-01-01: the VSI was "very snappy". It showed the model's rate itself. A real one works through a calibrated leak: the
 needle shows the trend at once and the rate once it has settled, 6 to 9 seconds later (Pilot's Handbook of Aeronautical Knowledge,
-FAA-H-8083-25, p. 8-8). `instruments.VerticalSpeed` now lags the needle with a 2 second time constant, within 2% after 8 seconds. Only the needle lags: the
+FAA-H-8083-25, p. 8-8; the Instrument Flying Handbook, FAA-H-8083-15B, pp. 6-6 and 7-4, describes the trend and the lag without a time). `instruments.VerticalSpeed` now lags the needle with a 2 second time constant, within 2% after 8 seconds. Only the needle lags: the
 autopilot, the terrain alerts and the landing report use the rate itself.
 
 ### F118 - Speed, climb and RPM did not depend on each other
@@ -2190,7 +2190,11 @@ tachometer was worked out from the speed and the vertical speed at that moment. 
 `performance.py` now works out drag, thrust and propeller speed, and `SimModel` changes speed only with the thrust left over. The climb gives way
 before the speed drops below the best climb speed. This is an estimate fitted to the published figures (2,400 lb, 160 sq ft, 750 fpm at sea level,
 118 kt at 75%), not a handbook table. With an X-Plane feed the tachometer is still the old estimate. Other panels have no tachometer and hold
-any speed in any climb, since they stand for any airplane. The instrument flying handbook (FAA-H-8083-15B) could not be downloaded when this was written.
+any speed in any climb, since they stand for any airplane.
+
+Compared with the Instrument Flying Handbook, FAA-H-8083-15B: slowing in level flight takes power off, raises the nose, then puts some power
+back (p. 7-11); in a climb from cruise the speed falls to the climb speed and steadies (p. 7-14); on leveling off the VSI comes slowly to zero
+while the airspeed is already rising (p. 7-16); a turn needs more power for the same speed (p. 7-20). The trainer does all four.
 
 ---
 
