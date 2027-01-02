@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import performance
 from autopilot import nav_intercept_deg
 from navmath import Point, angle_diff, destination, norm360, wind_triangle
 from windsaloft import WindsAloftProfile, isa_temp_c
@@ -34,6 +35,9 @@ _GLIDE_BLEND_KT = 10.0    # the nose goes down over the last of the speed bled o
 _KT_FPS = 6076.115 / 3600.0
 _G_FPS2 = 32.174
 _ACCEL_KT_S = 2.0
+_SPEED_GAIN = 0.3         # kt/s per kt to go, with a power model: the throttle comes off as the speed is reached
+_THROTTLE_KT_S2 = 1.0     # and how fast it is moved
+_CLIMB_PER_KT = 60.0      # fpm of climb given up per kt of speed left above the best climb speed
 _MAX_VS_FPM = 1000.0
 _MAX_INTERCEPT_DEG = 45.0
 _INTERCEPT_GAIN_DEG_PER_NM = 12.0
@@ -226,6 +230,8 @@ class SimModel:
 
     # -- integration ---------------------------------------------
     engine_out = False
+    has_power_model = False       # the n7153w panel's Cherokee (`performance`); other panels hold any speed in any climb
+    _accel = 0.0                  # kt/s
 
     def stop_engine(self) -> None:
         """Slow to the best glide speed in level flight, then glide; commanded altitudes and speeds wait."""
@@ -250,7 +256,10 @@ class SimModel:
     @property
     def state(self) -> Ownship:
         tas = max(self.tas, 1.0)
+        ias = ias_from_tas(self.tas, self.altitude, self._oat_here())
         pitch = math.degrees(math.atan2(self._vs_fpm / 60.0, tas * 6076.115 / 3600.0))
+        if self.has_power_model:
+            pitch += performance.pitch_from_speed(ias)
         return Ownship(
             pos=self.pos,
             heading_deg=self.heading,
@@ -263,7 +272,7 @@ class SimModel:
             pitch_deg=pitch,
             turn_rate_dps=self._turn_rate,
             slip_skid=0.0,          # the model always flies coordinated
-            ias_kt=ias_from_tas(self.tas, self.altitude, self._oat_here()),
+            ias_kt=ias,
         )
 
     # -- internals ----------------------------------------------
@@ -298,8 +307,40 @@ class SimModel:
         target = tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here()) if self.engine_out else self.target_tas
         if target is None:
             return
+        if self.has_power_model and not self.engine_out:
+            self._step_power(target, dt)
+            return
         d = _clamp(target - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
+        self._accel = d / dt if dt > 0 else 0.0
         self.tas = max(0.0, self.tas + d)
+
+    def _step_power(self, target: float, dt: float) -> None:
+        """Toward the target speed with the thrust there is: a climb steeper than full throttle can hold costs speed, a
+        descent steeper than idle can hold adds it."""
+        n = max(1, math.ceil(dt / _ROLL_STEP_S - 1e-9))
+        h = dt / n
+        for _ in range(n if dt > 0 else 0):
+            lo, hi = performance.accel_limits(self.tas, self._sigma, self._vs_fpm, self.bank)
+            want = _clamp((target - self.tas) * _SPEED_GAIN, -_ACCEL_KT_S, _ACCEL_KT_S)
+            want = self._accel + _clamp(want - self._accel, -_THROTTLE_KT_S2 * h, _THROTTLE_KT_S2 * h)
+            self._accel = _clamp(want, lo, max(lo, hi))
+            self.tas = max(0.0, self.tas + self._accel * h)
+
+    @property
+    def _sigma(self) -> float:
+        return density_ratio(self.altitude, self._oat_here())
+
+    @property
+    def rpm(self) -> float:
+        """The tachometer, with the power model and the engine running."""
+        return performance.rpm(self.tas, self._sigma, self._vs_fpm, self._accel, self.bank)
+
+    def _climb_limit(self) -> float:
+        """The pilot lowers the nose rather than climb slower than the best climb speed (or the speed asked for, if less)."""
+        floor = tas_from_ias(performance.VY_IAS_KT, self.altitude, self._oat_here())
+        if self.target_tas is not None:
+            floor = min(floor, self.target_tas)
+        return performance.climb_at_full_throttle(self.tas, self._sigma, self.bank) + _CLIMB_PER_KT * (self.tas - floor)
 
     def _step_altitude(self, dt: float) -> None:
         """Pitch into the climb or descent, hold it, and ease out of it onto the altitude."""
@@ -319,6 +360,8 @@ class SimModel:
                 # eases out over the last 170 ft or so, and never faster than the pitch can take out
                 want = math.copysign(min(_MAX_VS_FPM, abs(err) * _LEVEL_OFF_GAIN,
                                          math.sqrt(120.0 * _PITCH_FPM_S * abs(err))), err)
+            if self.has_power_model and not self.engine_out and want > 0.0:
+                want = min(want, max(0.0, self._climb_limit()))
             vs = self._vs_fpm + _clamp(want - self._vs_fpm, -_PITCH_FPM_S * h, _PITCH_FPM_S * h)
             self.altitude += (self._vs_fpm + vs) / 2.0 * h / 60.0
             self._vs_fpm = vs

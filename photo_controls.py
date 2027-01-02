@@ -272,12 +272,16 @@ class PhotoControls:
                 self.w.sim.engine_out = False
             else:
                 self.w.set_engine(not stopped)
-        self.tach_hours += h * self.rpm(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
+        self.tach_hours += h * self.rpm() / TACH_HOUR_RPM
         if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
             self.save_hours()
 
-    def rpm(self, ias_kt: float, vs_fpm: float) -> float:
-        return photo_panel.rpm_estimate(ias_kt, vs_fpm, windmilling=self.w.sim.engine_out)
+    def rpm(self) -> float:
+        sim = self.w.sim
+        if sim.has_power_model and not sim.engine_out and not self.w.feed_live:
+            return sim.rpm
+        st = sim.state                         # a feed keeps this in step too
+        return photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm, windmilling=sim.engine_out)
 
     def _turn_dg(self, deg: float) -> None:
         self.dg_error = (self.dg_error + deg + 180.0) % 360.0 - 180.0

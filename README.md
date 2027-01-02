@@ -71,7 +71,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 |---|---|---|
 | `--plan "FIX FIX ..."` | | Flight plan, by identifier |
 | `--approach "ICAO IDENT [TRANSITION]"` | | Load an approach, e.g. `"KASE RNV-F"` |
-| `--altitude FT`, `--tas KT` | 5000, 140 | Starting altitude and true airspeed |
+| `--altitude FT`, `--tas KT` | 5000, 140 (`n7153w`: 119) | Starting altitude and true airspeed |
 | `--manual` | off | Start with GPS-follow off |
 | `--unit 530\|430\|530w` | 530 | [GPS unit](docs/panels.md#gps-units) |
 | `--dual` | off | Add a second unit |

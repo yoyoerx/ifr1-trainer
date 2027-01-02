@@ -2172,6 +2172,26 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F117 - The vertical speed indicator had no lag
+
+Reported by the user 2027-01-01: the VSI was "very snappy". It showed the model's rate itself. A real one works through a calibrated leak: the
+needle shows the trend at once and the rate once it has settled, 6 to 9 seconds later (Pilot's Handbook of Aeronautical Knowledge,
+FAA-H-8083-25, p. 8-8). `instruments.VerticalSpeed` now lags the needle with a 2 second time constant, within 2% after 8 seconds. Only the needle lags: the
+autopilot, the terrain alerts and the landing report use the rate itself.
+
+### F118 - Speed, climb and RPM did not depend on each other
+
+Requested by the user 2027-01-01: if the speed goes up, either the altitude is coming down or the RPM has gone up. Checked on `n7153w`, where the
+tachometer was worked out from the speed and the vertical speed at that moment. Found wrong:
+- Speeding up in level flight, the RPM rose with the speed instead of before it; slowing down, it never dropped below the new cruise value.
+- Any climb held any speed: 1,000 fpm at cruise speed, where a Cherokee 180 climbs 750 at best, at 74 kt. A steep descent never gained speed.
+- In level flight the nose sat at the same height at 80 kt as at 120.
+
+`performance.py` now works out drag, thrust and propeller speed, and `SimModel` changes speed only with the thrust left over. The climb gives way
+before the speed drops below the best climb speed. This is an estimate fitted to the published figures (2,400 lb, 160 sq ft, 750 fpm at sea level,
+118 kt at 75%), not a handbook table. With an X-Plane feed the tachometer is still the old estimate. Other panels have no tachometer and hold
+any speed in any climb, since they stand for any airplane. The instrument flying handbook (FAA-H-8083-15B) could not be downloaded when this was written.
+
 ---
 
 ## Not applicable to this trainer

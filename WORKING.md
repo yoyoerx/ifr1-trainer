@@ -5,7 +5,7 @@ each fix (F1 onward). Finished task lists are in `archive/`.
 
 `[ ]` open · `[x]` done · `[-]` decided against
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
 
 ## Status
 
@@ -55,6 +55,9 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F117: the vertical speed indicator lags like a real one, on every panel.
+- **2027-01-02** — F118: `n7153w`: speed, climb, pitch attitude and RPM agree with each other, within what a Cherokee 180's engine can do.
+  It starts at 119 knots unless `--tas` says otherwise.
 - **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
   `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
 - **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's
