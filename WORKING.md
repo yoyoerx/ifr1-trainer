@@ -30,6 +30,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
       a real unit
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
+- [ ] Flights saved in the planner, recalled from the trainer's Flight Plan Catalog
 - [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
 
 ## Known gaps
@@ -55,6 +56,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — F135: flights saved in the planner are in the trainer's Flight Plan Catalog, up to the unit's 19 plans.
 - **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
   `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
 - **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's

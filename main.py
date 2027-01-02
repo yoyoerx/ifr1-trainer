@@ -1045,6 +1045,7 @@ _FMS_BEZEL = {"AP": "CDI", "HDG": "OBS", "NAV": "MSG",
 _BARO_MIN, _BARO_MAX = 28.00, 31.00
 _METAR_MAX_AGE_MIN = 180.0      # an older METAR says nothing about the pressure now
 _METAR_MAX_NM = 100.0
+_PLANNER_POLL_S = 2.0         # how often to look for flights saved in the planner
 _MEMORY_SAVE_S = 20.0          # how often changed settings, user waypoints and stored plans go to disk
 _METAR_REREAD_S = 60.0
 _PRESSURE_SLEW = 0.0005         # inHg per second: 30 ft/min on the altimeter
@@ -1320,11 +1321,15 @@ def run(cfg: Config) -> int:
     last_layout = ui["layout"]
 
     memory, memory_at = None, 0.0
+    planner, planner_at = None, 0.0
     if not cfg.headless:
         import unit_memory
         from datasrc.wx import default_data_root
         memory = unit_memory.UnitMemory(default_data_root() / unit_memory.FILE_NAME, (w.gns, w.gns2), getattr(w.db, "cycle", "") or "")
         ui["map_range"] = w.gns.map_range_nm
+        import planner_plans
+        planner = planner_plans.PlannerPlans(default_data_root() / "batc" / planner_plans.FILE_NAME, (w.gns, w.gns2))
+        planner.poll()
     if cfg.layout == "n7153w" and not w.gns.sched_seeded:        # N7153W's own unit has this message in its Scheduler
         w.gns.sched_seeded = w.gns.add_reminder("SWITCH TANKS", "Periodic", 30 * 60)
 
@@ -1390,6 +1395,9 @@ def run(cfg: Config) -> int:
 
         if flight_log is not None:
             flight_log.sample(w, fr)
+        if planner is not None and now - planner_at >= _PLANNER_POLL_S:
+            planner_at = now
+            planner.poll()
         if memory is not None and w.t - memory_at >= _MEMORY_SAVE_S:
             memory_at = w.t
             memory.save()

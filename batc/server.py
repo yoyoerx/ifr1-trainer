@@ -24,6 +24,8 @@ import navdata
 import xplane_feed
 from datasrc.airac import cycle_from_ident
 from fuel import LB_PER_GAL
+from gpsnav import CATALOG_SIZE, VARIANT_430
+from planner_plans import FILE_NAME as TRAINER_PLANS
 
 from . import mora, ofp, route
 from .route import PlanError
@@ -96,6 +98,8 @@ class App:
         self.store.save("config.json", self.cfg)
         self.wx = Weather(self.root)
         self.trainer: subprocess.Popen | None = None
+        self.gns_notes: dict[str, str] = {}
+        self._export_flights()
 
     # -- planning -----------------------------------------------------------
     def plan(self, form: dict):
@@ -146,6 +150,52 @@ class App:
                       "wind": [round(x.wind[0]) % 360, round(x.wind[1])], "oat": round(x.oat_c),
                       "mora": mora.mora_at(self.grid, x.point.pos)} for x in p.legs]}
 
+    # -- saved flights in the trainer's GNS ------------------------------------
+    def flights(self) -> list[dict]:
+        """The saved flights, each with a note when the GNS cannot have it, or not all of it."""
+        return [x | {"note": self.gns_notes.get(x["name"], "")} for x in self.store.load("flights.json", [])]
+
+    def _export_flights(self) -> None:
+        """Write the flights marked ``gns`` as waypoints, for the trainer to put in its flight plan catalog."""
+        rows = self.store.load("flights.json", [])
+        used = sum(x.get("gns") is True for x in rows)
+        unmarked = [x for x in rows if "gns" not in x]      # saved before the planner had the mark
+        for x in unmarked:
+            x["gns"] = used < CATALOG_SIZE
+            used += x["gns"]
+        if unmarked:
+            self.store.save("flights.json", rows)
+        self.gns_notes, plans = {}, []
+        for x in rows:
+            if not x["gns"]:
+                continue
+            try:
+                form = dict(x["form"])
+                form["aircraft"] = form.get("aircraft") or AIRCRAFT[0]       # its figures do not matter to the route
+                points = route.build(self.db, form, ManualWinds(0, 0)).points
+            except (PlanError, KeyError, TypeError, ValueError, AttributeError) as exc:
+                self.gns_notes[x["name"]] = "Not in the GNS: " + (str(exc) if isinstance(exc, PlanError) else "the route could not be read.")
+                continue
+            if len(points) > VARIANT_430.plan_max:
+                self.gns_notes[x["name"]] = (f"{len(points)} waypoints. A 430 or 530 holds {VARIANT_430.plan_max}, so the ones "
+                                             "nearest a straight line are left out there.")
+            plans.append({"name": x["name"], "saved": x.get("saved", 0),
+                          "waypoints": [{"ident": p.ident, "kind": p.kind, "lat": p.pos.lat, "lon": p.pos.lon} for p in points]})
+        self.store.save(TRAINER_PLANS, {"cycle": self.db.cycle, "plans": plans})
+
+    def mark_flight(self, name: str, on: bool) -> list[dict]:
+        """Keep a saved flight in the trainer's GNS, or not."""
+        rows = self.store.load("flights.json", [])
+        row = next((x for x in rows if x["name"] == name), None)
+        if row is None:
+            raise PlanError("That flight is not saved.")
+        if on and not row.get("gns") and sum(bool(x.get("gns")) for x in rows) >= CATALOG_SIZE:
+            raise PlanError(f"The GNS holds {CATALOG_SIZE} stored flight plans. Take another flight out first.")
+        row["gns"] = on
+        self.store.save("flights.json", rows)
+        self._export_flights()
+        return self.flights()
+
     def status(self) -> dict:
         link = self.store.load("link-status.json", {})
         return {"active": self.store.load("active-info.json", None), "cycle": self.db.cycle,
@@ -187,7 +237,7 @@ class App:
         if path == "/api/status":
             return self.status()
         if path == "/api/flights":
-            return self.store.load("flights.json", [])
+            return self.flights()
         if path == "/api/aircraft":
             return with_speeds(self.store.load("aircraft.json", AIRCRAFT))
         if path == "/api/airport":
@@ -221,6 +271,8 @@ class App:
             elif path in ("/api/trainer", "/api/trainer-xplane"):
                 self.fly_in_trainer(p, winds, xplane=path.endswith("-xplane"))
             return out
+        if path == "/api/flights/gns":
+            return self.mark_flight(str(b.get("name") or ""), bool(b.get("on")))
         for kind, file, key, default in (("flights", "flights.json", "name", []), ("aircraft", "aircraft.json", "id", AIRCRAFT)):
             if path not in (f"/api/{kind}/save", f"/api/{kind}/delete"):
                 continue
@@ -228,15 +280,23 @@ class App:
             name = str(item.get(key) or "").strip()[:60]
             if not name:
                 raise PlanError("Give it a name.")
-            rows = [x for x in self.store.load(file, default) if x[key] != name]
+            saved = self.store.load(file, default)
+            rows = [x for x in saved if x[key] != name]
             if path.endswith("save"):
+                if kind == "flights":
+                    was = next((x.get("gns") for x in saved if x[key] == name), None)
+                    room = sum(bool(x.get("gns")) for x in rows) < CATALOG_SIZE
+                    item = {"form": item.get("form"), "saved": time.time(), "gns": room if was is None else was}
                 rows.append(item | {key: name})
             elif not rows and kind == "aircraft":
                 raise PlanError("Keep at least one aircraft.")
             if kind == "flights":
                 rows.sort(key=lambda x: x[key].lower())
             self.store.save(file, rows)
-            return with_speeds(rows) if kind == "aircraft" else rows
+            if kind == "flights":
+                self._export_flights()
+                return self.flights()
+            return with_speeds(rows)
         return None
 
 

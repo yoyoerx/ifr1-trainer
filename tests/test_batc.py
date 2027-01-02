@@ -339,6 +339,42 @@ def test_saved_flights_and_aircraft(db, tmp_path):
     assert app.get("/api/aircraft", {})[-1]["vref"] == 70
 
 
+def test_saved_flights_go_to_the_trainers_gns(db, tmp_path):
+    from gns430 import Gns430
+    from planner_plans import FILE_NAME, PlannerPlans
+
+    def sent():
+        return [x["name"] for x in json.loads((tmp_path / "batc" / FILE_NAME).read_text())["plans"]]
+
+    app = App(tmp_path, db=db, grid={})
+    app.post("/api/flights/save", {"name": "Home", "form": _form(route="FIXAA V1 FIXCC")})
+    g = Gns430(db)
+    PlannerPlans(tmp_path / "batc" / FILE_NAME, [g]).poll()
+    assert g.fpl_catalog[0].comment == "HOME"
+    assert [(w.ident, w.kind) for w in g.fpl_catalog[0].waypoints] == [
+        ("KAAA", "apt"), ("FIXAA", "wpt"), ("FIXBB", "wpt"), ("FIXCC", "wpt"), ("KBBB", "apt")]
+
+    rows = app.post("/api/flights/save", {"name": "Typo", "form": _form(route="NOPE")})
+    assert "NOPE" in rows[1]["note"] and sent() == ["Home"]
+    assert not app.post("/api/flights/gns", {"name": "Home", "on": False})[0]["gns"] and sent() == []
+    assert not app.post("/api/flights/save", {"name": "Home", "form": _form()})[0]["gns"]      # the mark outlives a new save
+    app.post("/api/flights/gns", {"name": "Home", "on": True})
+    for i in range(18):
+        rows = app.post("/api/flights/save", {"name": f"X{i:02}", "form": _form()})
+    assert [x["name"] for x in rows if not x["gns"]] == ["X17"]
+    with pytest.raises(PlanError, match="19"):
+        app.post("/api/flights/gns", {"name": "X17", "on": True})
+    app.post("/api/flights/delete", {"name": "Typo"})
+    assert app.post("/api/flights/gns", {"name": "X17", "on": True})[-1]["gns"] and len(sent()) == 19
+
+
+def test_flights_saved_by_an_older_planner_fill_the_gns(db, tmp_path):
+    (tmp_path / "batc").mkdir()
+    (tmp_path / "batc" / "flights.json").write_text(json.dumps([{"name": f"F{i:02}", "form": _form()} for i in range(21)]))
+    app = App(tmp_path, db=db, grid={})
+    assert [x["gns"] for x in app.get("/api/flights", {})] == [True] * 19 + [False] * 2
+
+
 def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypatch):
     app, started = App(tmp_path, db=db, grid={}), []
 

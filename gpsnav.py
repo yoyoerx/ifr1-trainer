@@ -221,6 +221,7 @@ class FlightPlan:
     waypoints: list[PlanWaypoint] = field(default_factory=list)
     active: int = 1             # index of the TO waypoint
     comment: str = ""           # catalog label, e.g. "KBOS/KJFK" (Pilot's Guide sec.5.2)
+    source: str = ""            # the planner's name of a stored plan that came from there (planner_plans.py)
 
     def __len__(self) -> int:
         return len(self.waypoints)
@@ -768,6 +769,7 @@ class Variant:
     terminal_nm: float = 30.0                 # the terminal area: the CDI scale, and no airspace alerts on an approach
     nearest_max: int = 9                      # entries on the NRST pages
     schedule_digits: int = 5                  # a time in the Scheduler: hhhmm, or hhhmmss
+    plan_max: int = 31                        # waypoints in a stored flight plan
     full_menus: bool = False                  # a menu lists what does not apply now too, greyed out
 
     def step_range(self, rng: float, step: int) -> float:
@@ -804,7 +806,7 @@ VARIANT_530 = Variant(
 
 # the same faceplate and keys; the 500W guide has a second setup page, 25 nearest and a terminal area of 31 nm
 VARIANT_530W = replace(VARIANT_530, name="GNS 530W", waas=True, pages=PAGES_500W, aux_items=AUX_ITEMS_500W, terminal_nm=31.0,
-                       nearest_max=25)
+                       nearest_max=25, plan_max=100)
 
 VARIANT_430 = Variant(
     name="GNS 430",
@@ -862,6 +864,7 @@ class GpsNav(GuidePages):
         self._restart_confirm: dict | None = None    # "Restart Approach?" window (PROC reactivating a flown approach): {"vtf": bool}
         self._fpl_menu: FplMenu | None = None    # MNU pop-up: Flight Plan / Catalog page
         self.fpl_catalog: list[FlightPlan | None] = [None] * CATALOG_SIZE  # FPL 01-19
+        self.planner_seen: dict[str, dict] = {}      # what planner_plans.py put in the catalog
         self.cat_sel = 0                             # selected row on the Catalog page
         self.vnav = VnavProfile()                    # the VNAV page's pilot-entered target
         self.vnav_field = 0                          # 0=target 1=altitude 2=angle
@@ -1874,6 +1877,10 @@ class GpsNav(GuidePages):
             return False
         self.fpl_catalog[slot].comment = text.strip().upper()[:16]
         return True
+
+    def catalog_in_use(self) -> bool:
+        """A stored plan's page, a menu or a question is up: not the time to change the catalog from outside."""
+        return self.stored is not None or self._fpl_menu is not None or self._remove_confirm is not None
 
     def catalog_sort(self) -> None:
         """MNU > Sort Catalog: alphabetize stored plans by comment, packing

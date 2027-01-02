@@ -45,6 +45,21 @@ your own; their figures are rough starting points, except that Vy and Vref of th
 stored with the aircraft; the plan itself does not use them. **Saved flights** stores the whole form
 under a name.
 
+### Saved flights in the trainer's GNS
+
+A flight you save in the planner is also a stored flight plan in the trainer. Press `FPL`, turn to
+**Flight Plan Catalog**, pick it by name and choose "Activate Flight Plan?" from the menu. A flight saved while the
+trainer runs appears there within a few seconds.
+
+- The catalog holds 19 plans, as on the real units. **Keep this flight in the trainer's GNS** chooses which ones;
+  a new flight is ticked while there is room. Plans you store on the unit itself take places too, and if it is full it says
+  FLIGHT PLAN CATALOG FULL.
+- The name is cut to the unit's 16 characters. The plan has the whole route, airways, SID and STAR included, as
+  waypoints. Load the approach in the trainer as usual.
+- A 430 or 530 holds 31 waypoints in a plan, a 530W 100. From a longer route the fixes that change its shape least are left out.
+- Editing or deleting a plan on the unit does not change the planner. Save the flight again in the planner to get it back.
+  Deleting it in the planner also takes it off the unit, unless you edited it there.
+
 ### Other buttons
 
 - **Save .fms for X-Plane** writes `BATC_<from><to>.fms` to X-Plane's `Output/FMS plans`.

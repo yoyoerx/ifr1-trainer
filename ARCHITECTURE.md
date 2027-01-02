@@ -83,6 +83,7 @@ driving X-Plane.
 | `user_waypoints.py`, `stored_plans.py`, `facility_search.py` | User waypoints, the stored flight plans and crossfill, and Direct-To by name or city. Pure. |
 | `scheduler.py` | The Scheduler page: timed reminders that go to the unit's messages. Pure. |
 | `unit_memory.py`, `unit_settings.py` | Keep each unit's settings, user waypoints and stored plans in `data/gns-memory.json`; `unit_settings` says which settings. |
+| `planner_plans.py` | Puts the planner's saved flights (`data/batc/trainer-plans.json`, written by `batc/server.py`) in each unit's catalog. Polled by `main`. |
 | `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |
 | `gns530_screen.py`, `gns530_font.py` | The same for the 530 and 530W, 320 x 234. `Screen530` is a `Screen430` with its own page layouts, so map, windows and icons are drawn by the same code. |
 | `gns430_map.py` | Part of both screens: the land under the map, Map Setup, and the TERRAIN page. The land is drawn once a second and kept. |
@@ -271,7 +272,7 @@ lines plus a 2-day, non-exportable, single-name certificate, all removed on exit
 `scripts/batc-undo.cmd`. The planner itself needs no admin rights.
 
 - State lives in `data/batc/` (gitignored): `config.json`, `aircraft.json`,
-  `flights.json`, `active-plan.json` (what the link serves), `active-info.json`,
+  `flights.json`, `trainer-plans.json` (the saved flights as waypoints, for the trainer), `active-plan.json` (what the link serves), `active-info.json`,
   `link-status.json` (link heartbeat + last fetch), `link-log.txt`, `trainer.log`,
   `hosts-backup.txt` (the hosts file before the link first changed it).
 - The API only answers requests whose Host (and Origin, if sent) is the planner itself.

@@ -2172,6 +2172,13 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F135 - Saved flights of the planner in the Flight Plan Catalog
+
+Requested by the user 2027-01-01. The limits are the real ones: 20 flight plans, of which 00 is the active one, so 19 stored, "with up to
+31 waypoints in each" (430 guide sec. 5; the 530 guide says the same). The 430W guide gives 100 waypoints; the 530W is taken to have the
+same, where the trainer had 31 for every unit (`Variant.plan_max`). The units have no such link to a planner: a pilot would key the plans
+in. What happens when both sides change a plan (`planner_plans.py`) is therefore the trainer's own rule.
+
 ---
 
 ## Not applicable to this trainer
