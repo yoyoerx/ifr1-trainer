@@ -107,7 +107,7 @@ is in the airplane. It uses a GNS 430 unless `--unit` says otherwise, and the wi
 screen. The GNS 430 is as small as the real one, so press `Z` or click its screen to show it
 enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
 The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine
-gauges are for looks: the trainer has no engine model. The fuel gauges run. There is no NAV2 or DME indicator.
+gauges follow an estimate, as the trainer has no engine model, and show [failures](failures.md). The fuel gauges run. There is no NAV2 or DME indicator.
 
 The magnetic compass has the errors of a real one, sized by the magnetic dip where you are:
 

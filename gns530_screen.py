@@ -145,9 +145,13 @@ class Screen530(Screen430):
         pygame.draw.rect(s, BLACK, (0, 221, W, 13))
         self._line(0, 221, W, 221)
         gps = getattr(nav, "cdi_source", "GPS") == "GPS"
-        self.text("A", "GPS" if gps else "VLOC", 17 if gps else 13, 223, GREEN if gps else WHITE)
+        if gps and sc.gns.no_fix:
+            pygame.draw.rect(s, YELLOW, (4, 222, 48, 12))
+            self.text("A", "INTEG", 28, 223, BLACK, "c")
+        else:
+            self.text("A", "GPS" if gps else "VLOC", 17 if gps else 13, 223, GREEN if gps else WHITE)
         anns = getattr(nav, "annunciators", ()) or ()
-        self.text("A", "SUSP" if "SUSP" in anns else ("OBS" if "OBS" in anns else ""), 66, 223, GREEN)
+        self.text("A", "SUSP" if "SUSP" in anns else ("OBS" if "OBS" in anns else "INTEG" if sc.gns.no_fix and not gps else ""), 66, 223, GREEN)
         if sc.messages and (sc.show_messages or self.blink):
             self.text("A", "MSG", 119, 223, YELLOW)
         self._line(166, 221, 166, 233)
@@ -383,7 +387,7 @@ class Screen530(Screen430):
         self.scrollbar(309, 30, 207, top, 8, len(rows))
 
     def _satellites(self, sc) -> None:
-        """The trainer has no GPS receiver: a slowly turning made-up constellation, always with a good fix."""
+        """The trainer has no GPS receiver: a slowly turning made-up constellation, with a good fix unless the signals are lost."""
         s, own = self.s, sc.own
         self.box(72, 1, 187, 96)
         pygame.draw.circle(s, GREEN, (130, 48), 43, 1)
@@ -399,12 +403,12 @@ class Screen530(Screen430):
             x, y = round(130 + r * math.sin(a)), round(48 - r * math.cos(a))
             pygame.draw.rect(s, CYAN, (x - 7, y - 4, 14, 9))
             self.label(f"{prn:02d}", x, y - 3, BLACK, "c")
-            h = 44 - r // 2 + prn % 4
+            h = 0 if sc.gns.no_fix else 44 - r // 2 + prn % 4
             pygame.draw.rect(s, CYAN, (78 + 20 * i, 149 - h, 13, h))
             self.label(f"{prn:02d}", 85 + 20 * i, 153, WHITE, "c")
         self.label("STATUS", 197, 5)
         self.box(193, 15, 316, 96)
-        self.text("B", "3D Navigation", 198, 26)
+        self.text("B", "Searching Sky" if sc.gns.no_fix else "3D Navigation", 198, 26)
         self.label("EPE", 218, 54)
         self.value("49", "ft", 279, 51, font="B")
         self._line(215, 66, 284, 66)

@@ -19,7 +19,7 @@ Not affiliated with Octavi, Garmin, or Laminar Research.
   nav or autopilot behavior, and add an entry for each fix.
 - `WORKING.md`: open work, known gaps, recent changes.
 - `README.md`: overview, quick start and the options table. `docs/` holds the user guides: `controls.md`,
-  `panels.md`, `nav-data.md`, `weather.md`, `xplane-and-tablet.md`, `beyondatc.md`, `ifr1-protocol.md`.
+  `panels.md`, `failures.md`, `nav-data.md`, `weather.md`, `xplane-and-tablet.md`, `beyondatc.md`, `ifr1-protocol.md`.
 
 When you change a feature, update its guide in the same commit: a new option goes in the README table, a key in
 `docs/controls.md`, a module in `ARCHITECTURE.md` §3. Leave out test counts and status notes that go stale.

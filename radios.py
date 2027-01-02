@@ -149,6 +149,14 @@ class NavReceiver:
         does not move with the OBS card - only a VOR's does.)"""
         return self.loc_course_deg if self.loc_course_deg is not None else self.obs_deg
 
+    dead: bool = False              # no power, or the receiver has failed
+    gs_dead: bool = False           # the glideslope receiver alone has
+
+    def set_dead(self, dead: bool, gs_dead: bool = False) -> None:
+        if (dead, gs_dead) != (self.dead, self.gs_dead):
+            self.dead, self.gs_dead = dead, gs_dead
+            self._resolved_freq = None      # look again
+
     manual_course: bool = False     # True: the HSI card is only what the pilot sets (see `card_deg`)
 
     @property
@@ -182,6 +190,10 @@ class NavReceiver:
         ``track_deg``: the aircraft's true track, which tells the two ends of a
         runway apart when no approach is loaded - see F93.
         """
+        if self.dead:
+            self._station = None
+            self._bind(db, None)
+            return
         f = _round_khz(self.active_mhz)
         moved = (self._resolved_pos is None
                  or great_circle_nm(ac_pos, self._resolved_pos) > _RESOLVE_MOVE_NM)
@@ -337,7 +349,7 @@ class NavReceiver:
                 self.loc_course_deg = norm360(brg)
             if rwy is not None:
                 elev = (apt.elev_ft if apt and apt.elev_ft is not None else 0)
-                self.gs_ref = (rwy.threshold, float(elev), 3.0)
+                self.gs_ref = None if self.gs_dead else (rwy.threshold, float(elev), 3.0)
 
 
 @dataclass

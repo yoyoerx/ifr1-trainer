@@ -66,6 +66,10 @@ DEFAULTS: dict[str, object] = {
     "gdl90_host": "255.255.255.255",
     "gdl90_port": 4000,
     "gdl90_discover": False,    # listen for ForeFlight's discovery broadcast, switch to unicast
+    "failures": "",        # what may fail: ids from failures.py, e.g. "alternator,vacuum"
+    "failure_count": 1,    # how many of them do
+    "failure_window": "5-45",   # minutes of flight in which each starts
+    "failure_alert": "late",    # the trainer names it: now | late (after a minute or so) | never
     "headless": False,
     "flight_log": True,   # record modes, knobs and position in data/logs/flights (see flightlog.py)
     "time_warp": 1,       # simulation speed multiplier: 1/5/10/20 (keys 1-4 while running)

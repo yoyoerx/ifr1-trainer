@@ -107,6 +107,7 @@ one, so you can scroll lists and change fields.
 | `,` / `.` | IAS set-point −5 / +5 kt |
 | `1` `2` `3` `4` | [Time warp](#time-warp): 1x / 5x / 10x / 20x |
 | `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |
+| `/` | Open or close the [switches and checklists](failures.md#switches-and-checklists) |
 | `L` | Next panel (see [panels.md](panels.md)) |
 | `Z` | Enlarge the GNS screen (`n7153w` layout) |
 | `H` | NAV1 round CDI ↔ HSI (`steam`) |

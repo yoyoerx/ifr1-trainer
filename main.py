@@ -55,6 +55,9 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
     M             messages
     U             (--dual only) swap which unit the GNS-page keys above
                   drive - FMS1 or FMS2; an annunciator shows "KBD FMS2"
+  Switches and checklists
+    /             open or close the window; in it 1-8 work the switches and
+                  up/down turn the checklists
   Radios / autopilot
     o O           NAV1 OBS -/+              k p   NAV2 OBS -/+
                   (also sets the GPS's OBS course when CDI source=GPS and
@@ -100,6 +103,7 @@ import windsaloft
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
 from radios import RadioStack
 from terrain import GroundGrid, Obstacles, TerrainUnit
+import failures
 import radios as radios_mod
 
 
@@ -144,6 +148,12 @@ class Config:
         self.dual = bool(c.get("dual", False))
         self.terrain = bool(c.get("terrain", False))
         self.ap_test = bool(c.get("ap_test", False))
+        self.failures = failures.parse_ids(c.get("failures", ""))
+        self.failure_count = int(c.get("failure_count", 1))
+        self.failure_window = failures.parse_window(c.get("failure_window", "5-45"))
+        self.failure_alert = str(c.get("failure_alert", "late")).lower()
+        if self.failure_alert not in failures.ALERT_MODES:
+            raise ValueError(f"failure_alert must be one of {', '.join(failures.ALERT_MODES)}, not {self.failure_alert!r}")
         self.headless = bool(c["headless"])
         self.flight_log = bool(c.get("flight_log", True))
         self.time_warp = int(c.get("time_warp", 1)) if int(c.get("time_warp", 1)) in TIME_WARP_LEVELS else 1
@@ -246,6 +256,14 @@ def parse_args(argv=None) -> Config:
                         "implies --gdl90")
     p.add_argument("--no-flight-log", dest="flight_log", action="store_false", default=S,
                    help="do not record this flight in data/logs/flights")
+    p.add_argument("--failures", default=S, metavar="ID,ID",
+                   help="what may fail in flight: " + ", ".join(failures.IDS) + " (default: nothing)")
+    p.add_argument("--failure-count", dest="failure_count", type=int, default=S, metavar="N",
+                   help="how many of --failures happen, picked at random (default: 1)")
+    p.add_argument("--failure-window", dest="failure_window", default=S, metavar="MIN-MAX",
+                   help="minutes of flight between which each one starts, at random (default: 5-45)")
+    p.add_argument("--failure-alert", dest="failure_alert", choices=failures.ALERT_MODES, default=S,
+                   help="when the trainer names the failure: at once, late (default: once you have had time to notice), or never")
     p.add_argument("--headless", action="store_true", default=S,
                    help="run a few frames then exit")
     p.add_argument("--time-warp", dest="time_warp", type=int, choices=TIME_WARP_LEVELS,
@@ -383,6 +401,7 @@ def _load_obstacles() -> Obstacles:
 
 
 class World:
+    systems = failures.Systems()         # the switches, and what has failed (failures.py); each World makes its own
     touchdown = ""                       # after LANDED: where and how, for the screen and the flight log
 
     def __init__(self, cfg: Config):
@@ -454,6 +473,7 @@ class World:
         # is first touched, so --tas still means "hold this TAS".
         self.ias_target = round(simmod.ias_from_tas(cfg.tas, cfg.altitude))
         self._ias_managed = False
+        self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert)
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby
             self.radios.nav1.standby_mhz = self.gns.approach_freq
@@ -698,6 +718,7 @@ class World:
             ext = None if self.driving_xplane else self.feed.state
         self.feed_live = ext is not None
         self._update_pressure((ext or self.sim.state).pos, dt)
+        self._step_systems(ext or self.sim.state, dt)
 
         if ext is not None:
             st = ext
@@ -782,6 +803,31 @@ class World:
                           alt_target=self._held_altitude())
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
+    _xpdr_mode = ""                           # what the transponder goes back to when the power does
+
+    def _step_systems(self, st, dt: float) -> None:
+        """Run the airplane's systems, and take away what they no longer feed."""
+        s, r = self.systems, self.radios
+        if not self.paused:
+            s.step(dt, st.ias_kt, self.pressure_alt_ft, r.xpdr.mode != "OFF" or bool(self._xpdr_mode))
+        gns_on = s.powered("gns")
+        r.nav1.set_dead(not gns_on or s.active("nav1"), s.active("glideslope"))
+        r.nav2.set_dead(not gns_on)
+        for unit in (self.gns, self.gns2):
+            if unit is not None:
+                unit.set_no_fix(not gns_on or s.active("gps"), gns_on)
+        if not s.powered("xpdr"):
+            if r.xpdr.mode != "OFF":
+                self._xpdr_mode = r.xpdr.mode
+                r.xpdr.set_mode("OFF")
+        elif self._xpdr_mode:
+            r.xpdr.set_mode(self._xpdr_mode)
+            self._xpdr_mode = ""
+        if self.ap.engaged and not s.powered("ap"):
+            self.ap.disconnect()
+            self.ap.engaged = False
+        self.sim.power = s.power_factor
+
     def _held_altitude(self) -> float | None:
         """The autopilot's held altitude as a true altitude, for the score."""
         held = self.ap.alt_hold_ft if self.ap.engaged else None
@@ -789,7 +835,8 @@ class World:
 
     def _six_pack(self, st, dt: float):
         sp = instr.six_pack(st, self.magvar, self.baro_inhg, self.pressure_inhg)
-        return replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt))
+        return self.systems.indicate(
+            replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt)))
 
     winds_by_hand = False                     # changed in SETTINGS: a new forecast no longer replaces them
     ground = None                             # terrain.GroundGrid, the ground to hit
@@ -944,13 +991,15 @@ class World:
         receivers feed compute_panel so the CDI/HSI shows the NAV1 course; in
         GPS mode they are left out and GPS guidance drives the needle."""
         vloc = getattr(nav, "cdi_source", "GPS") == "VLOC"
-        return instr.compute_panel(
+        panel = instr.compute_panel(
             own_i, nav, phase=_phase_for(nav),
             nav1=_tuned_nav(self.radios.nav1) if vloc else None,
             nav2=_tuned_nav(self.radios.nav2) if vloc else None,
             gps_course_deg=self._gps_pointer(),
             gps_glidepath=self.gns.glidepath(own_i.altitude_ft) if hasattr(self.gns, "glidepath") else None,
         )
+        off = self.systems.dg_offset               # the HSI's gyro
+        return replace(panel, hsi_heading_deg=norm360(panel.hsi_heading_deg + off)) if off else panel
 
     def _gps_pointer(self) -> float | None:
         """The HSI course pointer (magnetic) a GPS-sourced CDI shows, or None when it
@@ -1343,6 +1392,8 @@ def run(cfg: Config) -> int:
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 ui["running"] = False
+            elif renderer.switches_click(e, w.systems):
+                continue
             elif e.type == pygame.KEYDOWN:
                 _on_key(e, w, ui)
             elif e.type == pygame.MOUSEBUTTONDOWN and ui["layout"] == "stack":
@@ -1448,7 +1499,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
+            systems=w.systems, ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 
@@ -1479,6 +1530,8 @@ def run(cfg: Config) -> int:
         w.wx_updater.stop()               # daemon thread; no need to block exit on join
     pygame.quit()
 
+    for line in w.systems.debrief():
+        print(line)
     summary = w.score.summary()
     if summary.scored:
         for line in summary.lines():
@@ -1781,6 +1834,26 @@ def _knob_key(k, g) -> bool:
     return True
 
 
+def _switches_key(k, systems) -> bool:
+    """/ opens the switches and checklists; then the digits work the switches and up/down turn the pages."""
+    import pygame
+    if systems is None:
+        return False
+    if k in (pygame.K_SLASH, pygame.K_KP_DIVIDE) or (systems.window_open and k == pygame.K_ESCAPE):
+        systems.open_window()
+        return True
+    if not systems.window_open:
+        return False
+    n = k - pygame.K_1 if pygame.K_1 <= k <= pygame.K_9 else k - pygame.K_KP1 if pygame.K_KP1 <= k <= pygame.K_KP9 else -1
+    if 0 <= n < len(failures.SWITCHES):
+        systems.press(failures.SWITCHES[n][0])
+    elif k in (pygame.K_UP, pygame.K_DOWN):
+        systems.turn_page(-1 if k == pygame.K_UP else 1)
+    else:
+        return False
+    return True
+
+
 def _tuner_key(e, tuner) -> bool:
     """Q opens the frequency entry, which then takes the digits and the keys that finish it. False = not its key."""
     import pygame
@@ -1821,6 +1894,8 @@ def _on_key(e, w: World, ui: dict) -> None:
     # `handle_event` requires be "some FMS mode"; it does not mean unit 1
     # specifically - `g` is what actually selects the unit (see
     # gpsnav.GpsNav.handle_event, which only checks FMS-vs-not).
+    if not w.radios.keys.open and _switches_key(k, getattr(w, "systems", None)):
+        return
     if _tuner_key(e, w.radios.keys):
         return
     if k == pygame.K_u and w.gns2 is not None:

@@ -12,7 +12,7 @@ run under ``SDL_VIDEODRIVER=dummy``.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pygame
@@ -198,6 +198,7 @@ class Scene:
     t: float = 0.0                   # elapsed session seconds
     ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
+    systems: object = None           # failures.Systems: power, switches, what has failed
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
     touchdown: str = ""              # where and how it landed, see World._touchdown
 
@@ -286,8 +287,30 @@ class Renderer:
             self._gns_unit(sc)
             self._map(sc)
             self._hsi(sc)
+        self._switch_hits = {}
+        if sc.systems is not None and sc.systems.window_open:
+            import switches_window
+            self._switch_hits = switches_window.draw(self.surf, sc, self._switch_fonts())
         if sc.ground_status:
             self._ground_status_banner(sc)
+
+    _switch_hits: dict = {}
+    _switch_font_pair = None
+
+    def _switch_fonts(self):
+        if self._switch_font_pair is None:
+            self._switch_font_pair = (_load_font("B612-Bold.ttf", 13, sysfallback="arial", bold=True),
+                                      _load_font("B612-Regular.ttf", 12, sysfallback="arial"))
+        return self._switch_font_pair
+
+    def switches_click(self, e, systems) -> bool:
+        """A mouse event for the switches window, which lies over every panel; True if it was in it."""
+        if not self._switch_hits or not systems.window_open or e.type not in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            return False
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            import switches_window
+            return switches_window.click(e.pos, systems, self._switch_hits)
+        return e.type == pygame.MOUSEBUTTONDOWN and self._switch_hits["window"].collidepoint(e.pos)
 
     def _ground_status_banner(self, sc: Scene) -> None:
         """LANDED / CRASHED, over everything else - the sim is frozen the
@@ -863,12 +886,20 @@ class Renderer:
             anns.insert(0, "MSG")
         if sc.layout == "n7153w" and sc.photo is not None and not sc.photo.fuel.running:
             anns.insert(0, "FUEL TANK EMPTY" if sc.photo.fuel.empty else "ENGINE RESTARTING")
+        s = sc.systems
+        if s is not None:
+            if not s.engine_ok:
+                anns.insert(0, "ENGINE STOPPED")
+            if sc.layout != "n7153w" and not s.alternator_on:      # these panels have no ammeter to read
+                anns.insert(0, "LOW VOLTS")
+            if s.banner:
+                anns.insert(0, s.banner)
         if getattr(sc, "shift_hint", ""):
             anns.insert(0, sc.shift_hint)
         if getattr(sc, "time_warp", 1) > 1:      # hard to miss - flying faster than real time
             anns.insert(0, f"WARP {sc.time_warp}x")
         for a in anns:
-            col = (AMBER if "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
+            col = (AMBER if a.startswith(("FAILED", "LOW", "INTEG")) or "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14
@@ -986,6 +1017,11 @@ class Renderer:
             else:
                 from gns530_screen import Screen530 as Screen
             self._screens[short] = Screen()
+        if sc.systems is not None and not sc.systems.powered("gns"):
+            pygame.draw.rect(self.surf, (4, 5, 6), dst)
+            return
+        if getattr(sc.gns, "no_fix", False) and sc.gns._pos is not None:
+            sc = replace(sc, own=replace(sc.own, pos=sc.gns._pos, gs_kt=0.0))      # the unit knows only where it last was
         img = self._screens[short].draw(sc)
         w, h = img.get_size()
         if not 0.9 < dst.w * h / (dst.h * w) < 1.1:          # another shape of box: keep the screen's own

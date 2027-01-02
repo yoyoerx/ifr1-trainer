@@ -338,6 +338,10 @@ class TerrainUnit:
             return "TERRAIN", "caution" if self.alert.caution else "advisory"
         return "", ""
 
+    def lose_position(self) -> None:
+        """No GPS position: TER N/A, and no alerts."""
+        self._available, self.alert, self.popup = False, None, False
+
     def step_range(self, step: int) -> None:
         i = min(range(len(RANGES_NM)), key=lambda k: abs(RANGES_NM[k] - self.range_nm))
         self.range_nm = RANGES_NM[max(0, min(len(RANGES_NM) - 1, i + step))]

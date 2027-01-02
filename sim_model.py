@@ -226,6 +226,7 @@ class SimModel:
 
     # -- integration ---------------------------------------------
     engine_out = False
+    power = 1.0               # what is left of the airspeed flown for, with the engine not giving all of its power
 
     def stop_engine(self) -> None:
         """Slow to the best glide speed in level flight, then glide; commanded altitudes and speeds wait."""
@@ -298,6 +299,8 @@ class SimModel:
         target = tas_from_ias(GLIDE_IAS_KT, self.altitude, self._oat_here()) if self.engine_out else self.target_tas
         if target is None:
             return
+        if not self.engine_out:
+            target *= self.power
         d = _clamp(target - self.tas, -_ACCEL_KT_S * dt, _ACCEL_KT_S * dt)
         self.tas = max(0.0, self.tas + d)
 

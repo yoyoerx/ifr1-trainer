@@ -423,6 +423,15 @@ class PhotoPanel:
             self._fuel = at, *self._strip("fuel", at)
         dst.blit(*self._fuel[1:])
 
+    _engine = None
+
+    def draw_engine(self, dst, oil_psi, amps, oil_temp):
+        """Oil pressure, generator amps and oil temperature, 0..1 on their scales."""
+        at = tuple(round(v, 2) for v in (oil_psi, amps, oil_temp))
+        if self._engine is None or self._engine[0] != at:
+            self._engine = at, *self._strip("oil", at)
+        dst.blit(*self._engine[1:])
+
     # -- faces that never move --------------------------------------------
     def _static(self, name, art_dirs) -> pygame.Surface:
         r = self._r(name)
@@ -916,10 +925,10 @@ class PhotoPanel:
                         pygame.draw.ellipse(s, (255, 138, 40), (x0 + c * pitch, y0 + r * dot, math.ceil(pitch * .96), math.ceil(dot * .96)))
         return pygame.transform.smoothscale(s, size)
 
-    def draw_radios(self, dst, radios, markers, t, *, code=None, function=None):
+    def draw_radios(self, dst, radios, markers, t, *, code=None, function=None, com2_on=True):
         """``code``: a squawk being typed. ``function``: (label, value) for the GTX 330's right side."""
         q = self.rect(SCREENS["com2"])
-        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None else ""
+        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None and com2_on else ""
         if self._com2 is None or self._com2[0] != (line, q.size):
             self._com2 = (line, q.size), self._sl40(line, q.size)
         dst.blit(self._com2[1], q)
@@ -1017,13 +1026,16 @@ class PhotoPanel:
         self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
         if c is not None:
-            self.draw_fuel(dst, c.fuel.gal["l"], c.fuel.gal["r"], c.fuel.press_psi)
+            s = c.w.systems
+            on = s.powered("gauges")                       # the tanks' gauges are electric
+            self.draw_fuel(dst, *(c.fuel.gal[t] if on else 0.0 for t in "lr"), s.fuel_psi(c.fuel.press_psi))
+            self.draw_engine(dst, *c.engine_strip)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)
         if controls is None:
             self.draw_radios(dst, radios, markers, t)
         else:
-            self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
+            self.draw_radios(dst, radios, markers, t, com2_on=controls.w.systems.powered("com2"), code=controls.xpdr_text(),
                              function=controls.xpdr_function(g("pressure_alt_ft")))
             self.draw_breakers(dst, controls.breakers_out)
             controls.draw_lit(dst, self)

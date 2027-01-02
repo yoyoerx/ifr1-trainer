@@ -35,6 +35,7 @@ reuse or renumber them.
 | Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90, F95 |
 | `stack` layout | F29-F32, F35, F37, F72, F95 |
 | Charts, X-Plane data and planner | F97, F105, F106 |
+| Failures, electrical and engine | F109, F112, F120, F140 |
 | Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
@@ -2171,6 +2172,15 @@ on `dual`; the flight plan strip below the units of `dual` is gone.
 Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and ALT, tuning the ILS armed GS. The main loop passed the ILS's
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
+
+### F120 - Failures in flight
+
+Requested by the user 2027-01-01: fail typical things, with their symptoms, alerts and remedies. `failures.Systems` runs in `World.tick`:
+it takes the power from the radios and the units, and `Systems.indicate` changes what the six-pack shows, so the flight model and the
+autopilot keep the truth. docs/failures.md has the list, the sources and the limits. The alternator follows the Cherokee owner's handbook
+(pp. 9-10): the ammeter shows the alternator's load, so zero means no output; check the 5 amp field and 60 amp output breakers; else
+master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430 guide: INTEG (sec. 1), no airplane on the map (sec. 3.3),
+"Poor GPS coverage" (sec. 13). Guesses: N7153W has one master switch, and it has pitot heat and an alternate static source.
 
 ### F140 - N7153W's alternator breakers
 

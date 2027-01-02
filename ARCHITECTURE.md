@@ -100,6 +100,8 @@ driving X-Plane.
 | `scoring.py` | Grades the flying; printed on exit. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
+| `failures.py` | What can fail: the switches, electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |
+| `switches_window.py` | The `/` window: switches, system gauges, checklists, and what a click in it hit. |
 | `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |
 | `photo_panel.py`, `photo_controls.py` | The `n7153w` photo panel, and its mouse controls. |
 
