@@ -30,6 +30,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
       a real unit
 - [ ] Failures: how fast each one develops, and which of the switches N7153W really has
+- [ ] GNS startup: how long each page and the first position take, and what the unit type and software pages look like
 - [ ] The breakout line on a real low-weather METAR
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
 - [ ] Flights saved in the planner, recalled from the trainer's Flight Plan Catalog
@@ -38,9 +39,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 ## Known gaps
 
 **GNS**
-- [ ] SUSP at the missed approach point comes 0.3 nm early; the real unit waits until the point is crossed
 - [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
-- [ ] Several AUX items are greyed out, such as Fuel Planning and Checklists
+- [ ] Several AUX items are greyed out, such as Density Alt / TAS / Winds and RAIM Prediction
 
 **Data**
 - [ ] `faa2xp`: marker beacons and GLS approaches are kept from 2406, and heliport MSAs are not converted
@@ -58,6 +58,10 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F148: a GNS that is switched on again goes through its startup pages, self-test and satellite search, and its active plan
+  is gone. `--gns-startup` begins a flight that way. See `docs/panels.md`.
+- **2027-01-02** — F146, F147: the Fuel Planning and Checklists pages. F145: SUSP comes when the missed approach point is crossed. F149: no
+  TERRAIN alerts without a position.
 - **2027-01-02** — F150: near the landing airport the top bar says in cloud, broken out, approach lights or runway in sight, from the METAR or
   from `--ceiling` and `--visibility`. See `docs/weather.md`.
 - **2027-01-01** — F120: `n7153w` has no alternate static source, so its remedy for a blocked static port is BREAK VSI GLASS.

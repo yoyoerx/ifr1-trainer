@@ -7,9 +7,12 @@ handed over by the caller.
 
 from __future__ import annotations
 
+from checklists import Checklists
 from navmath import great_circle_nm
 from facility_search import FacilitySearch
+from fuel_planning import FuelPlanning
 from scheduler import Scheduler
+from startup import Startup
 from stored_plans import Crossfill, StoredPlans
 from user_waypoints import UserWaypoints
 
@@ -25,7 +28,7 @@ ALARMS: tuple[tuple, ...] = (
 ALARM_BUFFER_FT = 200
 
 
-class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch, Scheduler):
+class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch, Scheduler, FuelPlanning, Checklists, Startup):
     """Mixed into `guide_pages.GuidePages`."""
 
     def _extras_init(self) -> None:
@@ -34,6 +37,9 @@ class GuideExtras(UserWaypoints, StoredPlans, Crossfill, FacilitySearch, Schedul
         self._xfill_init()
         self._search_init()
         self._sched_init()
+        self._fuel_init()
+        self._check_init()
+        self._startup_init()
         self.alarm_on = {a[0]: a[4] for a in ALARMS}
         self.alarm_buffer_ft = ALARM_BUFFER_FT
         self.own_alt_ft: float | None = None     # set by the caller; None = alerts go by position alone

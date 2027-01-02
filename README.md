@@ -77,6 +77,7 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--unit 530\|430\|530w` | 530 | [GPS unit](docs/panels.md#gps-units) |
 | `--dual` | off | Add a second unit |
 | `--terrain` | off | The GPS units have the [TERRAIN option](docs/panels.md#terrain): its page and alerts |
+| `--gns-startup` | off | The GPS units begin with their [startup pages](docs/panels.md#switching-on) |
 | `--layout NAME` | gps | [Panel](docs/panels.md): `gps`, `steam`, `stack`, `dual` or `n7153w` |
 | `--ap-course manual\|auto` | manual | [What the course pointer shows](docs/controls.md#the-course-knob---ap-course) |
 | `--ap-test` | off | The autopilot runs its [power-up test](docs/controls.md#modifier-knob-and-disconnect) when switched on |

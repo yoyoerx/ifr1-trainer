@@ -1038,7 +1038,7 @@ class Renderer:
             else:
                 from gns530_screen import Screen530 as Screen
             self._screens[short] = Screen()
-        if sc.systems is not None and not sc.systems.powered("gns2" if sc.second_unit else "gns"):
+        if not getattr(sc.gns, "power_on", True) or sc.systems is not None and not sc.systems.powered("gns2" if sc.second_unit else "gns"):
             pygame.draw.rect(self.surf, (4, 5, 6), dst)
             return
         if getattr(sc.gns, "no_fix", False) and sc.gns._pos is not None:

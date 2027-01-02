@@ -120,9 +120,9 @@ def range_text(nm: float) -> str:
 
 # AUX pages are lists of further pages (sec. 10); False = the trainer has no data for it, shown greyed out
 AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
-    "Flight Planning": (("Fuel Planning", False), ("Trip Planning", True),
+    "Flight Planning": (("Fuel Planning", True), ("Trip Planning", True),
                         ("Density Alt / TAS / Winds", False), ("Crossfill", False), ("Scheduler", True)),
-    "Utility": (("Checklists", False), ("Flight Timers", True), ("Trip Statistics", False),
+    "Utility": (("Checklists", True), ("Flight Timers", True), ("Trip Statistics", False),
                 ("RAIM Prediction", False), ("Sunrise / Sunset", False), ("Software Versions", False),
                 ("Database Versions", True)),
     "Setup 1": (("Airspace Alarms", True), ("CDI / Alarms", True), ("Units / Mag Var", True),
@@ -130,9 +130,9 @@ AUX_ITEMS: dict[str, tuple[tuple[str, bool], ...]] = {
     "Setup 2": (("Display", False), ("Nearest Airport Criteria", False), ("COM Configuration", False)),
 }
 AUX_ITEMS_500: dict[str, tuple[tuple[str, bool], ...]] = {
-    "Flight Planning": (("Fuel Planning", False), ("Trip Planning", True), ("Density Alt / TAS / Winds", False),
+    "Flight Planning": (("Fuel Planning", True), ("Trip Planning", True), ("Density Alt / TAS / Winds", False),
                         ("Scheduler", True), ("Crossfill", False)),
-    "Utility": (("Checklists", False), ("Flight Timers", True), ("Trip Statistics", False),
+    "Utility": (("Checklists", True), ("Flight Timers", True), ("Trip Statistics", False),
                 ("RAIM Prediction", False), ("Software Versions", False), ("Database Versions", True)),
     "Setup": (("CDI / Alarms", True), ("Units / Position", True), ("Date / Time", False), ("Display Backlight", False),
               ("Nearest Airport Criteria", False), ("Data Field Configuration", False), ("COM Configuration", False)),
@@ -182,6 +182,8 @@ class GuidePages(GuideExtras):
 
     def turn_range(self, rng: float, step: int) -> float:
         """RNG pressed: the new map range. The TERRAIN page has a range of its own."""
+        if not self.awake:
+            return rng
         if self.terrain is not None and self.cursor.page_name == "TERRAIN":
             self.terrain.step_range(step)
             return rng
@@ -205,6 +207,9 @@ class GuidePages(GuideExtras):
     # -- TERRAIN (sec. 3.5 and 11): only on a unit that has it, see terrain.py ----
     def update_terrain(self, alt_ft: float, vs_fpm: float, dt: float | None = None) -> None:
         if self.terrain is None or self._pos is None:
+            return
+        if not self.navigating:                  # off, starting, or no position: no alerts from the last one
+            self.terrain.lose_position()
             return
         near = self._terrain_runway()
         nav = self._nav
@@ -404,10 +409,17 @@ class GuidePages(GuideExtras):
                             [i for i, no in ((1, self.user_page["name"] not in self.user_wpts), (2, self.partner is None)) if no])
         elif page in WPT_PROC_KIND:
             self._open_menu(["Load into Active FPL?"])
+        elif self.aux_open == "Fuel Planning":
+            self._fuel_menu()
+        elif self.aux_open == "Checklists":
+            self._check_menu()
 
     def _guide_menu_apply(self, menu) -> None:
         choice, page = menu.current, self.cursor.page_name
         if menu.sel in menu.disabled or not choice:
+            return
+        if self.aux_open and page in self.variant.aux_items:
+            (self._fuel_menu_apply if self.aux_open == "Fuel Planning" else self._check_menu_apply)(choice)
             return
         if page == "Flight Plan Catalog":
             self.close_stored()
@@ -732,6 +744,17 @@ class GuidePages(GuideExtras):
         self._stop_pan()
         self._open_wpt_page(page, ent)
 
+    def open_aux(self, name: str) -> None:
+        """An item of the AUX list, from its beginning."""
+        self.aux_open, self.aux_row, self.aux_list, self.aux_digits = name, 0, None, None
+        self.xfill, self._xfill_return = self._blank_xfill(), None
+        if name == "Scheduler":
+            self.open_scheduler()
+        elif name == "Fuel Planning":
+            self._fuel_start()
+        elif name == "Checklists":
+            self._check_start()
+
     def _aux_event(self, page: str, pressed: tuple, outer: int, inner: int) -> bool:
         items = self.aux_items(page)
         if self.aux_open:
@@ -741,6 +764,10 @@ class GuidePages(GuideExtras):
                 self._xfill_event(pressed, outer, inner)
             elif self.aux_open == "Scheduler":
                 self._sched_event(pressed, outer, inner)
+            elif self.aux_open == "Fuel Planning":
+                self._fuel_event(pressed, outer, inner)
+            elif self.aux_open == "Checklists":
+                self._checklists_event(pressed, outer, inner)
             elif self.aux_open == "SBAS Selection":
                 self._sbas_event(pressed, outer, inner)
             elif set(pressed) & {"CLR", "ENT", "KNOB"}:
@@ -753,10 +780,7 @@ class GuidePages(GuideExtras):
         if "ENT" in pressed:
             name, there = items[min(self.aux_sel, len(items) - 1)]
             if there:
-                self.aux_open, self.aux_row, self.aux_list, self.aux_digits = name, 0, None, None
-                self.xfill, self._xfill_return = self._blank_xfill(), None
-                if name == "Scheduler":
-                    self.open_scheduler()
+                self.open_aux(name)
             return True
         if "CLR" in pressed:
             self.cursor.toggle_cursor()
@@ -779,6 +803,8 @@ class GuidePages(GuideExtras):
 
     def page_key(self, key: str) -> None:
         """FPL, PROC or VNAV: a page key closes whatever window is up; pressed on its own page, it goes back."""
+        if not self.awake:
+            return
         was_proc = self._proc_dialog is not None
         self._close_windows()
         if key == "FPL":
@@ -791,6 +817,8 @@ class GuidePages(GuideExtras):
 
     def hold_clr(self) -> None:
         """CLR held down: the Default NAV page, from anywhere."""
+        if not self.awake:
+            return
         self._close_windows()
         self._guide_page_changed()
         self.cursor.go_to_default_nav()

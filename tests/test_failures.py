@@ -323,8 +323,11 @@ def test_a_dead_battery_takes_radios_gps_autopilot_and_transponder(rig):  # noqa
     f = w.tick(.1)
     assert not f.nav.valid and not f.nav1.valid and w.radios.xpdr.mode == "OFF" and not w.ap.engaged
     w.systems.press("master")
-    f = w.tick(.1)
-    assert f.nav.valid and f.nav1.ident == "OMN" and w.radios.xpdr.mode == "ALT"
+    w.tick(.1)
+    assert w.radios.xpdr.mode == "ALT" and w.gns.start_page       # the GNS begins with its startup pages (F148)
+    w.gns._started()
+    w.tick(.1)
+    assert w.tick(.1).nav1.ident == "OMN"
 
 
 def test_nav1_fails_alone(rig):  # noqa: F811

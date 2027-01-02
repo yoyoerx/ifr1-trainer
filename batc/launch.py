@@ -57,6 +57,7 @@ OPTIONS: tuple[Option, ...] = (
            (("", "Standard for the panel"), ("530", "GNS 530"), ("430", "GNS 430"), ("530w", "GNS 530W (WAAS, LPV)"))),
     Option("dual", "Panel and GPS", "Second GPS unit", hint="A 430 beside a 530, or a 530 beside a 430."),
     Option("terrain", "Panel and GPS", "TERRAIN page and alerts"),
+    Option("gns_startup", "Panel and GPS", "GPS units start up first", hint="They begin with their startup pages, as just switched on."),
     Option("no_device", "Controls", "No IFR-1 (keyboard and mouse)", off="--device"),
     Option("manual", "Controls", "Steer by hand from the start", hint="Otherwise the aircraft follows the GPS until you take over."),
     Option("ap_test", "Controls", "Autopilot power-up test"),

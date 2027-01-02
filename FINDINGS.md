@@ -2245,6 +2245,37 @@ control yoke hides them in the photo, so the fuses were the image model's invent
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
 
+### F145 - SUSP at the missed approach point came early
+
+Reported 2027-01-01. Every fix counts as reached 0.3 nm before it, so SUSP came that far short of the missed approach point, on a GPS approach
+before the runway was under the airplane. "SUSP" belongs to crossing it (430 guide sec. 6). Now a missed approach point is reached when it
+is abeam, however far to the side; the needle and the distance hold up to it, and from there the flag shows FROM. Holds and legs
+that end by hand still count 0.3 nm early.
+
+### F146 - Fuel Planning
+
+430 guide p. 10-4, Figures 10-7 to 10-13; 530 guide the same, with Change Fields? only for installations with a Shadin fuel computer, so it is
+greyed there. The units have no fuel sensors here: the pilot enters fuel on board and flow, and the flow is taken off as time goes by, as in
+the guide's figures (1200, then 1199 gallons). REQ = distance / (GS / flow); the figures' own numbers give the same. "Cum" is the whole plan.
+Guesses: GS follows the speed now until one is entered, and CLR on it goes back to that.
+
+### F147 - Checklists
+
+430 guide p. 10-14: nine lists, 30 items of 16 characters. The guide does not say what becomes of the ticks; here they last until the list is
+closed. Nor how to take out one item: Edit Item?, blank it, ENT.
+
+### F148 - Startup sequence
+
+430 guide p. 1-5 to 1-8. `startup.Startup` and `GpsNav.set_power`. Off erases the active plan and Direct-To; stored plans and settings stay.
+The seconds are guesses, as the guide gives none: unit type 5, software 3, position 45 from switching on (the guide: "1 to 2
+minutes"). During the self-test the needle, bearing, distance and glideslope show the guide's test values, which `main._guidance` keeps from the
+autopilot, GPS-follow and the score. A flight still begins with the units running, as it begins in the air; `--gns-startup` starts them
+up first, and keeps the plan, which the real unit would not. The maker's name page is not copied: the trainer shows the unit's name and that it is a simulation.
+
+### F149 - TERRAIN alerts without a position
+
+With the GPS lost the unit went on giving terrain alerts from where it last was. Without a position it now shows `TER N/A` and no alert.
+
 ### F150 - Breaking out at minimums
 
 Requested by the user 2027-01-01: a status line, from the airport's METAR or local conditions, that says when the airplane has broken out or
@@ -2258,6 +2289,5 @@ lengths are the AIM's (2-1-1), by the type in NASR's `APT_RWY_END.csv`.
 ## Not applicable to this trainer
 
 TIS / GTS traffic, weather data link, FDE/RAIM pages,
-Satellite Status page, checklists, fuel planning sensors, the instrument-panel
-self-test page. These are out of scope per
+real satellites, fuel sensors. These are out of scope per
 `ARCHITECTURE.md` §1 (procedures trainer, not a systems simulator).

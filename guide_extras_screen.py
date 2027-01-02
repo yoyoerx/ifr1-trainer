@@ -339,6 +339,12 @@ class ExtraPages:
     def _user_window(self, g, rc: dict) -> bool:
         """The confirmation windows of the user waypoints; False = it is another one's."""
         kind, no = rc["kind"], bool(rc.get("no"))
+        if kind == "checklist":
+            self.question("DELETE CHECKLIST", ["Delete checklist", g.checklists[rc["row"]][0]], no)
+            return True
+        if kind == "checklists":
+            self.question("DELETE CHECKLISTS", ["Delete all checklists?"], no)
+            return True
         if kind == "user":
             self.question("DELETE WAYPOINT", [rc["row"], "used in a flight plan" if g.user_in_plan(rc["row"]) else "not currently used"], no)
         elif kind == "user_rename":

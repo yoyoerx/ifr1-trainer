@@ -71,7 +71,7 @@ off darkens all radios for as long as it is off.
 
 Each radio has its own switch, and what is off draws nothing, so the ammeter drops and the battery lasts longer: GNS 3.5 amps,
 transponder 1.5, COM2 0.6, audio panel 0.5, autopilot 1.5, pitot heat 9, lights 9, boost pump 2. A GNS that is off takes its COM and NAV
-receivers with it. With the audio panel off you hear COM1 only, as its fail-safe wiring does, and no idents.
+receivers with it, and starts up from the beginning when it is back, [without its flight plan](panels.md#switching-on). With the audio panel off you hear COM1 only, as its fail-safe wiring does, and no idents.
 
 On `n7153w` the units' own controls do the same: turn the GNS's or the SL 40's volume knob down past zero, press the transponder's OFF,
 SBY, ON or ALT key, or click the audio panel's PILOT knob. The TXP and GPS/COM breakers pop out on the panel; click to reset.

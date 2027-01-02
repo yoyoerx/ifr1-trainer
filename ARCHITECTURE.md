@@ -82,6 +82,9 @@ driving X-Plane.
 | `guide_extras.py`, `guide_extras_screen.py` | Mixed into `GpsNav` and `Screen430`: airspace alarms, user waypoint pages, crossfill and the 530W's own pages, and how they are drawn. |
 | `user_waypoints.py`, `stored_plans.py`, `facility_search.py` | User waypoints, the stored flight plans and crossfill, and Direct-To by name or city. Pure. |
 | `scheduler.py` | The Scheduler page: timed reminders that go to the unit's messages. Pure. |
+| `fuel_planning.py`, `checklists.py` | The Fuel Planning and Checklists pages. Pure. |
+| `startup.py` | `GpsNav.set_power`, the startup pages and the search for a position; `navigating` says whether the unit gives guidance. Pure. |
+| `startup_screen.py` | How those three are drawn on both screens. |
 | `unit_memory.py`, `unit_settings.py` | Keep each unit's settings, user waypoints and stored plans in `data/gns-memory.json`; `unit_settings` says which settings. |
 | `planner_plans.py` | Puts the planner's saved flights (`data/batc/trainer-plans.json`, written by `batc/server.py`) in each unit's catalog. Polled by `main`. |
 | `gns430_screen.py`, `gns430_font.py` | The 430's screen at its real 240 x 128 pixels, and its letters. Drawn small, then enlarged. |

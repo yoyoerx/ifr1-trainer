@@ -54,7 +54,7 @@ For weather and approach plates, use the tabs of the `stack` panel: the real uni
 [controls guide](controls.md#the-pages-and-windows). These parts of the real units are not simulated:
 
 - Traffic and weather overlays
-- The AUX items and menu options shown in grey, such as Fuel Planning and Checklists
+- The AUX items and menu options shown in grey, such as RAIM Prediction
 - Real satellites: the Satellite Status page shows made-up ones
 
 Private airfields are left off the map and the nearest list.
@@ -63,6 +63,20 @@ The map shows lakes, rivers, coasts, borders, roads, railroads and towns, as the
 the page menu sets how far out each kind shows, and CLR removes them in steps. Below 10 nm the map says "overzoom", because the
 land is then drawn larger than its accuracy, and below 1 nm "no map". The land covers the United States in detail and Canada and
 Mexico roughly. It comes with the trainer: nothing to download.
+
+### Switching on
+
+A flight begins with the units running. Switch one off and on (see [power switches](failures.md#power-switches)), or start with
+`--gns-startup`, and it comes up as the real one does:
+
+1. The unit type, then the software version, for a few seconds.
+2. Database Versions, in yellow if out of date. Press ENT.
+3. Instrument Panel Self-Test. Compare the CDI, the HSI and the glideslope with the list: half left, half up, TO, no flags. Here you can enter
+   fuel capacity, fuel on board and fuel flow, set full fuel, or go to the checklists. ENT on OK? goes on.
+4. Satellite Status until the position is found, about 45 seconds after switching on, then the Map page.
+
+**Switching off erases the active flight plan**, as in the airplane. Stored plans, settings, fuel figures and checklists stay. `--gns-startup` keeps the plan
+you started with. Until the unit is up it gives no guidance: the airplane holds its heading.
 
 ### TERRAIN
 

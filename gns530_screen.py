@@ -408,12 +408,13 @@ class Screen530(Screen430):
             self.label(f"{prn:02d}", 85 + 20 * i, 153, WHITE, "c")
         self.label("STATUS", 197, 5)
         self.box(193, 15, 316, 96)
-        self.text("B", "Searching Sky" if sc.gns.no_fix else "3D Navigation", 198, 26)
+        self.text("B", ("Acquiring Sat" if sc.gns.acquiring else "Searching Sky") if sc.gns.no_fix else "3D Navigation", 198, 26)
         self.label("EPE", 218, 54)
-        self.value("49", "ft", 279, 51, font="B")
+        lost = sc.gns.no_fix
+        self.value("__" if lost else "49", "ft", 279, 51, font="B")
         self._line(215, 66, 284, 66)
         self.label("DOP", 218, 75)
-        self.text("B", "1.1", 277, 72, GREEN, "r")
+        self.text("B", "_._" if lost else "1.1", 277, 72, GREEN, "r")
         for t_, x in (("POSITION", 72), ("TIME", 181), ("ALT", 261)):
             self.label(t_, x, 167)
         self.box(68, 177, 318, 212)

@@ -58,6 +58,7 @@ DEFAULTS: dict[str, object] = {
     "dual": False,         # run a second GNS unit (the other of 530/430) as FMS2
     "ap_test": False,      # the autopilot runs its power-up test when switched on
     "terrain": False,      # the GPS units have the TERRAIN option installed (terrain.py)
+    "gns_startup": False,  # the GPS units begin with their startup pages (startup.py), not already running
     "no_device": False,
     "manual": False,
     "ap_course": "manual",  # the HSI pointer on GPS/ILS: as you set it ("manual") or slaved ("auto"); display only

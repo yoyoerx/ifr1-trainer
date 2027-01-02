@@ -20,6 +20,7 @@ from gns430_font import FONTS
 from gpsnav import airport_frequencies
 from gns430_map import MapPages
 from guide_extras_screen import ExtraPages
+from startup_screen import StartupPages
 from guide_pages import FIELD_TYPES, NO_LAND_NM, OVERZOOM_NM, WPT_PROC_KIND, public_use
 from navmath import arc_points, great_circle_nm, initial_bearing, norm360, reciprocal
 
@@ -37,6 +38,8 @@ _UNITS = {
     "kt": ((0, 0, "#../#.#/##./#.#/#.#"), (2, 6, ".#./.#./###/.#./.#./..#")),
     "ft": ((0, 0, ".##/.#./###/.#./.#./.#."), (3, 6, ".#./.#./###/.#./.#./..#")),
     "fm": ((0, 0, "..#/.#./###/.#./.#."), (0, 6, "##.#./#.#.#/#.#.#/#.#.#")),
+    "gl": ((1, -1, ".##/#.#/.##/..#/##."), (2, 5, "#../#../#../###")),
+    "GL": ((0, -1, "###/#../#.#/###"), (4, 4, "#../#../#../#../###")),
     "utc": ((0, 1, "#.#/#.#/###"), (0, 5, "###/.#./.#."), (0, 9, "###/#../###")),
     "gps": ((0, 0, ".##/#../#.#/.##"), (4, 3, "##./#.#/##./#.."), (6, 6, ".##/.#./..#/.#.")),
     "NM": ((0, -1, "##./#.#/#.#/#.#"), (0, 4, "##.#./#.#.#/#.#.#/#.#.#")),          # after 7 px digits
@@ -110,7 +113,7 @@ def lat_lon(p) -> tuple[str, str]:
     return part(p.lat, "N", "S", 3), part(p.lon, "E", "W", "03").replace(" ", "")
 
 
-class Screen430(MapPages, ExtraPages):
+class Screen430(MapPages, ExtraPages, StartupPages):
     # what differs in a screen of another size (gns530_screen.py)
     SIZE = (W, H)
     fonts = FONTS                       # by use: S labels, E map text, B page text, C big values
@@ -384,8 +387,8 @@ class Screen430(MapPages, ExtraPages):
         pygame.draw.line(s, CYAN, (0, 119), (W, 119))
         gps = getattr(nav, "cdi_source", "GPS") == "GPS"
         if gps and sc.gns.no_fix:
-            pygame.draw.rect(s, YELLOW, (1, 120, 28, 8))
-            self.label("INTEG", 15, 121, BLACK, "c")
+            pygame.draw.rect(s, YELLOW, (1, 120, 34, 8))
+            self.label("INTEG", 18, 121, BLACK, "c")
         else:
             self.label("GPS" if gps else "VLOC", 9 if gps else 5, 121, GREEN if gps else WHITE)
         anns = getattr(nav, "annunciators", ()) or ()
@@ -440,6 +443,9 @@ class Screen430(MapPages, ExtraPages):
         self.blink = (getattr(sc, "ident_t", 0.0) or 0.0) % 1.0 < 0.72
         s.set_clip(None)
         s.fill(BLUE)
+        if not g.awake:
+            self._startup(sc)
+            return s
         self._radios(sc, sc.second_unit)
         self._annunciators(sc)
         cur = g.cursor
@@ -755,7 +761,7 @@ class Screen430(MapPages, ExtraPages):
             self.label(f"{prn:02d}", bx + 7, 109, GREEN, "c")
         self.label("STATUS", 151, 2)
         self.box(149, 11, 239, 26)
-        self.text("B", "Searching Sky" if sc.gns.no_fix else "3D Navigation", 152, 14)
+        self.text("B", ("Acquiring Sat" if sc.gns.acquiring else "Searching Sky") if sc.gns.no_fix else "3D Navigation", 152, 14)
         for i, (n, v, u) in enumerate((("EPE", "0.02", "nm"), ("DOP", "1.1", ""), ("HUL", "0.07", "nm"))):
             v = "__._" if sc.gns.no_fix else v
             y = 30 + 15 * i
@@ -1668,7 +1674,7 @@ class Screen430(MapPages, ExtraPages):
         g = sc.gns
         if g.aux_open:
             {"Trip Planning": self._trip, "Flight Timers": self._timers, "Database Versions": self._database,
-             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Scheduler": self._scheduler, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
+             "Terrain Database Versions": self._terrain_versions, "CDI / Alarms": self._cdi_alarms, "Crossfill": self._crossfill, "Scheduler": self._scheduler, "Fuel Planning": self._fuel_planning, "Checklists": self._checklists, "Airspace Alarms": self._airspace_alarms, "Units / Mag Var": self._units,
              "Units / Position": self._units, "SBAS Selection": self._sbas}[g.aux_open](sc)
         else:
             self._aux_list(g, page)

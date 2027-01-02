@@ -150,6 +150,7 @@ class Config:
         self.layout = str(c["layout"])
         self.unit = str(c["unit"])
         self.dual = bool(c.get("dual", False))
+        self.gns_startup = bool(c.get("gns_startup", False))
         self.terrain = bool(c.get("terrain", False))
         self.ap_test = bool(c.get("ap_test", False))
         self.failures = failures.parse_ids(c.get("failures", ""))
@@ -238,6 +239,8 @@ def parse_args(argv=None) -> Config:
                    help="the autopilot runs its power-up test (30 s) each time it is switched on, as the real one does")
     p.add_argument("--terrain", action="store_true", default=S,
                    help="the GPS units have the TERRAIN option: its page, colors and alerts (not every unit has it)")
+    p.add_argument("--gns-startup", dest="gns_startup", action="store_true", default=S,
+                   help="the GPS units begin with their startup pages, as just switched on, instead of already running")
     p.add_argument("--no-device", dest="no_device", action="store_true", default=S)
     p.add_argument("--manual", action="store_true", default=S,
                    help="start with GPS-follow off")
@@ -279,7 +282,7 @@ def parse_args(argv=None) -> Config:
                    default=S, help="starting simulation speed multiplier "
                         "(1/5/10/20, keys 1-4 change it while running; default 1)")
     # The opposites, for turning off what the settings file turns on. The planner uses them (batc/launch.py).
-    for key in ("wx_auto_refresh", "dual", "ap_test", "terrain", "manual", "xplane_feed", "xplane_drive",
+    for key in ("wx_auto_refresh", "dual", "ap_test", "terrain", "gns_startup", "manual", "xplane_feed", "xplane_drive",
                 "gdl90", "gdl90_discover"):
         p.add_argument("--no-" + key.replace("_", "-"), dest=key, action="store_false", default=S, help=S)
     p.add_argument("--device", dest="no_device", action="store_false", default=S, help=S)
@@ -512,6 +515,9 @@ class World:
                                         alt_static=cfg.layout != "n7153w", ap=cfg.layout != "n7153w",   # N7153W has neither
                                         gns2=self.gns2 is not None)
         self.lookout = Lookout(cfg.ceiling, cfg.visibility)
+        if getattr(cfg, "gns_startup", False):
+            for unit in filter(None, (self.gns, getattr(self, "gns2", None))):
+                unit.begin_startup()
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby
             self.radios.nav1.standby_mhz = self.gns.approach_freq
@@ -795,7 +801,7 @@ class World:
                                   st.altitude_ft, self.magvar)
             panel = self._panel(own_i, nav)
             sp = self._six_pack(st, dt)
-            self.score.sample(nav, st, panel, nav_head=n1,
+            self.score.sample(_guidance(nav), st, panel, nav_head=n1,
                               alt_target=self._held_altitude())
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
@@ -816,14 +822,14 @@ class World:
 
         # a WAAS unit's LPV / L/VNAV glidepath is what NAV APR couples to while the CDI is on GPS
         gp = self.gns.glidepath(st.altitude_ft) if hasattr(self.gns, "glidepath") else None
-        gp_live = bool(gp is not None and gp.valid and getattr(nav, "cdi_source", "GPS") == "GPS")
+        gp_live = bool(gp is not None and gp.valid and self.gns.navigating and getattr(nav, "cdi_source", "GPS") == "GPS")
         gp_dev = gp.vdev if gp is not None else 0.0
         if self.ap.roll_engaged or self.gps_follow:
             self.hand_turn = None
         if self.ap.roll_engaged:                 # RDY (no roll mode yet) leaves the pilot flying
             # it works in altimeter feet: the selected and the held altitude are what the altimeter reads
             cmd = self.ap.update(
-                nav, replace(st, altitude_ft=st.altitude_ft + self.altimeter_error_ft), self.magvar, dt=dt,
+                _guidance(nav), replace(st, altitude_ft=st.altitude_ft + self.altimeter_error_ft), self.magvar, dt=dt,
                 vloc_course_deg=self.radios.nav1.course_deg,   # the beam on a localizer, the OBS card on a VOR
                 vloc_deflection=n1.deflection, vloc_valid=n1.valid,
                 gs_deflection=gp_dev if gp_live else n1.gs_deflection,
@@ -835,7 +841,7 @@ class World:
             self._apply(self._run_away(cmd))
         elif self.gps_follow:
             self.sim.command(turn_rate=_STD_RATE_DPS)
-            self.sim.follow_leg(nav)
+            self.sim.follow_leg(_guidance(nav))
         elif self.hand_turn is not None:
             self.manual_heading = self.sim.heading           # hold whatever it comes level on
             self.sim.command(turn=self.hand_turn)
@@ -852,7 +858,7 @@ class World:
                               st.altitude_ft, self.magvar)
         panel = self._panel(own_i, nav)
         sp = self._six_pack(st, dt)
-        self.score.sample(nav, st, panel, nav_head=n1,
+        self.score.sample(_guidance(nav), st, panel, nav_head=n1,
                           alt_target=self._held_altitude())
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
@@ -871,13 +877,14 @@ class World:
         if not self.paused:
             s.step(dt, st.ias_kt, self.pressure_alt_ft, st.heading_deg)
         gns_on, gns2_on = s.powered("gns"), s.powered("gns2")
-        r.nav1.set_dead(not gns_on or s.active("nav1"), s.active("glideslope"))
-        r.nav2.set_dead(not gns2_on)
+        r.nav1.set_dead(not (gns_on and g.awake) or s.active("nav1"), s.active("glideslope"))
+        r.nav2.set_dead(not (gns2_on and (self.gns2 is None or self.gns2.awake)))
         r.audio.powered = s.powered("audio")
         raim = s.active("raim")
         for unit, on in ((g, gns_on), (self.gns2, gns2_on)):
             if unit is not None:
-                unit.set_no_fix(not on or s.active("gps") or raim, on, "RAIM position warning" if raim else "Poor GPS coverage")
+                unit.set_power(on)
+                unit.set_no_fix(s.active("gps") or raim, on, "RAIM position warning" if raim else "Poor GPS coverage")
         if s.radio_dead("com1") and gns_on and not self._com_told:
             self._com_told = True
             g.messages.append("COM has failed")
@@ -1129,6 +1136,11 @@ class World:
         # limit of its own (wings level, HDG-less) turns at the standard rate
         kw["turn_rate"] = cmd.turn_rate_dps if cmd.turn_rate_dps is not None else _STD_RATE_DPS
         self.sim.command(**kw)
+
+
+def _guidance(nav):
+    """What may be flown and scored: not the test values that a unit sends while it starts."""
+    return type(nav)(cdi_source=nav.cdi_source) if getattr(nav, "mode", "") == "TEST" else nav
 
 
 def _tuned_nav(rx):

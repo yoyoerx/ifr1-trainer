@@ -1,7 +1,7 @@
 """unit_settings.py - the settings a GNS keeps when it is switched off, as plain data for `unit_memory`'s file.
 
 Kept: the Map Setup window, data fields, map ranges, alarms, CDI scale, crossfill method, the TERRAIN page's
-view and the Scheduler's messages. Not kept, as they belong to one flight: OBS, the plan, VNAV, what CLR took off the map and "Inhibit Terrain?" (a unit
+view, the Scheduler's messages, the fuel figures and the checklists. Not kept, as they belong to one flight: OBS, the plan, VNAV, what CLR took off the map and "Inhibit Terrain?" (a unit
 left quiet by an old flight would be a trap). No I/O; a value that no longer fits is left at its first setting.
 """
 
@@ -20,7 +20,7 @@ def store(g) -> dict:
          "nav_fields": list(g.nav_fields), "nav_range_nm": g.nav_range_nm, "nav_autozoom": g.nav_autozoom,
          "alarm_on": dict(g.alarm_on), "alarm_buffer_ft": g.alarm_buffer_ft, "cdi_scale_nm": g.cdi_alarm_max_nm,
          "xfill_auto": g.xfill_auto, "waas_on": g.waas_on,
-         "schedule": g.schedule_store()}
+         "schedule": g.schedule_store(), "fuel": g.fuel_store(), "checklists": g.checklist_store()}
     if g.terrain is not None:
         d["terrain"] = {"wide": g.terrain.wide, "aviation": g.terrain.aviation}
     return d
@@ -69,6 +69,10 @@ def restore(g, d) -> None:
                 setattr(g.terrain, name, d["terrain"][name])
     if isinstance(d.get("schedule"), dict):
         g.set_schedule_store(d["schedule"])
+    if isinstance(d.get("fuel"), dict):
+        g.set_fuel_store(d["fuel"])
+    if isinstance(d.get("checklists"), dict):
+        g.set_checklist_store(d["checklists"])
 
 
 __all__ = ["store", "restore"]

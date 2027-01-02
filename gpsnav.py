@@ -53,6 +53,7 @@ from navmath import (
     standard_rate_lead_nm,
     turn_anticipation_nm,
 )
+from startup import TEST_BRG, TEST_DIS_NM, TEST_DTK
 from guide_pages import (AUX_ITEMS, AUX_ITEMS_500, AUX_ITEMS_500W, KNOB_GROUPS_400, MAP_FIELDS, MAP_FIELDS_500, MAP_RANGES_NM, MAP_SETUP,
                          MAP_SETUP_500, NAV_FIELDS, NAV_FIELDS_500, NAV_RANGES_NM, PAGES_400, PAGES_500, PAGES_500W,
                          GuidePages, direct_origin, public_use)
@@ -1353,6 +1354,8 @@ class GpsNav(GuidePages):
     def toggle_obs(self) -> None:
         """OBS key: enable OBS (course seeded from the current DTK / track), or
         cancel it and resume automatic sequencing."""
+        if not self.awake:
+            return
         if self.obs_active:
             self.clear_obs()
         else:
@@ -1368,12 +1371,16 @@ class GpsNav(GuidePages):
         """SUSP key. While a hold is actively being flown this arms/disarms an
         exit at the next inbound crossing (the GNS doesn't rip you out mid-turn);
         otherwise it's the plain SUSP/resume toggle used at a MAP or manual leg."""
+        if not self.awake:
+            return
         if self._hold_state is not None:
             self._hold_state["exit_requested"] = not self._hold_state["exit_requested"]
             return
         self.suspended = not self.suspended
 
     def toggle_cdi_source(self) -> None:
+        if not self.awake:
+            return
         self.cdi_source = "VLOC" if self.cdi_source == "GPS" else "GPS"
 
     def _check_steep_turn(self, has_next: bool, change: float, anticip_nm: float, dtg: float,
@@ -1413,7 +1420,7 @@ class GpsNav(GuidePages):
         changes, withdrawn when the pointer is set right (or the guidance stops applying)."""
         want = None
         nav = self._nav
-        if (pointer_mag is not None and self.cdi_source == "GPS" and not self.obs_active
+        if (self.navigating and pointer_mag is not None and self.cdi_source == "GPS" and not self.obs_active
                 and nav is not None and getattr(nav, "valid", False) and nav.dtk is not None):
             dtk_mag = norm360(nav.dtk - magvar)
             if abs(angle_diff(pointer_mag, dtk_mag)) > _COURSE_SELECT_MSG_DEG:
@@ -1438,7 +1445,7 @@ class GpsNav(GuidePages):
     @property
     def window_open(self) -> bool:
         """Whether a window over the page owns the keys (every overlay `handle_event` checks first)."""
-        return any(x is not None for x in (
+        return not self.awake or any(x is not None for x in (
             self._proc_dialog, self._leg_confirm, self._remove_confirm, self._restart_confirm,
             self._dto_dialog, self._airspace_info, self._fpl_menu, self.closest_point)) \
             or (self.terrain is not None and self.terrain.popup)
@@ -1452,6 +1459,9 @@ class GpsNav(GuidePages):
         outer = getattr(ev, "outer", 0)
         inner = getattr(ev, "inner", 0)
 
+        if not self.awake:
+            self._startup_event(pressed, outer, inner)
+            return
         if self.terrain is not None and self.terrain.popup:
             self._terrain_popup_event(pressed)
             return
@@ -2231,6 +2241,8 @@ class GpsNav(GuidePages):
         elif rc["kind"] == "stored_wp":
             if self.stored is not None:
                 self.stored_remove(rc["row"])
+        elif rc["kind"] in ("checklist", "checklists"):
+            self._check_delete(rc["row"])
         elif rc["kind"] == "user":
             self.user_delete(rc["row"])
         elif rc["kind"] == "user_rename":
@@ -2584,17 +2596,21 @@ class GpsNav(GuidePages):
             self._vtf_wait = self.suspended = True
 
     # -- the per-loop update ----------------------------------------
-    no_fix = False            # no position: no satellites received, or no power
-
     def set_no_fix(self, lost: bool, powered: bool = True, message: str = "Poor GPS coverage") -> None:
+        """The satellite signals are lost. Nothing is said while it has no position yet anyway."""
         if lost and powered and not self.no_fix:
             self.messages.append(message)
-        self.no_fix = lost
+        self._lost = lost
 
     def update(self, pos: Point, track_deg: float, gs_kt: float,
                dt: float | None = None) -> NavState:
+        self._step_startup(dt)
+        if not self.awake:
+            self._nav = self._test_signals() if self.start_page == "selftest" else NavState(cdi_source=self.cdi_source)
+            return self._nav
         self._xfill_auto_send()
         self.update_scheduler(dt)
+        self.burn_fuel(dt)
         if self.no_fix:                             # the last position stays; nothing is computed from it
             self._nav = NavState(cdi_source=self.cdi_source, annunciators=("INTEG", *self._annunciators(False)))
             if self.terrain is not None:
@@ -2606,6 +2622,13 @@ class GpsNav(GuidePages):
             self._check_sbas_integrity(pos, gs_kt)
             nav = self._nav = replace(nav, service=self.level_of_service())   # LPV / LNAV / MAPR / ENR ...
         return nav
+
+    def _test_signals(self) -> NavState:
+        """What the instruments are sent during the self-test, to be compared with its page (sec. 1.3)."""
+        var = self._magvar_at(self._pos)
+        return NavState(valid=True, mode="TEST", dtk=norm360(TEST_DTK + var), brg=norm360(TEST_BRG + var), xtk_nm=_CDI_ENROUTE_NM / 2.0,
+                        tke=0.0, dist_nm=TEST_DIS_NM, dtg_nm=TEST_DIS_NM, to_from="TO", cdi_scale_nm=_CDI_ENROUTE_NM,
+                        annunciators=("OBS", "SUSP", "WPT", "MSG"))
 
     # -- Nearest Airspace alerts (all variants, not just WAAS - p.121-122) --
     def _check_airspace_alerts(self, pos: Point, track_deg: float, gs_kt: float) -> None:
@@ -2712,21 +2735,26 @@ class GpsNav(GuidePages):
             # hold's "next leg" is a ~180 deg reversal that would otherwise cut
             # it many miles early). Overrun still sequences once un-suspended
             # (pilot commits to the miss) or after a hold's circuit completes.
-            if dtg <= _FIX_CAPTURE_NM:
-                key = (self.fpl.active, to_wp.ident)
+            key = (self.fpl.active, to_wp.ident)
+            # The missed approach point is reached when it is crossed: the decision is made there, and the course and
+            # the distance must hold up to it. Other fixes count as reached a little early, as elsewhere.
+            at_map = to_wp.is_map and not to_wp.hold
+            if along >= leg_len if at_map else dtg <= _FIX_CAPTURE_NM:
                 if not self.suspended and self._susp_at != key:
                     self._susp_at = key
                     if to_wp.hold:
                         self._start_hold(to_wp, dtk, self._gs)
                     else:
                         self.suspended = True
-            seq_now = not self.suspended and self._should_sequence(along, leg_len, dtg, 0.0, None)
+            seq_now = not self.suspended and (self._susp_at == key or not at_map) and \
+                self._should_sequence(along, leg_len, dtg, 0.0, None)
         else:
             seq_now = not self.suspended and self._should_sequence(along, leg_len, dtg, anticip, nxt)
         if seq_now:
             self._sequence(is_dto)
             return self.update(pos, track_deg, gs_kt, dt)  # recompute on the new leg
 
+        past_map = self.suspended and to_wp is not None and to_wp.is_map and along > leg_len
         ends = not nxt or (to_wp is not None and to_wp.stop_here and not to_wp.hold)
         turning = bool(nxt) and course_change > 5.0
         # "NEXT DTK ..." over the wide alert band; "TURN TO ..." once inside ~1.5x
@@ -2744,7 +2772,7 @@ class GpsNav(GuidePages):
             tke=tke,
             dist_nm=dist,
             dtg_nm=dtg,
-            to_from="FROM" if self._vtf_wait else "TO",
+            to_from="FROM" if self._vtf_wait or past_map else "TO",
             wpt_alert=bool(nxt) and dtg <= alert_dist,
             turn_anticipation=turning and dtg <= alert_dist,
             turn_now=turn_now,
@@ -3092,6 +3120,8 @@ class GpsNav(GuidePages):
         """LPV / L/VNAV vertical guidance for the loaded RNAV approach (WAAS unit only): a glidepath of
         the path point's GPA through its TCH above the landing threshold point, valid from 2 nm before the
         FAF (when the approach annunciation appears) until the missed approach point."""
+        if self.start_page == "selftest":
+            return GlidePath(True, 0.5)
         pos = self._pos
         if not (self.variant.waas and self._approach_active and pos is not None):
             return GlidePath()
