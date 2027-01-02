@@ -2219,7 +2219,7 @@ GNS's switch is its COM volume knob (430W guide: "COM power/volume knob"). Witho
 pilot's headset. NAV2 and COM2 belong to the second GNS with `--dual`, and are radios of their own without it.
 
 The user on 2027-01-02: of the three toggles under N7153W's timers, left and center are avionics and right is pitot heat. The photo shows all
-three off; the panel draws the levers up when on (`photo_panel._lever_up`). Which radios each avionics switch feeds (`_AVIONICS`) is a guess.
+three off; the panel draws the levers up when on (`photo_panel._lever_up`). The user confirmed which radios each avionics switch feeds (`_AVIONICS`).
 
 ### F123 - Eleven more failures
 

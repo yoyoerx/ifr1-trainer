@@ -76,8 +76,8 @@ receivers with it, and starts up from the beginning when it is back, [without it
 
 On `n7153w` the units' own controls do the same: turn the GNS's or the SL 40's volume knob down past zero, press the transponder's OFF,
 SBY, ON or ALT key, or click the audio panel's PILOT knob. Of the three toggles
-under the timers, the left and center ones are avionics switches and the right one is pitot heat; click one to flip it, up is on. That the
-left one feeds the GNS and the audio panel, and the center one COM2 and the transponder, is a guess.
+under the timers, the left and center ones are avionics switches and the right one is pitot heat; click one to flip it, up is on. The
+left one feeds the GNS and the audio panel, and the center one COM2 and the transponder.
 
 The TXP and GPS/COM breakers pop out on the panel; click to reset.
 
