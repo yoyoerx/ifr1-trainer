@@ -2206,6 +2206,11 @@ autopilot keep the truth. docs/failures.md has the list, the sources and the lim
 master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430 guide: INTEG (sec. 1), no airplane on the map (sec. 3.3),
 "Poor GPS coverage" (sec. 13). Guesses: N7153W has one master switch, and it has pitot heat and an alternate static source.
 
+### F121 - The attitude indicator failing alone
+
+Requested by the user 2027-01-01, apart from the vacuum failure: the gyro is either dead (the horizon sticks, then sinks to one side) or
+spinning. The vacuum gauge and the heading indicator stay right, which is how to tell the two failures apart. How it moves is an estimate.
+
 ### F130 - Launching from the planner
 
 Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.

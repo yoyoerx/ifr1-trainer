@@ -35,6 +35,7 @@ as well, and the engine gauges show the failures. The other panels have no ammet
 |---|---|---|---|
 | `alternator` | Ammeter at zero. Later the battery runs down and the GPS, transponder, COM2, turn coordinator and electric gauges quit, in that order | Shed load. Reset a popped breaker once. None popped: master off for 30 s. Still zero: minimum load, land as soon as practical | Field breaker, output breaker, overvoltage relay, a short that pops the breaker again, or the alternator itself |
 | `vacuum` | Attitude and heading indicators drift off, slowly at first. Turn coordinator, compass and pitot-static instruments disagree | Partial panel, no-gyro vectors | Which way they drift |
+| `attitude` | Only the attitude indicator is wrong. Dead: it stops where it is, then sinks to one side over a minute and a half. Or it spins. Vacuum gauge, heading and all else are normal | Partial panel, but with the heading indicator | Dead or spinning, and which way |
 | `pitot` | Airspeed falls to zero, or acts like an altimeter: up in a climb, down in a descent | Pitot heat; fly a known power and attitude | Drain open, or blocked too |
 | `static` | Altimeter stuck, VSI at zero, airspeed low above that altitude and high below it | Alternate static source. Altitude and airspeed then read a little high | |
 | `carb_ice` | RPM drops, airspeed follows, then roughness, and after about 10 minutes the engine stops | Full carburetor heat until it clears. It gets a little worse first | |
@@ -57,7 +58,8 @@ off darkens all radios for as long as it is off.
 - Carburetor ice, power loss, fuel and oil pressure: the emergency sections of the Cherokee 180 handbooks of 1969 and 1972.
 - INTEG, "Poor GPS coverage" and the missing airplane symbol: the GNS 430 Pilot's Guide.
 - The airspeed, altimeter and VSI errors are worked out from the pressures shut in the blocked lines.
-- Estimates: every rate (how fast ice grows, gyros run down and oil is lost), the electrical loads, and the voltage at which each thing quits.
+- How a dead or spinning attitude indicator moves is an estimate. So are all rates (how fast ice grows, gyros run down
+  and oil is lost), the electrical loads, and the voltage at which each thing quits.
 
 **For training only.** In the airplane, its own handbook and checklists count.
 
@@ -73,7 +75,7 @@ off darkens all radios for as long as it is off.
 | Failure | Symptoms | Remedy |
 |---|---|---|
 | Two-way radio failure | No replies, no sidetone | Check volume, squelch, the other COM; squawk 7600; 14 CFR 91.185: route assigned, vectored, expected, filed; the highest of assigned, minimum and expected altitude |
-| Attitude indicator, heading indicator or turn coordinator alone | One instrument disagrees with the others | Cross-check, cover it, partial panel |
+| Heading indicator or turn coordinator alone | One instrument disagrees with the others | Cross-check, cover it, partial panel |
 | Autopilot or trim runaway | Uncommanded pitch or roll, TRIM light | Disconnect, pull its breaker, trim by hand |
 | Airframe ice | Airspeed falls at the same power, ice on the wing | Pitot heat, leave the icing altitude, no steep turns, fast approach |
 | Magneto failure | RPM drop, roughness, no help from carburetor heat | Try L, R and BOTH; land as soon as practical |

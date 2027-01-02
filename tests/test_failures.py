@@ -1,5 +1,6 @@
 """What fails, how it shows and what cures it (failures.py), and the same in the whole trainer."""
 import random
+from dataclasses import replace
 
 import pygame
 import pytest
@@ -108,6 +109,41 @@ def test_the_vacuum_gyros_run_down_slowly_and_the_rest_stays_true():
     late = s.indicate(LEVEL)
     assert s.vacuum_in == 0 and abs(late.bank_deg) > 15 and abs(s.dg_offset) > 20
     assert (late.airspeed_kt, late.altitude_ft, late.turn_rate_dps) == (105, 5000, 1)
+
+
+def test_a_dead_attitude_indicator_sticks_then_sinks_and_only_it_is_wrong():
+    s = systems("attitude", "dead")
+    turning = replace(LEVEL, bank_deg=18.0, pitch_deg=2.0)
+    assert s.indicate(turning).bank_deg == 18
+    run(s, 10)
+    stuck = s.indicate(LEVEL)                                # rolled out, and it has not noticed
+    assert 12 < stuck.bank_deg < 22
+    run(s, 120)
+    assert abs(s.indicate(LEVEL).bank_deg) == 50 and s.indicate(turning).bank_deg == s.indicate(LEVEL).bank_deg
+    assert replace(s.indicate(LEVEL), bank_deg=LEVEL.bank_deg, pitch_deg=LEVEL.pitch_deg) == LEVEL
+    assert s.vacuum_in == 5 and s.dg_offset == 0
+
+
+def test_a_spinning_attitude_indicator_goes_all_the_way_round():
+    s = systems("attitude", "spinning")
+    s.indicate(LEVEL)
+    run(s, 10, dt=.1)
+    banks = []
+    for _ in range(100):
+        run(s, .1, dt=.1)
+        banks.append(s.indicate(LEVEL).bank_deg)
+    steps = [(b - a + 180) % 360 - 180 for a, b in zip(banks, banks[1:])]
+    assert min(banks) < -170 and max(banks) > 170
+    assert all(x > 0 for x in steps) or all(x < 0 for x in steps)
+    assert max(map(abs, steps)) < 20 and s.vacuum_in == 5 and s.dg_offset == 0
+
+
+def test_the_attitude_failure_is_dealt_with_by_its_own_checklist():
+    s = systems("attitude")
+    for fid, done in (("vacuum", False), ("attitude", True)):
+        s.window_open, s.page = True, failures.IDS.index(fid)
+        run(s, 5)
+        assert ("attitude" in s.acted) is done
 
 
 def climbed(ft, ias=105):
@@ -228,6 +264,7 @@ def test_every_checklist_fits_its_window():
     for f in failures.FAILURES:
         assert max(font.size(s)[0] for s in f.steps) <= room, f.id
         assert 34 + 26 + 20 * len(f.steps) <= switches_window.H - 27
+    assert 34 + 21 * len(failures.FAILURES) <= switches_window.H - 8      # the list of them
 
 
 # -- in the whole trainer ---------------------------------------------------------------------------

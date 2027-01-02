@@ -42,6 +42,13 @@ FAILURES = (
         "Bank: turn coordinator. Pitch: altimeter, airspeed, VSI",
         "Heading: magnetic compass, with timed standard-rate turns",
         "Tell ATC, ask for no-gyro vectors or better weather"), 120.0),
+    Failure("attitude", "Attitude indicator failure", "Instruments", "ONLY THE ATTITUDE INDICATOR DISAGREES", (
+        "Wings level? Ask the turn coordinator and the compass",
+        "Vacuum gauge normal and heading good: it is this gyro alone",
+        "Disbelieve it, and cover it up if you can",
+        "Bank: turn coordinator and heading indicator",
+        "Pitch: altimeter, airspeed, VSI. Small, slow corrections",
+        "Tell ATC, ask for better weather or a simple approach"), 90.0),
     Failure("pitot", "Blocked pitot tube (ice)", "Instruments", "AIRSPEED MAKES NO SENSE", (
         "PITOT HEAT on; it takes about a minute",
         "Hold a known power and attitude, do not chase the needle",
@@ -109,6 +116,8 @@ _SHED_AMPS = 9.0                      # a load this small counts as shed
 _VACUUM_IN = 5.0
 _GYRO_RUNDOWN_S = 240.0
 _DG_DRIFT_DPS = 0.8
+_AI_SAG_S = 90.0                      # a seized attitude gyro: stuck at first, then it sinks to one side
+_AI_SPIN_UP_S, _AI_SPIN_DPS = 6.0, 110.0
 # pitot-static
 _P0, _RHO0, _KT_FPS = 2116.2, 0.0023769, 1.68781
 _CABIN_STATIC_FT, _CABIN_STATIC_KT = 50.0, 3.0
@@ -190,6 +199,9 @@ class Systems:
         self.gyro = 1.0                           # rotor speed of the attitude and heading gyros
         self.dg_offset = 0.0
         self._tumble = (self.rng.choice((-1, 1)), self.rng.choice((-1, 1)))
+        self._ai_s = 0.0                          # since the attitude indicator alone failed
+        self._ai_turned = 0.0                     # degrees it has spun
+        self._ai_held: tuple[float, float] | None = None    # bank and pitch it showed when it failed
         # pitot-static
         self._pitot = 0.0                         # blocked, 0..1
         self._ram_held: float | None = None       # total pressure shut in with the drain blocked too
@@ -321,6 +333,8 @@ class Systems:
             if how in ("field", "output", "short"):
                 self.breakers_out.add("amp" if how == "field" else "gen")
             self._relay_open, self._alt_dead = how == "relay", how == "dead"
+        elif fid == "attitude":
+            self.variant[fid] = self.rng.choice(("dead", "spinning"))
         elif fid == "pitot":
             self.variant[fid] = self.rng.choice(("drain open", "drain blocked"))
             self._pitot = 0.01
@@ -353,6 +367,11 @@ class Systems:
             self.charge = max(0.0, self.charge - self.load_amps * dt / 3600.0 / _BATTERY_AH)
 
     def _step_gyros(self, dt: float) -> None:
+        if self.active("attitude"):
+            self._ai_s += dt
+            if self.variant["attitude"] == "spinning":      # never at an even speed
+                rate = min(1.0, self._ai_s / _AI_SPIN_UP_S) * _AI_SPIN_DPS * (1.0 + 0.5 * math.sin(0.7 * self._ai_s))
+                self._ai_turned = (self._ai_turned + self._tumble[0] * rate * dt) % 360.0
         if not self.active("vacuum"):
             return
         self.vacuum_in = _toward(self.vacuum_in, 0.0, _VACUUM_IN * dt / 20.0)
@@ -410,9 +429,22 @@ class Systems:
             new["bank_deg"] = sp.bank_deg * self.gyro + self._tumble[0] * 60.0 * lean
             new["pitch_deg"] = sp.pitch_deg * self.gyro + self._tumble[1] * 20.0 * lean
             new["heading_deg"] = (sp.heading_deg + self.dg_offset) % 360.0
+        if self.active("attitude"):
+            bank, pitch = new.get("bank_deg", sp.bank_deg), new.get("pitch_deg", sp.pitch_deg)
+            if self._ai_held is None:
+                self._ai_held = bank, pitch
+            new["bank_deg"], new["pitch_deg"] = self._ai_shows(*self._ai_held)
         if not self.powered("turn"):
             new["turn_rate_dps"] = 0.0
         return replace(sp, **new) if new else sp
+
+    def _ai_shows(self, bank: float, pitch: float) -> tuple[float, float]:
+        """Bank and pitch on a failed attitude indicator, which no longer knows the airplane's. Arguments: what it last showed."""
+        if self.variant["attitude"] == "spinning":
+            k = min(1.0, self._ai_s / _AI_SPIN_UP_S)
+            return (bank + self._ai_turned + 180.0) % 360.0 - 180.0, pitch * (1.0 - k) + 18.0 * k * math.sin(1.1 * self._ai_s)
+        k = min(1.0, self._ai_s / _AI_SAG_S) ** 2
+        return bank + (self._tumble[0] * 50.0 - bank) * k, pitch + (self._tumble[1] * 12.0 - pitch) * k
 
     # -- afterwards -----------------------------------------------------------
     @property
