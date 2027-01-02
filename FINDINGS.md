@@ -2212,6 +2212,19 @@ switch and pitot heat, but no alternate static source: there the remedy is to br
 Requested by the user 2027-01-01, apart from the vacuum failure: the gyro is either dead (the horizon sticks, then sinks to one side) or
 spinning. The vacuum gauge and the heading indicator stay right, which is how to tell the two failures apart. How it moves is an estimate.
 
+### F122 - A power switch for each radio
+
+Requested by the user 2027-01-02. Every unit now has its own switch and load (`failures.SWITCHES`, `_AMPS`; the amps are estimates). The
+GNS's switch is its COM volume knob (430W guide: "COM power/volume knob"). Without power the audio panel leaves COM1 on the
+pilot's headset. NAV2 and COM2 belong to the second GNS with `--dual`, and are radios of their own without it.
+
+### F123 - Eleven more failures
+
+Requested by the user 2027-01-02: those docs/failures.md listed as not simulated. `heading`, `turn`, `magneto`, `engine`, `airframe_ice`,
+`autopilot`, `com`, `gns`, `transponder`, `raim`, `smoke`. None needs hand-flying, which the user does not want here. What no instrument
+shows is in `Systems.symptoms`, for the top bar. `autopilot` and `raim` wait until there is something to go wrong (`Systems._waits`). Messages from
+the 430 guides: "COM has failed", "RAIM position warning". Lost communications follow 14 CFR 91.185 (FAA-H-8083-15B p. 11-8).
+
 ### F130 - Launching from the planner
 
 Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
@@ -2231,6 +2244,14 @@ Reported by the user 2027-01-01: the two fuses left of the cigar lighter are rea
 control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
+
+### F150 - Breaking out at minimums
+
+Requested by the user 2027-01-01: a status line, from the airport's METAR or local conditions, that says when the airplane has broken out or
+has the runway in sight. `breakout.Lookout` compares the true altitude with the ceiling (above the station that reports it) and the distance
+to the runway with the visibility. At 200 ft on a 3 degree glidepath the threshold is about 0.5 nm away, 0.55 statute miles, so with the usual
+1/2 mile only the approach lights show there. They therefore have a state of their own (14 CFR 91.175(c)(3) lists them first). Their
+lengths are the AIM's (2-1-1), by the type in NASR's `APT_RWY_END.csv`.
 
 ### F156 - A grade for each approach
 

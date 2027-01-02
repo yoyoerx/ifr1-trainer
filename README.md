@@ -84,6 +84,7 @@ It is on the LANDED screen, in the text log of the flight (`data/logs/flights/`,
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |
 | `--no-device` | off | Do not look for an IFR-1 |
 | `--fuel-burn GPH` | 10 | [Fuel burn](docs/panels.md) in cruise on the `n7153w` panel, gal/hr |
+| `--ceiling FT`, `--visibility SM` | the METAR | Weather at the landing airport, for the [breakout line](docs/weather.md#breaking-out); a range such as `200-600` keeps you guessing |
 | `--failures "ID,ID"` | none | What may [fail in flight](docs/failures.md), e.g. `"alternator,vacuum"` |
 | `--failure-count N`, `--failure-window MIN-MAX`, `--failure-alert now\|late\|never` | 1, 5-45, late | How many fail, when, and whether the trainer names them |
 | `--wind DIR/SPD` | calm | One wind for all altitudes |

@@ -101,6 +101,7 @@ import instruments as instr
 import performance
 import sim_model as simmod
 import windsaloft
+from breakout import Lookout, Sky, parse_range
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
 from radios import RadioStack
 from terrain import GroundGrid, Obstacles, TerrainUnit
@@ -137,6 +138,8 @@ class Config:
         self.wx_metar_minutes = float(c.get("wx_metar_minutes", 20.0))
         self.wx_taf_minutes = float(c.get("wx_taf_minutes", 60.0))
         self.wx_winds_aloft_minutes = float(c.get("wx_winds_aloft_minutes", 60.0))
+        self.ceiling = parse_range(c.get("ceiling", ""), "ceiling")
+        self.visibility = parse_range(c.get("visibility", ""), "visibility")
         self.tas = float(c["tas"])
         self.altitude = float(c["altitude"])
         self.fuel_burn = float(c.get("fuel_burn", 0.0))
@@ -212,6 +215,11 @@ def parse_args(argv=None) -> Config:
                    help="TAF refresh interval in minutes (default: 60)")
     p.add_argument("--wx-winds-aloft-minutes", dest="wx_winds_aloft_minutes", type=float,
                    default=S, help="winds-aloft refresh interval in minutes (default: 60)")
+    p.add_argument("--ceiling", default=S, metavar="FT",
+                   help="ceiling above the landing airport instead of its METAR's, e.g. 300; a range such as 200-600 "
+                        "picks one you are not told")
+    p.add_argument("--visibility", default=S, metavar="SM",
+                   help="visibility at the landing airport in statute miles, e.g. 1/2 or 0.5-2; default: its METAR")
     p.add_argument("--tas", default=S)
     p.add_argument("--altitude", default=S)
     p.add_argument("--fuel-burn", dest="fuel_burn", type=float, default=S, metavar="GPH",
@@ -332,8 +340,8 @@ def _load_cached_winds_aloft(station: str):
     return profile
 
 
-def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
-    """``(airport position, altimeter setting)`` from every METAR cached in the last few hours.
+def _cached_metars(db, root=None) -> list[tuple]:
+    """``(airport, METAR fields)`` of every METAR cached in the last few hours.
     Whatever downloaded them (the planner, `datasrc.wx`, --wx-auto-refresh), this only reads."""
     from datasrc import wx
     root = root or wx.default_data_root()
@@ -344,10 +352,27 @@ def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
             age = wx.staleness_minutes(payload)
             m = payload["stations"][0]
             apt = db.airport(m["station"])
-            if apt is not None and m["altim_inhg"] and age is not None and age <= _METAR_MAX_AGE_MIN:
-                out.append((apt.pos, round(m["altim_inhg"], 2)))
+            if apt is not None and age is not None and age <= _METAR_MAX_AGE_MIN:
+                out.append((apt, m))
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             continue                               # half-written or odd file: do without it
+    return out
+
+
+def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
+    """``(airport position, altimeter setting)`` from the cached METARs."""
+    return [(apt.pos, round(m["altim_inhg"], 2)) for apt, m in _cached_metars(db, root) if m.get("altim_inhg")]
+
+
+def _cached_skies(db, root=None) -> list[Sky]:
+    """Ceiling and visibility from the cached METARs that give them."""
+    from datasrc import wx
+    out = []
+    for apt, m in _cached_metars(db, root):
+        raw = str(m.get("raw") or "")
+        ceiling, vis = wx.ceiling_ft(raw), wx.visibility_sm(raw)
+        if ceiling is not None or vis is not None:
+            out.append(Sky(apt.ident, apt.pos, float(apt.elev_ft or 0.0), ceiling, vis))
     return out
 
 
@@ -484,7 +509,9 @@ class World:
         self.ias_target = round(simmod.ias_from_tas(cfg.tas, cfg.altitude))
         self._ias_managed = False
         self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert,
-                                        alt_static=cfg.layout != "n7153w")      # N7153W has none
+                                        alt_static=cfg.layout != "n7153w", ap=cfg.layout != "n7153w",   # N7153W has neither
+                                        gns2=self.gns2 is not None)
+        self.lookout = Lookout(cfg.ceiling, cfg.visibility)
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby
             self.radios.nav1.standby_mhz = self.gns.approach_freq
@@ -705,6 +732,20 @@ class World:
         step = _PRESSURE_SLEW * dt             # gradual, so a new station is not a jump in altitude
         self.pressure_inhg += _clamp(near[1] - self.pressure_inhg, -step, step)
 
+    # -- what is in sight out of the window --------------------------
+    lookout = None                            # breakout.Lookout
+    _skies: tuple | list = ()                 # _cached_skies, re-read every minute
+    _skies_t = -1e9
+
+    def _look_out(self, st) -> None:
+        if self.lookout is None:
+            return
+        airport, runway = self.gns.landing_target()
+        if airport is not None and self.t - self._skies_t >= _METAR_REREAD_S:
+            self._skies_t = self.t
+            self._skies = _cached_skies(self.db)
+        self.lookout.update(st.pos, st.altitude_ft, st.heading_deg, airport, runway, self._skies)
+
     def _tell_units(self, st, wind) -> None:
         """What the units get from other equipment: the altitude, for the airspace alarms, and the wind, for the map."""
         for unit in (self.gns, self.gns2):
@@ -730,6 +771,7 @@ class World:
         self.feed_live = ext is not None
         self._update_pressure((ext or self.sim.state).pos, dt)
         self._step_systems(ext or self.sim.state, dt)
+        self._look_out(ext or self.sim.state)
 
         if ext is not None:
             st = ext
@@ -789,7 +831,7 @@ class World:
                 gs_angle_deg=gp.gpa_deg if gp_live else 3.0,
                 vloc_is_loc=bool(getattr(self.radios.nav1, "is_localizer", False)),
             )
-            self._apply(cmd)
+            self._apply(self._run_away(cmd))
         elif self.gps_follow:
             self.sim.command(turn_rate=_STD_RATE_DPS)
             self.sim.follow_leg(nav)
@@ -812,29 +854,40 @@ class World:
         self._score(nav, st, panel, n1, dt)
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
-    _xpdr_mode = ""                           # what the transponder goes back to when the power does
+    _xpdr_mode = "ALT"                        # what the transponder comes back on in
+    _xpdr_was = None                          # its mode when last seen here
+    _ran_away = False                         # a failed autopilot has had hold of the airplane
 
     def _step_systems(self, st, dt: float) -> None:
         """Run the airplane's systems, and take away what they no longer feed."""
         s, r = self.systems, self.radios
+        g = self.gns
+        s.ap_flying, s.mic, s.squawk = self.ap.roll_engaged, r.audio.mic, r.xpdr.code
+        s.past_faf = g.cdi_source == "GPS" and _past_faf(g)
+        s.on_guard = abs(getattr(r, r.audio.mic).active_mhz - 121.5) < 0.001
+        self._watch_xpdr_keys()
         if not self.paused:
-            s.step(dt, st.ias_kt, self.pressure_alt_ft, r.xpdr.mode != "OFF" or bool(self._xpdr_mode))
-        gns_on = s.powered("gns")
+            s.step(dt, st.ias_kt, self.pressure_alt_ft, st.heading_deg)
+        gns_on, gns2_on = s.powered("gns"), s.powered("gns2")
         r.nav1.set_dead(not gns_on or s.active("nav1"), s.active("glideslope"))
-        r.nav2.set_dead(not gns_on)
-        for unit in (self.gns, self.gns2):
+        r.nav2.set_dead(not gns2_on)
+        r.audio.powered = s.powered("audio")
+        raim = s.active("raim")
+        for unit, on in ((g, gns_on), (self.gns2, gns2_on)):
             if unit is not None:
-                unit.set_no_fix(not gns_on or s.active("gps"), gns_on)
-        if not s.powered("xpdr"):
-            if r.xpdr.mode != "OFF":
-                self._xpdr_mode = r.xpdr.mode
-                r.xpdr.set_mode("OFF")
-        elif self._xpdr_mode:
-            r.xpdr.set_mode(self._xpdr_mode)
-            self._xpdr_mode = ""
+                unit.set_no_fix(not on or s.active("gps") or raim, on, "RAIM position warning" if raim else "Poor GPS coverage")
+        if s.radio_dead("com1") and gns_on and not self._com_told:
+            self._com_told = True
+            g.messages.append("COM has failed")
+        r.xpdr.set_mode(self._xpdr_mode if s.powered("xpdr") else "OFF")
+        self._xpdr_was = r.xpdr.mode
         if self.ap.engaged and not s.powered("ap"):
             self.ap.disconnect()
             self.ap.engaged = False
+        if self._ran_away and not self.ap.roll_engaged:       # the pilot has it back, and levels off
+            self._ran_away = False
+            self.manual_heading = self.sim.level_heading
+            self.sim.command(altitude=self.sim.level_altitude, clear_vs=True)
         self.sim.power = s.power_factor
 
     score_lines: tuple[str, ...] = ()         # the grade of the approach that ended the flight, for the LANDED screen
@@ -882,6 +935,31 @@ class World:
             if self.ground_status:
                 self.score_lines = (result.headline(), *result.details())
         self._graded = len(self.score.results)
+
+    _com_told = False
+
+    def _watch_xpdr_keys(self) -> None:
+        """The transponder's own OFF, SBY, ON and ALT keys are its power switch too, and X-Plane can turn it."""
+        x, s = self.radios.xpdr, self.systems
+        if self._xpdr_was is not None and x.mode == self._xpdr_was:
+            return
+        if x.mode == "OFF":
+            s.switch["xpdr"] = False
+        else:
+            s.switch["xpdr"], self._xpdr_mode = True, x.mode
+
+    def _run_away(self, cmd):
+        """What a failed autopilot commands in place of ``cmd``."""
+        how = self.systems.variant.get("autopilot", "")
+        if not how:
+            return cmd
+        self._ran_away = True
+        axis, _, way = how.partition(" ")
+        if axis == "roll":
+            return replace(cmd, heading=norm360(self.sim.heading + (-90.0 if way == "left" else 90.0)), turn_rate_dps=_STD_RATE_DPS)
+        up = 1 if way == "up" else -1
+        self.ap.trim = -up                        # it asks for trim against what it is doing itself
+        return replace(cmd, altitude=None, vs=_RUNAWAY_FPM * up, clear_vs=False)
 
     vsi = None                                # instruments.VerticalSpeed, from the first tick
 
@@ -1157,6 +1235,7 @@ _PRESSURE_SLEW = 0.0005         # inHg per second: 30 ft/min on the altimeter
 _SHIFT_FN = {"COM1": "HDG BUG", "COM2": "BARO", "NAV1": "CRS1",
              "NAV2": "CRS2", "XPDR": "XPDR MODE", "AP": "IAS"}
 _IAS_MIN, _IAS_MAX = 40.0, 350.0
+_RUNAWAY_FPM = 700.0       # a failed autopilot's pitch trim
 _HAND_VS_MAX = 1600.0      # fpm, as the autopilot's limit
 _IAS_STEP_KT = 5.0
 
@@ -1561,7 +1640,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            systems=w.systems, ground_status=w.ground_status, touchdown=w.touchdown,
+            systems=w.systems, lookout=w.lookout, ground_status=w.ground_status, touchdown=w.touchdown,
             score_lines=w.score_lines, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
@@ -1899,8 +1978,16 @@ def _knob_key(k, g) -> bool:
     return True
 
 
+def _past_faf(g) -> bool:
+    """On an approach, between its final approach fix and its missed approach point."""
+    wps = g.fpl.waypoints
+    faf = next((i for i, x in enumerate(wps) if x.is_faf), None)
+    end = next((i for i, x in enumerate(wps) if x.is_map), None)
+    return bool(g._approach_active and faf is not None and g.fpl.active > faf and (end is None or g.fpl.active <= end))
+
+
 def _switches_key(k, systems) -> bool:
-    """/ opens the switches and checklists; then the digits work the switches and up/down turn the pages."""
+    """/ opens the switches and checklists; then the keys on them work the switches and up/down turn the pages."""
     import pygame
     if systems is None:
         return False
@@ -1909,9 +1996,10 @@ def _switches_key(k, systems) -> bool:
         return True
     if not systems.window_open:
         return False
-    n = k - pygame.K_1 if pygame.K_1 <= k <= pygame.K_9 else k - pygame.K_KP1 if pygame.K_KP1 <= k <= pygame.K_KP9 else -1
-    if 0 <= n < len(systems.switches):
-        systems.press(systems.switches[n][0])
+    ch = str((k - pygame.K_KP1 + 1) % 10) if pygame.K_KP1 <= k <= pygame.K_KP0 else chr(k) if k < 128 else ""
+    name = next((n for n, _, key in systems.switches if key == ch), "")
+    if name:
+        systems.press(name)
     elif k in (pygame.K_UP, pygame.K_DOWN):
         systems.turn_page(-1 if k == pygame.K_UP else 1)
     else:

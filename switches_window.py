@@ -8,10 +8,11 @@ import pygame
 
 from failures import BOOST_PSI, FAILURES, OIL_PSI
 
-W, H = 640, 292
+W, H = 900, 292
 _BG, _EDGE, _TEXT, _DIM = (18, 20, 23), (104, 110, 116), (236, 236, 228), (150, 156, 162)
 _AMBER, _GREEN, _ROW = (255, 176, 40), (120, 220, 130), (38, 42, 47)
-_LEFT_W = 214
+_LEFT_W, _COL_W, _ROWS = 372, 182, 8       # the switches, in two columns
+_LIST_ROWS = 11                             # of the checklists, in two columns too
 
 
 def _gauges(s, sc) -> list[tuple[str, str, bool]]:
@@ -20,6 +21,17 @@ def _gauges(s, sc) -> list[tuple[str, str, bool]]:
     return [("AMPS", f"{s.amps:.0f}", s.amps <= 0.0), ("VACUUM", f"{s.vacuum_in:.1f} in", s.vacuum_in < 4.5),
             ("FUEL", f"{psi:.1f} psi", psi < min(0.5, BOOST_PSI)), ("OIL", f"{s.oil_psi:.0f} psi", s.oil_psi < OIL_PSI / 2),
             ("OIL TEMP", "HIGH" if s.oil_hot > .5 else "normal", s.oil_hot > .5)]
+
+
+def _state(s, name: str) -> tuple[str, tuple[int, int, int]]:
+    """A switch's position and its color."""
+    if name == "breakers":
+        return ("POPPED", _AMBER) if s.breakers_out else ("in", _DIM)
+    if name == "vsi_glass":
+        return ("BROKEN", _AMBER) if s.switch[name] else ("intact", _DIM)
+    if name == "mags":
+        return s.mags, _DIM if s.mags == "BOTH" else _GREEN
+    return ("ON", _GREEN) if s.switch[name] else ("OFF", _DIM)
 
 
 def place(size: tuple[int, int]) -> pygame.Rect:
@@ -44,26 +56,20 @@ def draw(surf: pygame.Surface, sc, fonts) -> dict[str, pygame.Rect]:
     x, y = box.x + 10, box.y + 8
     put("SWITCHES", x, y, _DIM, head)
     y += 22
-    for n, (name, label) in enumerate(s.switches, 1):
-        r = pygame.Rect(x, y, _LEFT_W, 19)
+    top = y
+    for n, (name, label, key) in enumerate(s.switches):
+        r = pygame.Rect(x + n // _ROWS * (_COL_W + 8), top + n % _ROWS * 21, _COL_W, 19)
         pygame.draw.rect(surf, _ROW, r, border_radius=3)
-        put(str(n), r.x + 5, y + 2, _DIM)
-        put(label, r.x + 22, y + 2)
-        if name == "breakers":
-            out = bool(s.breakers_out)
-            put("POPPED" if out else "in", r.right - 6, y + 2, _AMBER if out else _DIM, right=True)
-        elif name == "vsi_glass":
-            put("BROKEN" if s.switch[name] else "intact", r.right - 6, y + 2, _AMBER if s.switch[name] else _DIM, right=True)
-        else:
-            on = s.switch[name]
-            put("ON" if on else "OFF", r.right - 6, y + 2, _GREEN if on else _DIM, right=True)
+        put(key, r.x + 5, r.y + 2, _DIM)
+        put(label, r.x + 20, r.y + 2)
+        word, color = _state(s, name)
+        put(word, r.right - 6, r.y + 2, color, right=True)
         hits[f"sw:{name}"] = r
-        y += 21
-    y += 2
+    y = top + _ROWS * 21 + 2
     for i, (name, value, bad) in enumerate(_gauges(s, sc)):
-        gx, gy = x + (i % 2) * 108, y + (i // 2) * 17
+        gx, gy = x + (i % 3) * 124, y + (i // 3) * 17
         put(name, gx, gy, _DIM)
-        put(value, gx + 104, gy, _AMBER if bad else _TEXT, right=True)
+        put(value, gx + 116, gy, _AMBER if bad else _TEXT, right=True)
 
     x = box.x + _LEFT_W + 26
     pygame.draw.line(surf, _EDGE, (x - 8, box.y + 8), (x - 8, box.bottom - 8))
@@ -76,11 +82,11 @@ def draw(surf: pygame.Surface, sc, fonts) -> dict[str, pygame.Rect]:
     y = box.y + 34
     if s.page is None:                            # what the pilot sees, to choose from
         for i, f in enumerate(FAILURES):
-            r = pygame.Rect(x, y, box.right - x - 10, 19)
+            w = (box.right - x - 16) // 2
+            r = pygame.Rect(x + i // _LIST_ROWS * (w + 6), y + i % _LIST_ROWS * 21, w, 19)
             pygame.draw.rect(surf, _ROW, r, border_radius=3)
-            put(f.sign, r.x + 6, y + 2)
+            put(f.sign, r.x + 5, r.y + 2)
             hits[f"list:{i}"] = r
-            y += 21
     else:
         f = FAILURES[s.page]
         put(f.sign, x, y, _AMBER, head)

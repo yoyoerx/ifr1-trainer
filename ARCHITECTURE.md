@@ -101,7 +101,8 @@ driving X-Plane.
 | `scoring.py` | Grades each final approach flown, from one `Sample` per tick (`World._score`). `new_attempt()` closes the current one when the airplane is repositioned. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
-| `failures.py` | What can fail: the switches, electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |
+| `breakout.py` | What is in sight near the landing airport: in cloud, approach lights, runway. From cached METARs or `--ceiling` / `--visibility`. Stdlib and `navmath` only, no clock, no files. |
+| `failures.py` | What can fail: the switches (one per radio), electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |
 | `switches_window.py` | The `/` window: switches, system gauges, checklists, and what a click in it hit. |
 | `performance.py` | The `n7153w` panel's Cherokee: drag, thrust and propeller speed, so speed, climb and RPM agree. Pure. |
 | `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |

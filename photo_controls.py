@@ -48,7 +48,7 @@ CONTROLS = {
     **_row(("aud:com1", "aud:com2"), (1874, 1927), 205, 43, 39),
     **_row(("mic:com1", "mic:com2"), (1874, 1927), 251, 43, 65),
     **_row(("aud:nav1", "aud:nav2"), (2054, 2107), 206, 43, 38),
-    "aud:test": ("r", 2295, 214, 44, 26),
+    "aud:test": ("r", 2295, 214, 44, 26), "aud:pwr": ("c", 1757, 279, 30),
     # GNS 430
     "gns:comvol": ("c", 1775, 386, 20), "gns:navvol": ("c", 1774, 452, 20),
     "gns:comswap": ("r", 1831, 386, 26, 42), "gns:navswap": ("r", 1831, 453, 26, 42),
@@ -93,6 +93,7 @@ _LAMP_AT = {"com1": (1885, 213), "com2": (1938, 213), "com3": (1990, 213), "nav1
             "com12": (2065, 259)}
 _TURN_DPS = {"l": -3.0, "half-l": -1.5, "level": 0.0, "half-r": 1.5, "r": 3.0}      # 3 deg/s is standard rate
 _XPDR_FUNCS = ("PRESSURE ALT", "FLIGHT TIME", "COUNT UP")
+_POWER = {"gns:comvol": "gns", "sl:vol": "com2", "aud:pwr": "audio"}      # these knobs are the units' power switches too
 _VOLUME = {"gns:comvol": "com1", "sl:vol": "com2", "gns:navvol": "nav1"}
 # controls that do something else when held (or right-clicked)
 _HOLD = {"gns:CLR", "gns:comswap", *(f"t{i}:{b}" for i in range(3) for b in ("min", "sec", "go"))}
@@ -346,6 +347,8 @@ class PhotoControls:
             self._gns(press=key)
         elif unit == "gns" and key in ("CDI", "OBS", "MSG", "FPL", "PROC"):
             self._bezel(w, key)
+        elif name == "aud:pwr":
+            w.systems.press("audio")
         elif unit == "aud" and key == "test":
             self._test_until = self._clock() + LAMP_TEST_S
         elif unit in ("aud", "mic"):
@@ -394,6 +397,8 @@ class PhotoControls:
         elif name in ("gns:rng-", "gns:rng+"):
             for _ in range(abs(n)):
                 self.click("gns:rng+" if n < 0 else "gns:rng-")
+        elif name in _POWER and self._turn_power(name, n):
+            pass
         elif name in _VOLUME:
             if self._audio is not None:
                 self._audio.turn_volume(_VOLUME[name], n * (2 if fast else 1))
@@ -433,6 +438,19 @@ class PhotoControls:
                 w.ap.turn_vs_knob(n * (5 if fast else 1))
         elif name == "ias":
             w.set_ias_target(w.ias_target + n * (2 * self._ias_step if fast else self._ias_step))
+
+    def _turn_power(self, name: str, n: int) -> bool:
+        """Past zero volume the knob clicks off, and back up it clicks on. False: it only turns the volume."""
+        on = self.w.systems.switch
+        unit, vol = _POWER[name], getattr(self._audio, _VOLUME.get(name, "") + "_vol", 0.0)
+        if name not in _VOLUME:
+            on[unit] = n > 0
+            return True
+        if n < 0 and vol <= 0.0:
+            on[unit] = False
+        elif n > 0 and not on[unit]:
+            on[unit] = True
+        return not on[unit]
 
     def _sl40(self, key: str) -> None:
         com = self.w.radios.com2
@@ -515,7 +533,11 @@ class PhotoControls:
         if name in ("gns:comvol", "sl:vol"):
             com = _VOLUME[name]
             vol = f" {getattr(a, com + '_vol') * 100:.0f}%" if a is not None else ""
-            return f"{com.upper()} volume{vol}", "wheel: volume"
+            if not w.systems.switch[_POWER[name]]:
+                return f"{'GNS' if com == 'com1' else 'COM2'} is switched off", "wheel up: on"
+            return f"{com.upper()} volume{vol}", "wheel: volume, and off below zero"
+        if name == "aud:pwr":
+            return f"Audio panel power: {'on' if w.systems.switch['audio'] else 'off'}", "click: on/off   off: you hear COM1 only"
         if name == "gns:crsr:in":
             return "GPS small knob", "wheel: turn   Shift+wheel: large knob   push: cursor"
         if name == "gns:crsr:out":
@@ -566,7 +588,8 @@ class PhotoControls:
                     "LAND": "click: it flies the approach and lands"}[what]
             return {"TAXI": "Taxi", "TAKEOFF": "Take off", "LAND": "Land"}[what], wait or hint
         if unit == "cb":
-            what = "Generator breaker, 60 amps (output)" if key == "gen" else "Amp breaker, 5 amps (field)"
+            what = {"gen": "Generator breaker, 60 amps (output)", "amp": "Amp breaker, 5 amps (field)",
+                    "xpdr": "Transponder breaker, 5 amps", "gns": "GPS/COM breaker, 5 amps"}[key]
             return (what + ": popped", "click: push it back in") if key in self.breakers_out else (what, "in")
         if unit == "fuel":
             side = "Left" if key == "l" else "Right"
@@ -632,10 +655,10 @@ class PhotoControls:
 
     def draw_lit(self, dst, pp) -> None:
         """Audio-panel lamps and timer displays."""
-        test, a = self._clock() < self._test_until, self._audio
+        test, a, lit = self._clock() < self._test_until, self._audio, self.w.systems.powered("audio")
         for name, (x, y) in _LAMP_AT.items():
-            on = test
-            if a is not None and not on:
+            on = test and lit
+            if a is not None and lit and not on:
                 on = a.hears(name) if name in ("com1", "com2", "nav1", "nav2") else name in ("mic1", "mic2") and a.mic == "com" + name[3]
             if on:
                 q = pp.rect((x, y, 20, 5))

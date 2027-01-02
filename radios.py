@@ -472,6 +472,7 @@ class AudioPanel:
     nav2_on: bool = False
     nav1_vol: float = 0.5
     nav2_vol: float = 0.5
+    powered: bool = True            # without power the pilot's headset is wired to COM1, and only that is heard
     nav1_id: bool = True            # the GNS VLOC volume knob's push: ident tone let through or not
 
     def select_mic(self, which: str) -> None:
@@ -490,6 +491,8 @@ class AudioPanel:
         setattr(self, which + "_vol", round(min(1.0, max(0.0, v)), 2))
 
     def hears(self, which: str) -> bool:
+        if not self.powered:
+            return which == "com1" and self.com1_vol > 0.0
         return getattr(self, which + "_on") and getattr(self, which + "_vol") > 0.0
 
     def ident_level(self, which: str) -> float:

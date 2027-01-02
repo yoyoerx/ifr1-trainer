@@ -199,6 +199,7 @@ class Scene:
     ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     systems: object = None           # failures.Systems: power, switches, what has failed
+    lookout: object = None           # breakout.Lookout: in cloud, broken out, runway in sight
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
     touchdown: str = ""              # where and how it landed, see World._touchdown
     score_lines: tuple = ()          # the grade of the approach that just ended (scoring.ApproachResult)
@@ -489,9 +490,10 @@ class Renderer:
             self._t(radios.audio.label(key), rect.x + 8, y + 18, font=self.f_sm,
                     color=GPS_GREEN if heard else RED if key == "com2" else DIM)
             self._stack_hit[f"radio:{key}:listen"] = pygame.Rect(rect.x + 4, y, 44, 32)
-            self.lcd(fmt.format(rx_.active_mhz), rect.x + 50, y, color=col)
+            lit = sc.systems is None or sc.systems.powered("com2" if key == "com2" else "gns2")
+            self.lcd(fmt.format(rx_.active_mhz) if lit else "", rect.x + 50, y, color=col)
             sw = pygame.Rect(rect.x + 138, y, 26, 20)
-            self.lcd(fmt.format(rx_.standby_mhz), rect.x + 170, y, color=AMBER)
+            self.lcd(fmt.format(rx_.standby_mhz) if lit else "", rect.x + 170, y, color=AMBER)
             btns = [(sw, "<>", "swap")]
             bx = rect.x + 262
             for txt, name in (("M-", "mhz-"), ("M+", "mhz+"), ("k-", "khz-"), ("k+", "khz+")):
@@ -516,7 +518,7 @@ class Renderer:
         xpdr = radios.xpdr
         selector_mode = getattr(sc, "selector_mode", "")
         xpdr_sel = selector_mode == "XPDR"
-        self.lcd(xpdr.squawk, rect.x + 12, rect.y + 22, big=True, color=AMBER)
+        self.lcd(xpdr.squawk if xpdr.mode != "OFF" else "", rect.x + 12, rect.y + 22, big=True, color=AMBER)
         self._t(xpdr.mode + ("  ID" if getattr(xpdr, "identing", False) else ""),
                rect.right - 10, rect.y + 22, font=self.f_md, color=AMBER, right=True)
         src = getattr(getattr(sc.gns, "cdi_source", None), "value", None) or \
@@ -804,7 +806,7 @@ class Renderer:
         ap_h = 64
         rad_rect = pygame.Rect(8, sp_rect.bottom + gap, WIN_W - 16,
                                WIN_H - sp_rect.bottom - gap * 2 - ap_h - 8)
-        draw_radio_strip(self.surf, rad_rect, sc.radios, sc.gns, self,
+        draw_radio_strip(self.surf, rad_rect, sc.radios, sc.gns, self, systems=sc.systems,
                          selector_mode=getattr(sc, "selector_mode", ""),
                          shift_mode=(getattr(sc, "selector_mode", "")
                                      if getattr(sc, "shift_hint", "").startswith("SHIFT") else ""),
@@ -903,18 +905,37 @@ class Renderer:
                 anns.insert(0, "LOW VOLTS")
             if s.banner:
                 anns.insert(0, s.banner)
+            anns = [*s.symptoms, *anns]
         if getattr(sc, "shift_hint", ""):
             anns.insert(0, sc.shift_hint)
         if getattr(sc, "time_warp", 1) > 1:      # hard to miss - flying faster than real time
             anns.insert(0, f"WARP {sc.time_warp}x")
         for a in anns:
-            col = (AMBER if a.startswith(("FAILED", "LOW", "INTEG")) or "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
+            col = (AMBER if s is not None and a in s.symptoms or a.startswith(("FAILED", "LOW", "INTEG")) or "EXPIRED" in a or "EMPTY" in a or a.startswith("ENGINE") or a == "MSG" or a.startswith("WARP") or a.startswith("SBAS")
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14
+        right = width - 90
         if status:
-            self._t(status, width - 90, 4, font=self.f_sm, color=CYAN, right=True)
+            right = self._t(status, right, 4, font=self.f_sm, color=CYAN, right=True).left - 20
+        self._lookout_line(sc, x, right, width)
         self._t(f"{sc.fps:4.0f} fps", width - 8, 4, font=self.f_sm, color=DIM, right=True)
+
+    def _lookout_line(self, sc: Scene, left: int, right: int, width: int) -> None:
+        """The weather at the airport and what is in sight, in the bar; just below it when the bar is full."""
+        lk = sc.lookout
+        if lk is None or not lk.text:
+            return
+        w1 = self.f_sm.size(lk.weather)[0] + 14 if lk.weather else 0
+        w2 = self.f_sm.size(lk.text)[0]
+        y = 4
+        if w1 + w2 > right - left:
+            y, right = 28, width - 8
+            pygame.draw.rect(self.surf, PANEL, (right - w1 - w2 - 8, 25, w1 + w2 + 16, 21))
+        self._t(lk.text, right, y, font=self.f_sm, right=True,
+                color={"runway": GPS_GREEN, "lights": GPS_GREEN, "clear": AMBER, "cloud": WHITE}.get(lk.state, DIM))
+        if lk.weather:
+            self._t(lk.weather, right - w2 - 14, y, font=self.f_sm, color=DIM, right=True)
 
     # -- the GPS unit (left column: 530 or 430) ------------------------
     def _variant(self, sc: Scene):
@@ -1026,7 +1047,7 @@ class Renderer:
             else:
                 from gns530_screen import Screen530 as Screen
             self._screens[short] = Screen()
-        if sc.systems is not None and not sc.systems.powered("gns"):
+        if sc.systems is not None and not sc.systems.powered("gns2" if sc.second_unit else "gns"):
             pygame.draw.rect(self.surf, (4, 5, 6), dst)
             return
         if getattr(sc.gns, "no_fix", False) and sc.gns._pos is not None:
@@ -2015,7 +2036,7 @@ def draw_ap_panel(surf, rect, ap, magvar, r, ias_bug=None, *, show_info=True):
             r.lcd(f"{ias_bug:.0f}", icol, iy + pitch * 2 - 1, color=CYAN, right=True)
 
 
-def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode="", t=0.0):
+def draw_radio_strip(surf, rect, radios, gns, r, *, systems=None, selector_mode="", shift_mode="", t=0.0):
     _panel_box(surf, rect, "RADIOS", r)
     if radios is None:
         return
@@ -2028,6 +2049,10 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
         shifted = label == shift_mode              # ... and its shift is latched
         r._t(label, rect.x + 10, y, font=r.f_sm,
              color=AMBER if shifted else (WHITE if active_sel else DIM))
+        if systems is not None and not systems.powered({"COM2": "com2", "NAV2": "gns2"}.get(label, "gns")):
+            r._t("no power", rect.x + 66, y, font=r.f_sm, color=DIM)
+            y += lh
+            return
         r.lcd(f"{active:07.3f}", rect.x + 66, y - 1, color=GPS_GREEN)
         # yellow standby == this radio is the one the mode selector is pointing at
         r.lcd(f"{standby:07.3f}", rect.x + 168, y - 1, color=AMBER if active_sel else DIM)
@@ -2060,7 +2085,7 @@ def draw_radio_strip(surf, rect, radios, gns, r, *, selector_mode="", shift_mode
     r._t("XPDR", rect.x + 10, y, font=r.f_sm,
          color=AMBER if shift_mode == "XPDR" else (WHITE if xpdr_sel else DIM))
     sq_x = rect.x + 66
-    r.lcd(radios.xpdr.squawk, sq_x, y - 1, color=AMBER)
+    r.lcd(radios.xpdr.squawk if radios.xpdr.mode != "OFF" else "", sq_x, y - 1, color=AMBER)
     if xpdr_sel:                               # digit-under-edit hint, only in XPDR mode
         cur = max(0, min(3, getattr(radios.xpdr, "cursor", 3)))
         dw = r.f_lcd.size("0")[0]

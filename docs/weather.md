@@ -64,6 +64,36 @@ The altimeter reads right when it is set to the altimeter setting of the nearest
 to 3 hours old. The planner downloads METARs for its route, and so do the commands above. Without one the pressure is
 29.92. Each 0.01 off the right setting is 10 ft on the altimeter, and the autopilot follows the altimeter.
 
+## Breaking out
+
+The trainer has no outside view. Within 15 nm of the landing airport, the top bar says what you would see, on every panel:
+
+| Line | Meaning |
+|---|---|
+| `IN CLOUD` | You are above the ceiling. The trainer does not know where the cloud tops are |
+| `BROKEN OUT, RUNWAY 08 NOT IN SIGHT` | Below the ceiling, but the visibility is too low to see the runway from here, or it is behind you |
+| `APPROACH LIGHTS IN SIGHT` | The approach lights are within the visibility, the runway is not yet |
+| `RUNWAY 08 IN SIGHT` | The runway is within the visibility |
+| `NO METAR NEAR KMRB` | No METAR from the last 3 hours within 30 nm of the airport |
+
+In front of it is the weather used, such as `KMRB CEILING 400 VIS 3/4`. The landing airport and runway are those of the loaded
+approach. Without one it is the last airport of the plan, or a Direct-To airport, and any of its runways counts.
+
+The weather is the airport's downloaded METAR, or the nearest one. The ceiling is its lowest broken, overcast or vertical
+visibility layer. To practice with other weather, set it in the planner or on the command line:
+
+```
+python main.py --ceiling 300 --visibility 1/2
+python main.py --ceiling 200-600 --visibility 1/2-2     # picked at random, and not shown: will you break out?
+```
+
+A range is picked again for each approach. The line does not know the approach's minimums, since the FAA's procedure data has none:
+take them from the plate. It leaves out runway visual range, cloud tops and that a runway can be hard to pick out by day. At
+minimums with neither in sight, go missed (14 CFR 91.175).
+
+Where approach lights are, and how long, comes from the FAA's airport data, from the next download on
+(`python -m datasrc.faa update --force` gets it now). Until then, every runway with an ILS is taken to have 2,400 ft of them.
+
 ## Automatic refresh
 
 `--wx-auto-refresh` keeps downloading in the background: METARs and TAFs for the airports in the flight

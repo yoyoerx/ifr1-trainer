@@ -73,8 +73,8 @@ STRIPS = {
 _STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
 KNOBS = ((569, 550, 31), (931, 560, 38))
-# the alternator's circuit breakers (centre): the output's 60 amps and the field's 5
-BREAKERS = {"gen": (759, 1174), "amp": (843, 1174)}
+# circuit breakers (centre): the alternator's output (60 amps) and field (5), and the transponder's and the GNS's (5 each)
+BREAKERS = {"gen": (759, 1174), "amp": (843, 1174), "xpdr": (2111, 1270), "gns": (2187, 1274)}
 _BREAKER_CAP = (0, 9, 17)              # its push button: offset from the centre, radius
 BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
