@@ -7,6 +7,7 @@
 - [Morse idents](#morse-idents)
 - [Autopilot](#autopilot)
 - [Time warp](#time-warp)
+- [Flying the approach again](#flying-the-approach-again)
 
 For the mouse on the `stack` and `n7153w` panels, see [panels.md](panels.md).
 
@@ -108,6 +109,7 @@ one, so you can scroll lists and change fields.
 | `1` `2` `3` `4` | [Time warp](#time-warp): 1x / 5x / 10x / 20x |
 | `N` | GPS-follow on/off: whether the aircraft flies the flight plan by itself while the autopilot is off (`--manual` starts with it off) |
 | `/` | Open or close the [switches and checklists](failures.md#switches-and-checklists) |
+| `\` | [Fly the approach again](#flying-the-approach-again) |
 | `L` | Next panel (see [panels.md](panels.md)) |
 | `Z` | Enlarge the GNS screen (`n7153w` layout) |
 | `H` | NAV1 round CDI ↔ HSI (`steam`) |
@@ -220,3 +222,24 @@ so you can always tell.
 The trainer runs several normal-length steps for each frame it draws, so the autopilot, sequencing
 and turn anticipation behave the same as at 1x. Warp has no effect while
 `--xplane-feed` is connected or the trainer is flying X-Plane, because X-Plane runs in real time.
+
+## Flying the approach again
+
+Press `\` at any time, also after LANDED or CRASHED, to go back to the start of the loaded approach without restarting the
+trainer. A window offers up to three places; press the number or click:
+
+| | Where | What to do next |
+|---|---|---|
+| `1` | 5 nm before the initial approach fix, in line with the first leg | The GPS is going direct to the fix, as after "Activate Approach?" |
+| `2` `3` | On a vector to the final approach course, from its left or right | Hold the heading shown, then join the course. Vectors-To-Final is active |
+
+- **The vector** cuts the final approach course at 30° or less and meets it at least 3 nm before the final approach fix, about
+  2½ minutes later at 120 knots. Nothing joins the course for you: press NAV or APR on the autopilot, turn by hand, or press `N` to
+  let the airplane follow the GPS.
+- **Altitude** is the one published at the fix, or higher if the ground nearby needs it (1,000 ft above the highest point within
+  3 nm). It is not ATC's minimum vectoring altitude.
+- **Set back:** the speed the flight began with, the CDI on GPS, time warp at 1x. An autopilot that was steering holds the new
+  heading and altitude.
+- **Kept:** fuel, failures, weather, radio frequencies and the altimeter setting.
+- **With X-Plane** (`--xplane-drive`, or a live `--xplane-feed`) it is not offered. See
+  [BeyondATC](beyondatc.md#flying-the-approach-again).

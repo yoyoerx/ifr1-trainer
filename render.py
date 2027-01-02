@@ -202,6 +202,8 @@ class Scene:
     lookout: object = None           # breakout.Lookout: in cloud, broken out, runway in sight
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
     touchdown: str = ""              # where and how it landed, see World._touchdown
+    score_lines: tuple = ()          # the grade of the approach that just ended (scoring.ApproachResult)
+    restart: object = None           # main.World, for its restart window and note (F153)
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
@@ -294,6 +296,25 @@ class Renderer:
             self._switch_hits = switches_window.draw(self.surf, sc, self._switch_fonts())
         if sc.ground_status:
             self._ground_status_banner(sc)
+        self._restart_hits = {}
+        if sc.restart is not None:
+            import restart_window
+            if sc.restart.restart_open:
+                self._restart_hits = restart_window.draw(self.surf, "FLY THE APPROACH AGAIN", sc.restart.restart_choices(),
+                                                         sc.restart.restart_blocked(), self._switch_fonts())
+            elif sc.restart.restart_note:
+                restart_window.draw_note(self.surf, sc.restart.restart_note, self._switch_fonts())
+
+    _restart_hits: dict = {}
+
+    def restart_click(self, e) -> int | None:
+        """A mouse press in the restart window: the choice, -1 for none of them; None if it was elsewhere."""
+        if e.type != pygame.MOUSEBUTTONDOWN:
+            return None
+        for name, r in self._restart_hits.items():
+            if r.collidepoint(e.pos):
+                return name if name != "window" and e.button == 1 else -1
+        return None
 
     _switch_hits: dict = {}
     _switch_font_pair = None
@@ -324,10 +345,19 @@ class Renderer:
         shade.fill((0, 0, 0, 140))
         self.surf.blit(shade, (0, 0))
         pygame.draw.rect(self.surf, col, box, width=3)
+        if sc.score_lines:                   # enough text to need a plain background
+            lines = (sc.touchdown, *sc.score_lines)
+            bw = min(w - 12, max(self.f_sm.size(x)[0] for x in lines) + 40)
+            plate = pygame.Rect(w // 2 - bw // 2, h // 2 - 48, bw, 124 + 20 * len(sc.score_lines))
+            pygame.draw.rect(self.surf, (12, 16, 20), plate, border_radius=6)
+            pygame.draw.rect(self.surf, col, plate, width=1, border_radius=6)
         self._t(sc.ground_status, w // 2, h // 2 - 20, font=self.f_lg, color=col, center=True)
         if landed and sc.touchdown:
             self._t(sc.touchdown, w // 2, h // 2 + 12, font=self.f_sm, color=TEXT, center=True)
-        self._t("simulation paused", w // 2, h // 2 + 36, font=self.f_sm, color=DIM, center=True)
+        can = sc.restart is not None and not sc.restart.restart_blocked()
+        self._t("simulation paused" + (" - press \\ to fly the approach again" if can else ""), w // 2, h // 2 + 36, font=self.f_sm, color=DIM, center=True)
+        for i, line in enumerate(sc.score_lines):
+            self._t(line, w // 2, h // 2 + 68 + 20 * i, font=self.f_sm, color=DIM if i else WHITE, center=True)
 
     # -- dual FMS layout (two stacked GNS units) ------------------------
     def _dual_layout(self, sc: Scene) -> None:

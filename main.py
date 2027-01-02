@@ -58,6 +58,7 @@ Keyboard (works alongside or instead of the IFR-1; "Shift+x" = hold Shift):
   Switches and checklists
     /             open or close the window; in it 1-8 work the switches and
                   up/down turn the checklists
+    \\             fly the loaded approach again: 1-3 choose where from
   Radios / autopilot
     o O           NAV1 OBS -/+              k p   NAV2 OBS -/+
                   (also sets the GPS's OBS course when CDI source=GPS and
@@ -91,7 +92,7 @@ import time
 from dataclasses import replace
 
 from navmath import Point, along_track_nm, angle_diff, cross_track_nm, destination, great_circle_nm, initial_bearing, norm360, \
-    point_on_runway, runway_distance_nm
+    point_on_runway, runway_distance_nm, wind_triangle
 
 import navdata
 import config as config_mod
@@ -104,14 +105,16 @@ import windsaloft
 from breakout import Lookout, Sky, parse_range
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
 from radios import RadioStack
-from terrain import GroundGrid, Obstacles, TerrainUnit
+from terrain import GroundGrid, Obstacles, TerrainGrid, TerrainUnit
 import failures
 import radios as radios_mod
+import restart as restart_mod
 
 
 TIME_WARP_LEVELS = (1, 5, 10, 20)   # keyboard 1/2/3/4; see _on_key and run()'s sub-tick loop
 _GROUND_CHECK_NM = 8.0           # an airport this close gives the ground level where the terrain data has none
 _RUNWAY_FLAT_NM, _RUNWAY_BLEND_NM = 0.25, 1.0     # see World._ground_ft
+_RESTART_NOTE_S = 20.0           # how long the line with the new heading and altitude stays
 _XP_TAKEOVER_MIN_KT = 50.0       # F12: below this X-Plane is still on the ground
 
 
@@ -508,6 +511,7 @@ class World:
         # is first touched, so --tas still means "hold this TAS".
         self.ias_target = round(simmod.ias_from_tas(cfg.tas, cfg.altitude))
         self._ias_managed = False
+        self.start_ias = float(self.ias_target)
         self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert,
                                         alt_static=cfg.layout != "n7153w", ap=cfg.layout != "n7153w",   # N7153W has neither
                                         gns2=self.gns2 is not None, avionics=cfg.layout == "n7153w")
@@ -534,7 +538,7 @@ class World:
         self.show_msg = False                 # Message page visible (MSG key / M)
         self.baro_inhg = instr.STD_INHG       # altimeter setting (COM2 shift knob)
         import scoring
-        self.score = scoring.ScoreTracker()   # grades the flying, printed on exit
+        self.score = scoring.ScoreTracker()   # grades each approach flown
         self.shift_latched = False            # knob-latched modifier for the current mode
         self._last_mode = None                # mode selector position (latch resets on change)
         self.ident_timer = 0.0               # seconds left on the transponder IDENT pulse
@@ -795,8 +799,7 @@ class World:
                                   st.altitude_ft, self.magvar)
             panel = self._panel(own_i, nav)
             sp = self._six_pack(st, dt)
-            self.score.sample(nav, st, panel, nav_head=n1,
-                              alt_target=self._held_altitude())
+            self._score(nav, st, panel, n1, dt)
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
         st = self.sim.state
@@ -852,8 +855,7 @@ class World:
                               st.altitude_ft, self.magvar)
         panel = self._panel(own_i, nav)
         sp = self._six_pack(st, dt)
-        self.score.sample(nav, st, panel, nav_head=n1,
-                          alt_target=self._held_altitude())
+        self._score(nav, st, panel, n1, dt)
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
     _xpdr_mode = "ALT"                        # what the transponder comes back on in
@@ -892,6 +894,52 @@ class World:
             self.sim.command(altitude=self.sim.level_altitude, clear_vs=True)
         self.sim.power = s.power_factor
 
+    score_lines: tuple[str, ...] = ()         # the grade of the approach that ended the flight, for the LANDED screen
+    _graded = 0                               # how many of score.results have been announced
+    _final: tuple = ((), None)                # the loaded approach, and the flight plan it was worked out from
+
+    def _score(self, nav, st, panel, n1, dt: float) -> None:
+        """Feed the approach grader, and print the grade as soon as an approach ends."""
+        if self.paused and not self.ground_status:
+            return
+        import scoring
+        g, rx = self.gns, self.radios.nav1
+        plan = (getattr(g, "_proc_airport", ""), *g.fpl.waypoints)
+        if plan != self._final[0]:
+            from gns430_screen import approach_name
+            self._final = plan, scoring.loaded_final(g, lambda ident: approach_name(ident)[0])
+        final, to = self._final[1], g._active_index() if g.fpl.has_active_leg else -1
+        vloc = nav.cdi_source == "VLOC"
+        if final is not None:
+            flown = to <= final.map_index and to >= 0 and g.fpl.waypoints[to].proc_kind == "approach"
+            tuned = vloc and rx.is_localizer and rx.station_ident == g.approach_ref
+            if not (flown or tuned):
+                final = None
+        if final is None and vloc:
+            final = scoring.ils_final(rx)
+        cdi = panel.cdi
+        if vloc:
+            glide = n1.gs_deflection if n1.gs_valid and n1.is_localizer else None
+        else:
+            glide = cdi.vdev if cdi.vdev_valid else None
+        if self.feed_live:
+            steering = "by X-Plane"
+        elif self.ap.roll_engaged:
+            steering = "by autopilot"
+        else:
+            steering = "by GPS follow" if self.gps_follow else "by hand"
+        self.score.sample(scoring.Sample(
+            dt, st.pos, st.altitude_ft, st.track_deg, st.gs_kt, st.ias_kt, st.vs_fpm, to_index=to,
+            vectors=bool(g.dto is not None and g.dto.vtf), final=final, source=nav.cdi_source,
+            course=cdi.deflection if cdi.valid else None, glide=glide, steering=steering, ground=self.ground_status))
+        if not self.ground_status:
+            self.score_lines = ()
+        for result in self.score.results[self._graded:]:
+            print(result.headline())
+            if self.ground_status:
+                self.score_lines = (result.headline(), *result.details())
+        self._graded = len(self.score.results)
+
     _com_told = False
 
     def _watch_xpdr_keys(self) -> None:
@@ -917,11 +965,6 @@ class World:
         self.ap.trim = -up                        # it asks for trim against what it is doing itself
         return replace(cmd, altitude=None, vs=_RUNAWAY_FPM * up, clear_vs=False)
 
-    def _held_altitude(self) -> float | None:
-        """The autopilot's held altitude as a true altitude, for the score."""
-        held = self.ap.alt_hold_ft if self.ap.engaged else None
-        return None if held is None else held - self.altimeter_error_ft
-
     vsi = None                                # instruments.VerticalSpeed, from the first tick
 
     def _six_pack(self, st, dt: float):
@@ -930,6 +973,110 @@ class World:
         return self.systems.indicate(
             replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt),
                     vsi_fpm=self.vsi.update(sp.vsi_fpm, st.altitude_ft, dt)))
+
+    # -- flying the approach again (F153) ----------------------------
+    attempt = 1                               # goes up with each restart
+    restart_text = ""                         # where the last one started, for the flight log
+    restart_open = False                      # the `\` window
+    restart_places: tuple = ()                # what it offers
+    start_ias: float | None = None            # the speed the flight began at
+    _restart_note, _restart_note_t = "", -1e9
+    _tops = None                              # terrain.TerrainGrid, the highest ground
+
+    def restart_blocked(self) -> str:
+        """Why the airplane cannot be moved now, or ""."""
+        if self.xp_drive is not None or self.feed_live:
+            # X-Plane has the airplane, and ATC software following it would see it jump
+            return "Not while linked to X-Plane: go around and ask ATC for vectors."
+        iaf, faf = restart_mod.approach_fixes(self.gns.fpl.waypoints)
+        return "" if iaf is not None or faf is not None else "No approach is loaded: pick one with PROC (R) first."
+
+    def _find_restart(self, kind: str) -> tuple[object, int] | None:
+        """The place for one of `restart.KINDS`, and the waypoint to go to; None if the approach has no such start."""
+        g, wps = self.gns, self.gns.fpl.waypoints
+        iaf, faf = restart_mod.approach_fixes(wps)
+        i = iaf if kind == "iaf" else faf
+        if i is None or (kind != "iaf" and i < 1):
+            return None
+        # the airport of the last procedure loaded, unless that was another airport's departure
+        proc = airport = None
+        for airport in (g._proc_airport, *(w.ident for w in reversed(wps[:i]) if w.kind == "apt")):
+            proc = self.db.procedure(airport, wps[i].proc_ident)
+            if proc is not None and any(leg.fix_ident == wps[i].ident for legs in proc.transitions.values() for leg in legs):
+                break
+        apt = self.db.airport(airport)
+        field = float(apt.elev_ft or 0.0) if apt is not None else 0.0
+        self._tops = self._tops or TerrainGrid()
+        if kind == "iaf":
+            place = restart_mod.before_iaf(wps, i, proc, self._tops.elevation_ft, field)
+        else:
+            place = restart_mod.on_vectors(kind, wps[i], g.final_course(i), proc, self._tops.elevation_ft, field,
+                                           _local_magvar(self.db, wps[i].pos), self._restart_track)
+        return None if place is None else (place, i)
+
+    def _restart_ias(self) -> float:
+        return _clamp(round(self.start_ias or self.ias_target), _IAS_MIN, _IAS_MAX)
+
+    def _restart_track(self, heading: float, altitude_ft: float) -> float:
+        """The track a heading will make at that altitude, in its wind and at the speed a restart begins with."""
+        return simmod.ground_vector(self.sim.tas_at(self._restart_ias(), altitude_ft), heading, *self.sim.wind_at(altitude_ft))[0]
+
+    def open_restart(self) -> None:
+        self.restart_open = not self.restart_open
+        found = [] if not self.restart_open or self.restart_blocked() else [self._find_restart(k) for k in restart_mod.KINDS]
+        self.restart_places = tuple(f[0] for f in found if f is not None)
+
+    def restart_choices(self) -> tuple[str, ...]:
+        def text(p) -> str:
+            if p.kind == "iaf":
+                return f"{restart_mod.IAF_NM:.0f} nm before {p.fix}, {p.altitude_ft:,.0f} ft"
+            return f"Vectors to final from the {p.kind}: heading {p.heading_mag:03.0f}, {p.altitude_ft:,.0f} ft"
+        return tuple(text(p) for p in self.restart_places)
+
+    def restart(self, kind: str) -> bool:
+        """Put the airplane back to fly the loaded approach again, in the air or after LANDED / CRASHED. Fuel, failures,
+        weather, radios and altimeter setting stay as they are."""
+        found = None if self.restart_blocked() else self._find_restart(kind)
+        self.restart_open = False
+        if found is None:
+            return False
+        place, index = found
+        getattr(self.score, "new_attempt", lambda: None)()
+        self.attempt += 1
+        self.magvar, self.mag_dip = _local_magvar(self.db, place.pos), _local_dip(place.pos)
+        near = min(((great_circle_nm(place.pos, p), v) for p, v in self._pressures), default=None)
+        if near is not None and near[0] <= _METAR_MAX_NM:
+            self.pressure_inhg, self._pressure_known = near[1], True
+        alt = place.altitude_ft - self.altimeter_error_ft         # so that the altimeter reads it
+        if kind == "iaf":
+            heading, _, _ = wind_triangle(self.sim.tas_at(self._restart_ias(), alt), place.track, *self.sim.wind_at(alt))
+        else:
+            heading = norm360(place.heading_mag + self.magvar)
+        self.ias_target, self._ias_managed = self._restart_ias(), True
+        self.sim.place(place.pos, heading, alt, self.ias_target)
+        self.paused, self.ground_status, self.touchdown, self._above_ground = False, "", "", True
+        self.manual_heading, self.hand_turn = heading, None
+        if kind != "iaf":
+            self.gps_follow = False                               # a vector is a heading, until the pilot joins the course
+        self.ap.restart(round(heading - self.magvar) % 360, place.altitude_ft)
+        self._appr_tuned = self._vloc_reminded = False
+        self.gns.restart_approach(index, place.pos, vtf=kind != "iaf")
+        if self.gns2 is not None:
+            i2 = restart_mod.approach_fixes(self.gns2.fpl.waypoints)[0 if kind == "iaf" else 1]
+            if i2 is not None and (kind == "iaf" or i2 >= 1):
+                self.gns2.restart_approach(i2, place.pos, vtf=kind != "iaf")
+        if kind == "iaf":
+            self._restart_note = f"{restart_mod.IAF_NM:.0f} NM BEFORE {place.fix}, {place.altitude_ft:,.0f} FT"
+        else:
+            self._restart_note = f"VECTORS TO FINAL: FLY HEADING {place.heading_mag:03.0f}, MAINTAIN {place.altitude_ft:,.0f} UNTIL ESTABLISHED"
+        self._restart_note_t = self.t
+        self.restart_text = f"{self.attempt - 1}: {self._restart_note}"
+        print(f"Restart {self.restart_text}")
+        return True
+
+    @property
+    def restart_note(self) -> str:
+        return self._restart_note if self.t - self._restart_note_t < _RESTART_NOTE_S else ""
 
     winds_by_hand = False                     # changed in SETTINGS: a new forecast no longer replaces them
     ground = None                             # terrain.GroundGrid, the ground to hit
@@ -1491,6 +1638,8 @@ def run(cfg: Config) -> int:
         for e in pygame.event.get():
             if e.type == pygame.QUIT:
                 ui["running"] = False
+            elif (pick := renderer.restart_click(e)) is not None:
+                _choose_restart(w, ui, pick)
             elif renderer.switches_click(e, w.systems):
                 continue
             elif e.type == pygame.KEYDOWN:
@@ -1601,7 +1750,9 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            systems=w.systems, lookout=w.lookout, ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
+            systems=w.systems, lookout=w.lookout, ground_status=w.ground_status, touchdown=w.touchdown,
+            score_lines=w.score_lines, gns_zoom=ui["gns_zoom"], photo=photo,
+            restart=w,
         ))
         pygame.display.flip()
 
@@ -1618,7 +1769,9 @@ def run(cfg: Config) -> int:
         device.close()
     if memory is not None:
         memory.save()
+    w.score.finish()
     if flight_log is not None:
+        flight_log.grades(w)
         flight_log.close()
     if w.feed is not None:
         w.feed.close()
@@ -1634,10 +1787,10 @@ def run(cfg: Config) -> int:
 
     for line in w.systems.debrief():
         print(line)
-    summary = w.score.summary()
-    if summary.scored:
-        for line in summary.lines():
-            print(line)
+    results = w.score.finish()
+    print(f"Approaches flown: {len(results)}" if results else "No approach flown to grade")
+    for result in results:
+        print("\n".join(result.lines()))
     return 0
 
 
@@ -1965,6 +2118,26 @@ def _switches_key(k, systems) -> bool:
     return True
 
 
+def _choose_restart(w: World, ui: dict, n: int) -> None:
+    """Choice ``n`` of the restart window, from 0; anything else only keeps the click from what lies below."""
+    if 0 <= n < len(w.restart_places) and w.restart(w.restart_places[n].kind):
+        ui["time_warp"] = 1
+
+
+def _restart_key(k, w: World, ui: dict) -> bool:
+    """\\ opens the restart window; then a digit chooses. False = not its key."""
+    import pygame
+    is_open = getattr(w, "restart_open", False)
+    if k == pygame.K_BACKSLASH or (is_open and k == pygame.K_ESCAPE):
+        w.open_restart()
+        return True
+    n = k - pygame.K_1 if pygame.K_1 <= k <= pygame.K_9 else k - pygame.K_KP1 if pygame.K_KP1 <= k <= pygame.K_KP9 else -1
+    if not is_open or n < 0:
+        return False
+    _choose_restart(w, ui, n)
+    return True
+
+
 def _tuner_key(e, tuner) -> bool:
     """Q opens the frequency entry, which then takes the digits and the keys that finish it. False = not its key."""
     import pygame
@@ -2005,6 +2178,8 @@ def _on_key(e, w: World, ui: dict) -> None:
     # `handle_event` requires be "some FMS mode"; it does not mean unit 1
     # specifically - `g` is what actually selects the unit (see
     # gpsnav.GpsNav.handle_event, which only checks FMS-vs-not).
+    if not w.radios.keys.open and _restart_key(k, w, ui):
+        return
     if not w.radios.keys.open and _switches_key(k, getattr(w, "systems", None)):
         return
     if _tuner_key(e, w.radios.keys):

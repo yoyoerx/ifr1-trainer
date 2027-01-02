@@ -31,6 +31,7 @@ Built and tested by the test suite, but not yet confirmed in use:
       a real unit
 - [ ] Failures: how fast each one develops, and which of the switches N7153W really has
 - [ ] The breakout line on a real low-weather METAR
+- [ ] Restart near the approach (`\`): whether 5 nm and the vector's 2½ minutes are the right lengths
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
 - [ ] Flights saved in the planner, recalled from the trainer's Flight Plan Catalog
 - [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
@@ -39,6 +40,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 **GNS**
 - [ ] SUSP at the missed approach point comes 0.3 nm early; the real unit waits until the point is crossed
+- [ ] A Direct-To or "Activate Approach?" to a fix with a hold in lieu of a procedure turn (DALAC on the KLNS ILS 8) goes straight on
+      past the fix instead of flying the hold
 - [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
 - [ ] Several AUX items are greyed out, such as Fuel Planning and Checklists
 
@@ -58,8 +61,11 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F156: every approach flown gets its own grade, by the instrument rating's tolerances; parked time and vectors no
+  longer count. See `docs/scoring.md`.
 - **2027-01-02** — F150: near the landing airport the top bar says in cloud, broken out, approach lights or runway in sight, from the METAR or
   from `--ceiling` and `--visibility`. See `docs/weather.md`.
+- **2027-01-02** — F153: `\` puts the airplane back near the initial approach fix, or on vectors to final, without a restart.
 - **2027-01-01** — F120: `n7153w` has no alternate static source, so its remedy for a blocked static port is BREAK VSI GLASS.
 - **2027-01-02** — F123: eleven more failures, 22 in all. F122: every radio has a power switch and a load, in the `/` window and on `n7153w`
   on the unit itself.

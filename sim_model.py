@@ -81,6 +81,16 @@ def ias_from_tas(tas_kt: float, altitude_ft: float, oat_c: float | None = None) 
     return tas_kt * math.sqrt(density_ratio(altitude_ft, oat_c))
 
 
+def ground_vector(tas_kt: float, heading_deg: float, wind_from_deg: float, wind_kt: float) -> tuple[float, float]:
+    """(track, groundspeed) made good on a heading in a wind."""
+    hx = tas_kt * math.sin(math.radians(heading_deg))
+    hy = tas_kt * math.cos(math.radians(heading_deg))
+    blow = math.radians(wind_from_deg + 180.0)
+    gx, gy = hx + wind_kt * math.sin(blow), hy + wind_kt * math.cos(blow)
+    gs = math.hypot(gx, gy)
+    return (norm360(math.degrees(math.atan2(gx, gy))) if gs > 1e-9 else heading_deg), gs
+
+
 @dataclass(frozen=True, slots=True)
 class Ownship:
     pos: Point
@@ -196,6 +206,20 @@ class SimModel:
             self.target_vs = float(vs)
         if clear_vs:
             self.target_vs = None
+
+    def place(self, pos: Point, heading_deg: float, altitude_ft: float, ias_kt: float) -> None:
+        """Put the airplane somewhere else, in steady level flight there."""
+        self.pos, self.heading, self.altitude = pos, norm360(heading_deg), float(altitude_ft)
+        self._turn_rate = self._vs_fpm = self._accel = self.bank = 0.0
+        self.command(heading=heading_deg, altitude=altitude_ft, ias=ias_kt, clear_vs=True)
+        self.tas = self.target_tas = tas_from_ias(self.target_ias, self.altitude, self._oat_here())
+        self._track, self._gs = self._wind_solve(self.heading)
+
+    def tas_at(self, ias_kt: float, altitude_ft: float) -> float:
+        return tas_from_ias(ias_kt, altitude_ft, self.winds_aloft.temp_at(altitude_ft) if self.winds_aloft is not None else None)
+
+    def wind_at(self, altitude_ft: float) -> tuple[float, float]:
+        return self.winds_aloft.wind_at(altitude_ft) if self.winds_aloft is not None else (self.wind_from, self.wind_kt)
 
     def set_turning(self, dps: float) -> None:
         """Start from a turn already under way (taking over from X-Plane)."""
@@ -376,15 +400,6 @@ class SimModel:
     def _wind_solve(self, heading: float) -> tuple[float, float]:
         """Ground track & speed for an air vector flown at ``heading``, using
         the winds-aloft profile at the current altitude if one is set."""
-        wind_from, wind_kt = self._wind_here()
-        hx = self.tas * math.sin(math.radians(heading))
-        hy = self.tas * math.cos(math.radians(heading))
-        blow = math.radians(wind_from + 180.0)
-        wx = wind_kt * math.sin(blow)
-        wy = wind_kt * math.cos(blow)
-        gx, gy = hx + wx, hy + wy
-        gs = math.hypot(gx, gy)
-        track = norm360(math.degrees(math.atan2(gx, gy))) if gs > 1e-9 else heading
-        return track, gs
+        return ground_vector(self.tas, heading, *self._wind_here())
 
     _vs_fpm = 0.0

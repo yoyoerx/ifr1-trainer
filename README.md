@@ -46,6 +46,7 @@ python -m batc                                     # flight planner for BeyondAT
 | [Controls](docs/controls.md) | IFR-1 controls, every keyboard key, Morse idents, autopilot, time warp |
 | [Panels](docs/panels.md) | The five panels, the GPS units, two units at once, the mouse |
 | [Failures](docs/failures.md) | What can fail in flight, the switches and the checklists |
+| [Approach grades](docs/scoring.md) | How each approach is graded, and what is not judged |
 | [Nav data and charts](docs/nav-data.md) | FAA downloads, automatic updates, approach plates |
 | [Wind and weather](docs/weather.md) | Winds aloft, METAR and TAF, automatic refresh |
 | [X-Plane and tablets](docs/xplane-and-tablet.md) | Following X-Plane, current nav data in X-Plane, ForeFlight |
@@ -63,8 +64,8 @@ below the ground starts 1,500 to 2,000 ft above it instead. This does not apply
 while X-Plane is flying the aircraft. When the trainer is flying X-Plane's aircraft, a runway touchdown
 [hands it back to X-Plane](docs/beyondatc.md#flying-x-planes-aircraft).
 
-When you quit, the trainer prints a score for how closely you held course, glideslope and altitude. It also keeps
-a text log of the last 30 flights in `data/logs/flights/`.
+Each approach you fly gets [a grade](docs/scoring.md) of 0 to 100, where 70 or more is within the instrument rating's tolerances.
+It is on the LANDED screen, in the text log of the flight (`data/logs/flights/`, the last 30 are kept), and printed when you quit.
 
 ## Options
 

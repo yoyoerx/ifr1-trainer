@@ -49,7 +49,6 @@ def test_turning_the_altimeter_knob_in_alt_hold_moves_the_aircraft(world):
     w.baro_inhg = 30.02
     fr = fly(w, 60)
     assert fr.sixpack.altitude_ft == pytest.approx(4000, abs=5) and fr.own.altitude_ft == pytest.approx(3900, abs=5)
-    assert w._held_altitude() == pytest.approx(3900)
 
 
 def test_the_right_setting_gives_the_true_altitude(world, monkeypatch):

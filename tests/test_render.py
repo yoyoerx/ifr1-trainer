@@ -269,7 +269,7 @@ def test_draw_ground_status_banner(db):
     sc = _scene(db)
     surf = pygame.display.get_surface()
     for status in ("LANDED", "CRASHED"):
-        sc2 = dataclasses.replace(sc, ground_status=status)
+        sc2 = dataclasses.replace(sc, ground_status=status, score_lines=("KTST ILS 09: 91 of 100", "course needle"))
         Renderer(surf).draw(sc2)
         assert (pygame.surfarray.array2d(surf) != 0).sum() > 5000
     sc3 = dataclasses.replace(sc, ground_status="")   # no banner, must not raise
