@@ -2212,6 +2212,19 @@ switch and pitot heat, but no alternate static source: there the remedy is to br
 Requested by the user 2027-01-01, apart from the vacuum failure: the gyro is either dead (the horizon sticks, then sinks to one side) or
 spinning. The vacuum gauge and the heading indicator stay right, which is how to tell the two failures apart. How it moves is an estimate.
 
+### F122 - A power switch for each radio
+
+Requested by the user 2027-01-02. Every unit now has its own switch and load (`failures.SWITCHES`, `_AMPS`; the amps are estimates). The
+GNS's switch is its COM volume knob (430W guide: "COM power/volume knob"). Without power the audio panel leaves COM1 on the
+pilot's headset. NAV2 and COM2 belong to the second GNS with `--dual`, and are radios of their own without it.
+
+### F123 - Eleven more failures
+
+Requested by the user 2027-01-02: those docs/failures.md listed as not simulated. `heading`, `turn`, `magneto`, `engine`, `airframe_ice`,
+`autopilot`, `com`, `gns`, `transponder`, `raim`, `smoke`. None needs hand-flying, which the user does not want here. What no instrument
+shows is in `Systems.symptoms`, for the top bar. `autopilot` and `raim` wait until there is something to go wrong (`Systems._waits`). Messages from
+the 430 guides: "COM has failed", "RAIM position warning". Lost communications follow 14 CFR 91.185 (FAA-H-8083-15B p. 11-8).
+
 ### F130 - Launching from the planner
 
 Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
