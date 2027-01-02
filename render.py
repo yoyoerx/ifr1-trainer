@@ -199,6 +199,7 @@ class Scene:
     ident_t: float = 0.0             # real-time seconds - the VLOC ident blink, in step with `ident_audio`
     time_warp: int = 1               # simulation speed multiplier (keys 1/2/3/4 -> 1/5/10/20x)
     systems: object = None           # failures.Systems: power, switches, what has failed
+    lookout: object = None           # breakout.Lookout: in cloud, broken out, runway in sight
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
     touchdown: str = ""              # where and how it landed, see World._touchdown
 
@@ -905,9 +906,27 @@ class Renderer:
                    else (CYAN if a in ("WPT", "AP-NAV") or a.startswith("SHIFT") else WHITE))
             r = self._t(a, x, 4, font=self.f_sm, color=col)
             x = r.right + 14
+        right = width - 90
         if status:
-            self._t(status, width - 90, 4, font=self.f_sm, color=CYAN, right=True)
+            right = self._t(status, right, 4, font=self.f_sm, color=CYAN, right=True).left - 20
+        self._lookout_line(sc, x, right, width)
         self._t(f"{sc.fps:4.0f} fps", width - 8, 4, font=self.f_sm, color=DIM, right=True)
+
+    def _lookout_line(self, sc: Scene, left: int, right: int, width: int) -> None:
+        """The weather at the airport and what is in sight, in the bar; just below it when the bar is full."""
+        lk = sc.lookout
+        if lk is None or not lk.text:
+            return
+        w1 = self.f_sm.size(lk.weather)[0] + 14 if lk.weather else 0
+        w2 = self.f_sm.size(lk.text)[0]
+        y = 4
+        if w1 + w2 > right - left:
+            y, right = 28, width - 8
+            pygame.draw.rect(self.surf, PANEL, (right - w1 - w2 - 8, 25, w1 + w2 + 16, 21))
+        self._t(lk.text, right, y, font=self.f_sm, right=True,
+                color={"runway": GPS_GREEN, "lights": GPS_GREEN, "clear": AMBER, "cloud": WHITE}.get(lk.state, DIM))
+        if lk.weather:
+            self._t(lk.weather, right - w2 - 14, y, font=self.f_sm, color=DIM, right=True)
 
     # -- the GPS unit (left column: 530 or 430) ------------------------
     def _variant(self, sc: Scene):

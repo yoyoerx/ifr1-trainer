@@ -55,13 +55,13 @@ __all__ = [
 
 CIFP_FILENAME = "FAACIFP18"
 # bump when the model / parser output shape changes so stale pickles are ignored
-_CACHE_SCHEMA = 11   # special-use airspace (F98) - stale pickles lack it
+_CACHE_SCHEMA = 12   # approach lights (F150) - stale pickles lack them
 
 
 def _cache_path(cdir: Path, cifp_path: Path, *, areas, comms: bool) -> Path:
     tag = hashlib.sha1(
         f"{_CACHE_SCHEMA}|{cifp_path.stat().st_size}|{cifp_path.stat().st_mtime_ns}"
-        f"|comms={comms}|areas={sorted(areas) if areas else None}".encode()
+        f"|comms={comms}|areas={sorted(areas) if areas else None}|ends={(cdir / 'APT_RWY_END.csv').exists()}".encode()
     ).hexdigest()[:16]
     return cdir / f"navdb-{tag}.pkl"
 

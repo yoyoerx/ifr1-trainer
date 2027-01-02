@@ -48,6 +48,8 @@ DEFAULTS: dict[str, object] = {
     "wx_metar_minutes": 20.0,
     "wx_taf_minutes": 60.0,
     "wx_winds_aloft_minutes": 60.0,
+    "ceiling": "",         # feet above the landing airport, or a range to pick from; "" = its METAR (breakout.py)
+    "visibility": "",      # statute miles, likewise
     "tas": 140.0,
     "altitude": 5000.0,
     "fuel_burn": 0.0,      # gal/hr in cruise on the n7153w panel; 0 = the handbook's 10

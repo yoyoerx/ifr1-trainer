@@ -2245,6 +2245,14 @@ control yoke hides them in the photo, so the fuses were the image model's invent
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
 
+### F150 - Breaking out at minimums
+
+Requested by the user 2027-01-01: a status line, from the airport's METAR or local conditions, that says when the airplane has broken out or
+has the runway in sight. `breakout.Lookout` compares the true altitude with the ceiling (above the station that reports it) and the distance
+to the runway with the visibility. At 200 ft on a 3 degree glidepath the threshold is about 0.5 nm away, 0.55 statute miles, so with the usual
+1/2 mile only the approach lights show there. They therefore have a state of their own (14 CFR 91.175(c)(3) lists them first). Their
+lengths are the AIM's (2-1-1), by the type in NASR's `APT_RWY_END.csv`.
+
 ---
 
 ## Not applicable to this trainer

@@ -101,6 +101,7 @@ import instruments as instr
 import performance
 import sim_model as simmod
 import windsaloft
+from breakout import Lookout, Sky, parse_range
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
 from radios import RadioStack
 from terrain import GroundGrid, Obstacles, TerrainUnit
@@ -137,6 +138,8 @@ class Config:
         self.wx_metar_minutes = float(c.get("wx_metar_minutes", 20.0))
         self.wx_taf_minutes = float(c.get("wx_taf_minutes", 60.0))
         self.wx_winds_aloft_minutes = float(c.get("wx_winds_aloft_minutes", 60.0))
+        self.ceiling = parse_range(c.get("ceiling", ""), "ceiling")
+        self.visibility = parse_range(c.get("visibility", ""), "visibility")
         self.tas = float(c["tas"])
         self.altitude = float(c["altitude"])
         self.fuel_burn = float(c.get("fuel_burn", 0.0))
@@ -212,6 +215,11 @@ def parse_args(argv=None) -> Config:
                    help="TAF refresh interval in minutes (default: 60)")
     p.add_argument("--wx-winds-aloft-minutes", dest="wx_winds_aloft_minutes", type=float,
                    default=S, help="winds-aloft refresh interval in minutes (default: 60)")
+    p.add_argument("--ceiling", default=S, metavar="FT",
+                   help="ceiling above the landing airport instead of its METAR's, e.g. 300; a range such as 200-600 "
+                        "picks one you are not told")
+    p.add_argument("--visibility", default=S, metavar="SM",
+                   help="visibility at the landing airport in statute miles, e.g. 1/2 or 0.5-2; default: its METAR")
     p.add_argument("--tas", default=S)
     p.add_argument("--altitude", default=S)
     p.add_argument("--fuel-burn", dest="fuel_burn", type=float, default=S, metavar="GPH",
@@ -332,8 +340,8 @@ def _load_cached_winds_aloft(station: str):
     return profile
 
 
-def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
-    """``(airport position, altimeter setting)`` from every METAR cached in the last few hours.
+def _cached_metars(db, root=None) -> list[tuple]:
+    """``(airport, METAR fields)`` of every METAR cached in the last few hours.
     Whatever downloaded them (the planner, `datasrc.wx`, --wx-auto-refresh), this only reads."""
     from datasrc import wx
     root = root or wx.default_data_root()
@@ -344,10 +352,27 @@ def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
             age = wx.staleness_minutes(payload)
             m = payload["stations"][0]
             apt = db.airport(m["station"])
-            if apt is not None and m["altim_inhg"] and age is not None and age <= _METAR_MAX_AGE_MIN:
-                out.append((apt.pos, round(m["altim_inhg"], 2)))
+            if apt is not None and age is not None and age <= _METAR_MAX_AGE_MIN:
+                out.append((apt, m))
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             continue                               # half-written or odd file: do without it
+    return out
+
+
+def _cached_pressures(db, root=None) -> list[tuple[Point, float]]:
+    """``(airport position, altimeter setting)`` from the cached METARs."""
+    return [(apt.pos, round(m["altim_inhg"], 2)) for apt, m in _cached_metars(db, root) if m.get("altim_inhg")]
+
+
+def _cached_skies(db, root=None) -> list[Sky]:
+    """Ceiling and visibility from the cached METARs that give them."""
+    from datasrc import wx
+    out = []
+    for apt, m in _cached_metars(db, root):
+        raw = str(m.get("raw") or "")
+        ceiling, vis = wx.ceiling_ft(raw), wx.visibility_sm(raw)
+        if ceiling is not None or vis is not None:
+            out.append(Sky(apt.ident, apt.pos, float(apt.elev_ft or 0.0), ceiling, vis))
     return out
 
 
@@ -486,6 +511,7 @@ class World:
         self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert,
                                         alt_static=cfg.layout != "n7153w", ap=cfg.layout != "n7153w",   # N7153W has neither
                                         gns2=self.gns2 is not None)
+        self.lookout = Lookout(cfg.ceiling, cfg.visibility)
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby
             self.radios.nav1.standby_mhz = self.gns.approach_freq
@@ -706,6 +732,20 @@ class World:
         step = _PRESSURE_SLEW * dt             # gradual, so a new station is not a jump in altitude
         self.pressure_inhg += _clamp(near[1] - self.pressure_inhg, -step, step)
 
+    # -- what is in sight out of the window --------------------------
+    lookout = None                            # breakout.Lookout
+    _skies: tuple | list = ()                 # _cached_skies, re-read every minute
+    _skies_t = -1e9
+
+    def _look_out(self, st) -> None:
+        if self.lookout is None:
+            return
+        airport, runway = self.gns.landing_target()
+        if airport is not None and self.t - self._skies_t >= _METAR_REREAD_S:
+            self._skies_t = self.t
+            self._skies = _cached_skies(self.db)
+        self.lookout.update(st.pos, st.altitude_ft, st.heading_deg, airport, runway, self._skies)
+
     def _tell_units(self, st, wind) -> None:
         """What the units get from other equipment: the altitude, for the airspace alarms, and the wind, for the map."""
         for unit in (self.gns, self.gns2):
@@ -731,6 +771,7 @@ class World:
         self.feed_live = ext is not None
         self._update_pressure((ext or self.sim.state).pos, dt)
         self._step_systems(ext or self.sim.state, dt)
+        self._look_out(ext or self.sim.state)
 
         if ext is not None:
             st = ext
@@ -1560,7 +1601,7 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            systems=w.systems, ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
+            systems=w.systems, lookout=w.lookout, ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 

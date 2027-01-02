@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from datasrc import wx
+from datasrc.wx import ceiling_ft, visibility_sm      # noqa: F401 - ceiling_ft is for ofp.py
 from navmath import Point, destination, great_circle_nm, initial_bearing, norm360
 from windsaloft import WindsAloftProfile
 from wx_auto import METAR_REFRESH_S, TAF_REFRESH_S, WINDS_ALOFT_REFRESH_S
@@ -106,21 +107,12 @@ def wind_points(plan, depart: dt.datetime) -> list[WindPoint]:
 
 def visibility_m(raw: str) -> int | None:
     """Prevailing visibility of a raw METAR in metres, capped at 9999 as SimBrief sends it."""
+    sm = visibility_sm(raw)
+    if sm is not None:
+        return min(9999, int(round(sm * 1609.34, -2)))
     body = raw.split(" RMK")[0]
-    m = re.search(r"\s([PM]?)(?:(\d+)\s)?(\d+)(?:/(\d+))?SM\b", body)
-    if m:
-        whole, num, den = float(m[2] or 0), float(m[3]), float(m[4] or 1)
-        if not m[4] and m[2]:                      # "270 10SM": the first number was another group
-            whole = 0.0
-        return min(9999, int(round((whole + num / den) * 1609.34, -2)))
     m = re.search(r"\s(\d{4})(?:NDV)?\s", body)
     return min(9999, int(m[1])) if m else (9999 if " CAVOK" in body else None)
-
-
-def ceiling_ft(raw: str) -> int | None:
-    """Lowest BKN / OVC / VV layer of a raw METAR, feet AGL."""
-    hits = [int(h) * 100 for h in re.findall(r"\s(?:BKN|OVC|VV)(\d{3})", raw.split(" RMK")[0])]
-    return min(hits, default=None)
 
 
 class Weather:

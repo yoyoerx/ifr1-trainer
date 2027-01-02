@@ -30,6 +30,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 - [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
       a real unit
 - [ ] Failures: how fast each one develops, and which of the switches N7153W really has
+- [ ] The breakout line on a real low-weather METAR
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
 - [ ] Flights saved in the planner, recalled from the trainer's Flight Plan Catalog
 - [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
@@ -57,6 +58,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F150: near the landing airport the top bar says in cloud, broken out, approach lights or runway in sight, from the METAR or
+  from `--ceiling` and `--visibility`. See `docs/weather.md`.
 - **2027-01-01** — F120: `n7153w` has no alternate static source, so its remedy for a blocked static port is BREAK VSI GLASS.
 - **2027-01-02** — F123: eleven more failures, 22 in all. F122: every radio has a power switch and a load, in the `/` window and on `n7153w`
   on the unit itself.
