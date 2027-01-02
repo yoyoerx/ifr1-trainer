@@ -23,6 +23,7 @@ _WORK = 180.0 * 550.0 / 45.0           # ft-lb each turn of the propeller at ful
 _LAPSE = 0.073                         # full throttle loses this much more than the air does
 _IDLE_J = 1.15                         # closed throttle: the airflow keeps the propeller near zero thrust
 _IDLE_RPM = 700.0
+_POWER_HIGH = 0.025                    # these coefficients read this much above the charts' percent power in cruise
 _LIFT_PER_DEG, _CRUISE_IAS_KT = 0.0733, 105.0
 
 
@@ -71,6 +72,13 @@ def rpm(tas_kt: float, sigma: float, vs_fpm: float, accel_kt_s: float = 0.0, ban
     need = drag_lb(tas_kt, sigma, bank_deg) + _LB * (vs_fpm / 60.0 / v + accel_kt_s * _KT / _G)
     n2 = (need / (_RHO0 * sigma * _D ** 2) + _CT1 * v * v) / (_CT0 * _D ** 2)
     return max(idle_rpm(tas_kt), min(full_throttle_rpm(tas_kt, sigma), 60.0 * math.sqrt(max(0.0, n2))))
+
+
+def power(rpm_: float, tas_kt: float, sigma: float) -> float:
+    """The share of the rated 180 hp the propeller takes at this speed, 0 to 1."""
+    n, v = rpm_ / 60.0, max(tas_kt, 30.0) * _KT
+    hp = (_CP0 - _CP1 * (v / (n * _D)) ** 2) * _RHO0 * sigma * n ** 3 * _D ** 5 / 550.0
+    return max(0.0, min(1.0, hp / 180.0 - _POWER_HIGH))
 
 
 def pitch_from_speed(ias_kt: float) -> float:

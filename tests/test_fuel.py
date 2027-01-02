@@ -9,6 +9,13 @@ def test_burn_follows_the_phase_of_flight(ias, vs, factor):
     assert burn_factor(ias, vs) == pytest.approx(factor)
 
 
+@pytest.mark.parametrize("power, gph", [(.75, 10), (.55, 7.2), (1, 13.5), (0, 1.5)])
+def test_burn_follows_the_engines_power(power, gph):
+    f = Fuel()
+    f.burn(.1, 110, -500, power)                       # the power counts, not the descent
+    assert f.gph == pytest.approx(gph)
+
+
 def test_only_the_tank_in_use_runs_down_and_it_can_run_dry():
     f = Fuel()
     f.burn(1, 110, 0)

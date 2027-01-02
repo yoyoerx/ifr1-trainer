@@ -31,6 +31,12 @@ def test_cruise_rpm_is_the_handbook_charts(alt, mph, rpm):
     assert perf.rpm(mph * MPH, density_ratio(alt), 0.0) == pytest.approx(rpm, abs=45)
 
 
+@pytest.mark.parametrize("alt, mph, pct", [(0, 117.7, 55), (0, 133.6, 75), (3000, 127.9, 65), (6000, 120.5, 55), (6000, 141.4, 75)])
+def test_percent_power_is_the_handbook_charts(alt, mph, pct):
+    s = density_ratio(alt)
+    assert 100 * perf.power(perf.rpm(mph * MPH, s, 0.0), mph * MPH, s) == pytest.approx(pct, abs=3)
+
+
 @pytest.mark.parametrize("alt, mph", [(0, 151.7), (4000, 150.0), (7800, 143.9), (10800, 135.0)])
 def test_top_speed_is_the_handbook_charts(alt, mph):
     s = density_ratio(alt)

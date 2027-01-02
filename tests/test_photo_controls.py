@@ -561,17 +561,17 @@ def test_clicking_a_fuel_gauge_switches_tanks(rig):
     start = dict(c.fuel.gal)
     w.t += 1800
     c.tick()
-    assert start["l"] - c.fuel.gal["l"] == pytest.approx(5, abs=.01) and c.fuel.gal["r"] == start["r"] == 25
+    assert 4.5 < start["l"] - c.fuel.gal["l"] < 5 and c.fuel.gal["r"] == start["r"] == 25
     press(c, "fuel:r")
     left = c.fuel.gal["l"]
     w.t += 3600
     c.tick()
-    assert c.fuel.gal["l"] == left and c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+    assert c.fuel.gal["l"] == left and 15 < c.fuel.gal["r"] < 16
     assert c.fuel_status == "FUEL RIGHT 15 GAL" and "click" not in c.describe("fuel:r")[1]
     w.paused = True
     w.t += 3600
     c.tick()
-    assert c.fuel.gal["r"] == pytest.approx(15, abs=.01)
+    assert 15 < c.fuel.gal["r"] < 16
 
 
 @pytest.mark.parametrize("coupled", [False, True])
@@ -634,3 +634,19 @@ def test_a_popped_breaker_shows_and_pushes_back_in(rig):
         assert shot() != flush and "popped" in c.describe(f"cb:{name}")[0]
         press(c, f"cb:{name}")
         assert not c.breakers_out and shot() == flush
+
+
+def test_fuel_burn_follows_the_power_in_use(rig):
+    c, w, _ = rig
+
+    def gph(**cmd):
+        w.sim.command(**cmd)
+        for _ in range(900):
+            w.tick(.1)
+            c.tick()
+        return c.fuel.gph
+    fast = gph(ias=112)
+    slow = gph(ias=85)
+    assert 8 < fast < 11 and slow < fast - 2.5                     # slowing down saves fuel
+    assert gph(vs=-500) < slow - 1
+    assert gph(vs=600) > fast                                      # full throttle

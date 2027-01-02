@@ -363,6 +363,11 @@ class SimModel:
         """The tachometer, with the power model and the engine running."""
         return performance.rpm(self.tas, self._sigma, self._vs_fpm, self._accel, self.bank)
 
+    @property
+    def engine_power(self) -> float:
+        """The share of full rated power in use, 0 to 1, with the power model and the engine running."""
+        return performance.power(self.rpm, self.tas, self._sigma)
+
     def _climb_limit(self) -> float:
         """The pilot lowers the nose rather than climb slower than the best climb speed (or the speed asked for, if less)."""
         floor = tas_from_ias(performance.VY_IAS_KT, self.altitude, self._oat_here())

@@ -269,7 +269,9 @@ class PhotoControls:
         self.hobbs_hours += h
         self._turn_dg(self.dg_drift * h)
         if self.ui.get("layout", "n7153w") == "n7153w" and self.w.systems.engine_ok:    # no fuel to manage on a panel without these gauges
-            self.fuel.burn(h, st.ias_kt, st.vs_fpm)
+            sim = self.w.sim
+            own = sim.has_power_model and not self.w.feed_live and not sim.engine_out
+            self.fuel.burn(h, st.ias_kt, st.vs_fpm, sim.engine_power if own else None)
         stopped = not (self.fuel.running and self.w.systems.engine_ok) and not self.w.feed_live       # X-Plane runs its own engine
         if stopped != self.w.sim.engine_out:
             if self.w.feed_live:

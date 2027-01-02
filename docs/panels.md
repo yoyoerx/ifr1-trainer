@@ -191,7 +191,9 @@ turns when you click its left or right half, and Shift turns it ten times as fas
 - **Fuel gauges**: the left gauge is the left tank. Click a gauge to switch to that tank. Each flight starts with 25 gallons
   a side, on the left tank, and only the tank in use runs down. The wheel over a gauge adds or drains a gallon (5 with Shift). The
   cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the
-  [flight planner](beyondatc.md) sends its aircraft's own. A climb burns up to 35% more and a descent up to 40% less. The top bar
+  [flight planner](beyondatc.md) sends its aircraft's own. Fuel burn
+  follows the engine's power: 7.2 gal/hr at 55%, 13.5 at full power, 1.5 idling, so slowing down or descending saves fuel. With an
+  X-Plane feed, or an airplane started faster than 140 knots, a climb burns up to 35% more than cruise and a descent up to 40% less. The top bar
   shows the tank in use and what is left in it, also while the enlarged GNS covers the gauges. If that tank runs dry, the
   engine quits: the fuel pressure drops to zero, the airplane slows to its best glide speed (80 mph) and glides down at about
   800 fpm. You can still steer, and the autopilot still steers, but it lets go of the altitude. Switch to a tank with fuel

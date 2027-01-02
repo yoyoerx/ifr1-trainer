@@ -2336,6 +2336,13 @@ is activated at BODRY, and the hold there follows (430 guide p. 6-10 to 6-12). N
 the hold, or in SUSP at the missed approach point. The entry follows from the course flown to the fix; begun over the fix, from the track.
 Vectors-To-Final still goes straight in.
 
+### F160 - Fuel burn did not follow the power
+
+Requested by the user 2027-01-02. On `n7153w` the burn of F109 went by the climb or descent alone, so 90 mph burned as much as 130. It now goes by
+the power the propeller takes (`performance.power`, F119). From the Cherokee C owner's handbook: 10 gal/hr at 75% (p. 2) and 7.2 at 55% (p. 26).
+The same line goes on to 13.5 at full power, which is also what a climb took before. Below 55% it goes down to 1.5 idling, an estimate. The mixture is not modelled. `--fuel-burn` and the planner's
+figure are the burn at 75%, and the rest scales with it. The old rule stays where there is no power figure: an X-Plane feed or a faster airplane.
+
 ---
 
 ## Not applicable to this trainer
