@@ -84,6 +84,7 @@ CONTROLS = {
     "next": ("r", *photo_panel.BUTTON),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
     **{f"cb:{k}": ("c", x, y, 34) for k, (x, y) in photo_panel.BREAKERS.items()},
+    **{f"sw:{k}": ("r", x - 30, y - 62, 60, 128) for k, ((x, y), _, _) in photo_panel.TOGGLES.items()},
     "fuel:l": ("r", 2529, 668, 146, 72), "fuel:r": ("r", 2858, 668, 153, 72),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -367,6 +368,8 @@ class PhotoControls:
             w.turn_by_hand(_TURN_DPS[key])
         elif unit == "cb":                     # push to reset
             self.breakers_out.discard(key)
+        elif unit == "sw":
+            w.systems.press(key)
         elif unit == "fuel":
             self.fuel.select(key)
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
@@ -591,6 +594,10 @@ class PhotoControls:
             what = {"gen": "Generator breaker, 60 amps (output)", "amp": "Amp breaker, 5 amps (field)",
                     "xpdr": "Transponder breaker, 5 amps", "gns": "GPS/COM breaker, 5 amps"}[key]
             return (what + ": popped", "click: push it back in") if key in self.breakers_out else (what, "in")
+        if unit == "sw":
+            what = {"avionics1": "Left avionics switch (GNS, audio panel)", "avionics2": "Center avionics switch (COM2, transponder)",
+                    "pitot_heat": "Pitot heat"}[key]
+            return f"{what}: {'on' if w.systems.switch[key] else 'off'}", "click: on/off"
         if unit == "fuel":
             side = "Left" if key == "l" else "Right"
             used = f"in use, {self.fuel.gph:.1f} gal/hr" if key == self.fuel.tank else "not in use"

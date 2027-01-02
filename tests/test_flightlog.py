@@ -71,3 +71,18 @@ def test_keeps_only_the_newest_files(tmp_path):
         (tmp_path / f"flight-20260101-0000{i:02d}.log").touch()
     flightlog.FlightLog(tmp_path).close()
     assert len(list(tmp_path.glob("flight-*.log"))) == flightlog.KEEP
+
+
+def test_each_approach_grade_is_written_once(tmp_path):
+    from scoring import ApproachResult
+    clock, (w, fr) = Clock(), _world()
+    w.score = NS(results=[])
+    log = flightlog.FlightLog(tmp_path / "flights", clock=clock)
+    log.sample(w, fr)
+    w.score.results.append(ApproachResult("KFDK ILS 23", "landed", 91))
+    for _ in range(3):
+        log.sample(w, fr)
+    log.grades(w)
+    log.close()
+    text = log.path.read_text(encoding="utf-8")
+    assert text.count("approach KFDK ILS 23: 91 of 100, within instrument rating tolerances, landed") == 1

@@ -174,7 +174,9 @@ SWITCHES = (("master", "MASTER", "1"), ("lights", "LIGHTS", "2"), ("pitot_heat",
             ("boost_pump", "BOOST PUMP", "5"), ("carb_heat", "CARB HEAT", "6"), ("alt_static", "ALTERNATE STATIC", "7"),
             ("vsi_glass", "BREAK VSI GLASS", "7"), ("breakers", "RESET BREAKERS", "8"), ("gns", "GNS", "9"),
             ("xpdr", "TRANSPONDER", "0"), ("audio", "AUDIO PANEL", "-"), ("mags", "MAGNETOS", "="), ("gns2", "GNS 2", "["),
-            ("ap", "AUTOPILOT", "]"))
+            ("ap", "AUTOPILOT", "]"), ("avionics1", "AVIONICS LEFT", "["), ("avionics2", "AVIONICS CENTER", "]"))
+# which avionics switch feeds what, in an airplane that has two (N7153W)
+_AVIONICS = {"gns": "avionics1", "audio": "avionics1", "com2": "avionics2", "xpdr": "avionics2"}
 # an airplane without an alternate static source, such as N7153W: the VSI's glass is the way in for the cabin air
 _GLASS_FIRST, _GLASS_LAST = "No alternate static source: BREAK VSI GLASS", "With its glass broken the VSI is no use, disbelieve it"
 # what a failed unit's own failure is called, and the one that may take its breaker out
@@ -254,12 +256,13 @@ class Systems:
     """The airplane's switches and what has failed. With nothing failed and nothing switched it changes nothing."""
 
     def __init__(self, allowed=(), count: int = 1, window=(5.0, 45.0), alert: str = "late", rng=None, alt_static: bool = True,
-                 gns2: bool = False, ap: bool = False):
+                 gns2: bool = False, ap: bool = False, avionics: bool = False):
         self.rng = rng or random.Random()
         self.alert_mode = alert
         self.has_alt_static = alt_static
         # a second GNS is COM2 and NAV2 as well
-        self._lacks = {"vsi_glass" if alt_static else "alt_static", "com2" if gns2 else "gns2", *(() if ap else ("ap",))}
+        self._lacks = {"vsi_glass" if alt_static else "alt_static", "com2" if gns2 else "gns2", *(() if ap else ("ap",)),
+                       *(() if avionics else ("avionics1", "avionics2"))}
         picked = self.rng.sample(list(allowed), min(max(0, int(count)), len(allowed)))
         # id -> second of flight it starts at
         self.due = {i: 60.0 * self.rng.uniform(*window) for i in picked}
@@ -272,7 +275,8 @@ class Systems:
         self.variant: dict[str, str] = {}
         self.switch = {"master": True, "lights": True, "pitot_heat": False, "com2": True, "boost_pump": False,
                        "carb_heat": False, "alt_static": False, "vsi_glass": False,
-                       "gns": True, "gns2": True, "xpdr": True, "audio": True, "ap": True}
+                       "gns": True, "gns2": True, "xpdr": True, "audio": True, "ap": True,
+                       "avionics1": True, "avionics2": True}
         self.mags = "BOTH"
         self.breakers_out: set[str] = set()       # "gen" (60 A output), "amp" (5 A field), "gns", "xpdr"; the panel's buttons reset them
         self.window_open = False
@@ -324,7 +328,10 @@ class Systems:
 
     @property
     def load_amps(self) -> float:
-        return sum(a for k, a in _AMPS.items() if k not in self._lacks and self.switch.get(k, True) and not self._cut(k))
+        return sum(a for k, a in _AMPS.items() if k not in self._lacks and self._switched_on(k) and not self._cut(k))
+
+    def _switched_on(self, what: str) -> bool:
+        return self.switch.get(what, True) and self.switch[_AVIONICS.get(what, "master")]
 
     def _cut(self, what: str) -> bool:
         """Its breaker is out, so it takes no current."""
@@ -345,7 +352,7 @@ class Systems:
 
     def powered(self, what: str) -> bool:
         """Whether it works: volts, its switch, its breaker, and the thing itself. Without a second GNS, "gns2" is NAV2."""
-        if self.volts < _MIN_VOLTS[what] or not self.switch.get(what, True) or self._cut(what) or what in self._hung:
+        if self.volts < _MIN_VOLTS[what] or not self._switched_on(what) or self._cut(what) or what in self._hung:
             return False
         if what == "com2" and "com2" in self._lacks:
             return self.powered("gns2")
@@ -432,7 +439,7 @@ class Systems:
         if fid == "raim":
             return self._alt_ft - self._climb_from >= 200.0
         if fid == "smoke":
-            return not self.switch["master"] or not self.switch[self._culprit]
+            return not self.switch["master"] or not self._switched_on(self._culprit)
         if fid in ("gns", "transponder"):
             return self.powered("gns" if fid == "gns" else "xpdr") or fid in self.read
         return fid in self.read
@@ -539,7 +546,7 @@ class Systems:
             elif how == "hung":
                 self._hung.add(unit)
         elif fid == "smoke":
-            on = [k for k in ("gns", "com2", "xpdr", "audio", "lights") if self.switch[k] and k not in self._lacks]
+            on = [k for k in ("gns", "com2", "xpdr", "audio", "lights") if self._switched_on(k) and k not in self._lacks]
             self._culprit = self.variant[fid] = self.rng.choice(on or ["gns"])
         elif fid == "airframe_ice":
             self._ice_ft = pressure_alt_ft
@@ -572,12 +579,12 @@ class Systems:
                 self.breakers_out.add("gen")
                 self._short_s = None
         for unit in _UNIT_FAILURE:
-            live = self.volts >= _MIN_VOLTS[unit] and self.switch[unit] and not self._cut(unit)
+            live = self.volts >= _MIN_VOLTS[unit] and self._switched_on(unit) and not self._cut(unit)
             self._off_s[unit] = 0.0 if live else self._off_s[unit] + dt
             if self._off_s[unit] >= _HANG_S:
                 self._hung.discard(unit)
         if self.active("smoke"):
-            burning = self.volts > 0.0 and self.switch[self._culprit]
+            burning = self.volts > 0.0 and self._switched_on(self._culprit)
             self.smell = min(4.0, self.smell + dt / _SMELL_S) if burning else max(0.0, min(1.0, self.smell) - dt / _SMELL_S)
         if self.alternator_on:
             self.charge = min(1.0, self.charge + (_CHARGE_AMPS + 15.0 * (1.0 - self.charge)) * dt / 3600.0 / _BATTERY_AH)
@@ -688,7 +695,7 @@ class Systems:
 
     @property
     def switches_text(self) -> str:
-        normal = ("master", "lights", "com2", "gns", "gns2", "xpdr", "audio", "ap")
+        normal = ("master", "avionics1", "avionics2", "lights", "com2", "gns", "gns2", "xpdr", "audio", "ap")
         on = [k for k, v in self.switch.items() if v and k not in normal] + ([f"magneto {self.mags}"] if self.mags != "BOTH" else [])
         off = [k for k in normal if not self.switch[k]]
         return ", ".join([f"{k} on" for k in on] + [f"{k} off" for k in off] + [f"{k} breaker out" for k in sorted(self.breakers_out)]) or "normal"

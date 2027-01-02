@@ -2218,6 +2218,9 @@ Requested by the user 2027-01-02. Every unit now has its own switch and load (`f
 GNS's switch is its COM volume knob (430W guide: "COM power/volume knob"). Without power the audio panel leaves COM1 on the
 pilot's headset. NAV2 and COM2 belong to the second GNS with `--dual`, and are radios of their own without it.
 
+The user on 2027-01-02: of the three toggles under N7153W's timers, left and center are avionics and right is pitot heat. The photo shows all
+three off; the panel draws the levers up when on (`photo_panel._lever_up`). Which radios each avionics switch feeds (`_AVIONICS`) is a guess.
+
 ### F123 - Eleven more failures
 
 Requested by the user 2027-01-02: those docs/failures.md listed as not simulated. `heading`, `turn`, `magneto`, `engine`, `airframe_ice`,
@@ -2283,6 +2286,28 @@ has the runway in sight. `breakout.Lookout` compares the true altitude with the 
 to the runway with the visibility. At 200 ft on a 3 degree glidepath the threshold is about 0.5 nm away, 0.55 statute miles, so with the usual
 1/2 mile only the approach lights show there. They therefore have a state of their own (14 CFR 91.175(c)(3) lists them first). Their
 lengths are the AIM's (2-1-1), by the type in NASR's `APT_RWY_END.csv`.
+
+### F153 - Flying the approach again without restarting the trainer
+
+Requested by the user 2027-01-02: after a landing or a crash the trainer had to be restarted. `\` now puts the airplane 5 nm before the
+initial approach fix, or on a vector to final (`restart.py`, `World.restart`). The vector keeps to FAA JO 7110.65: a track
+at most 30 degrees from the final approach course (5-9-2), meeting it 2 miles or more outside the approach gate (5-9-1), which is 3 nm
+before the final approach fix, and below the glideslope there. Heading and place allow for the wind. The GPS does what PROC's Activate does, with what the last attempt left
+(SUSP, the missed approach leg, CDI on VLOC) cleared. The altitude is the published one, raised to 1,000 ft above the highest terrain within
+3 nm; that margin and the distances are the trainer's own.
+
+Not offered with `--xplane-drive` or a live X-Plane feed. `VEHX` would move X-Plane's aircraft there, but ATC software follows the aircraft
+and has no way to be told; after a real go-around BeyondATC already lost count of its own vectors. That a jump confuses it is expected, not
+tried.
+
+### F156 - A grade for each approach
+
+Requested by the user 2027-01-02. The score covered the whole flight: it also counted the time frozen on the runway after landing, and a
+needle at its stop on vectors, so a real flight could get 0. Now each final approach is graded by itself. The tolerances are from FAA-S-ACS-8C
+(November 2023): no more than 3/4-scale deflection of either needle from the final approach fix (IR.VI.A.S12, IR.VI.B.S12) and altitude
+within 100 ft (IR.VI.A.S9). The points, the weights (course 40, glidepath 40, altitudes 20), the forgiven 2 seconds and the end of grading
+200 ft above the runway are the trainer's own. The FAA data has no minimums, so the grade gives the lowest height flown and does not judge
+it. Airspeed (within 10 knots in the standard) is reported but not graded, because the trainer holds the speed by itself.
 
 ---
 
