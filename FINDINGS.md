@@ -2232,6 +2232,19 @@ control yoke hides them in the photo, so the fuses were the image model's invent
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
 
+### F153 - Flying the approach again without restarting the trainer
+
+Requested by the user 2027-01-02: after a landing or a crash the trainer had to be restarted. `\` now puts the airplane 5 nm before the
+initial approach fix, or on a vector to final (`restart.py`, `World.restart`). The vector keeps to FAA JO 7110.65: a track
+at most 30 degrees from the final approach course (5-9-2), meeting it 2 miles or more outside the approach gate (5-9-1), which is 3 nm
+before the final approach fix, and below the glideslope there. Heading and place allow for the wind. The GPS does what PROC's Activate does, with what the last attempt left
+(SUSP, the missed approach leg, CDI on VLOC) cleared. The altitude is the published one, raised to 1,000 ft above the highest terrain within
+3 nm; that margin and the distances are the trainer's own.
+
+Not offered with `--xplane-drive` or a live X-Plane feed. `VEHX` would move X-Plane's aircraft there, but ATC software follows the aircraft
+and has no way to be told; after a real go-around BeyondATC already lost count of its own vectors. That a jump confuses it is expected, not
+tried.
+
 ---
 
 ## Not applicable to this trainer

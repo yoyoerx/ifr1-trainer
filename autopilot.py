@@ -303,6 +303,16 @@ class Autopilot:
         self._dev_prev = self._course_ref = None
         self._xtk_i = 0.0
 
+    def restart(self, heading_mag: float, altitude_ft: float) -> None:
+        """The airplane was put somewhere else: bug and selected altitude go there, and an engaged autopilot holds them,
+        with nothing left armed or captured and no alert."""
+        self.heading_bug, self.alt_preselect = norm360(heading_mag), float(altitude_ft)
+        if self.roll_engaged:
+            self._release_roll()
+            self.press_hdg()
+            self.press_alt()
+        self._reset_coupler()
+
     def disengage(self) -> None:
         self.engaged = False
         self.lateral = Lat.OFF

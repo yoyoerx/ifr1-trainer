@@ -134,3 +134,9 @@ same on both sides; the last change on either side wins, so a frequency BeyondAT
 in the trainer. IDENT is sent as well. Time warp is held at 1x while the trainer is flying X-Plane.
 It uses X-Plane's standard UDP port 49000 (`--xplane-host` for another machine); X-Plane must
 not have "Disable Incoming Traffic" set under Settings > Network.
+
+### Flying the approach again
+
+The trainer's [restart near the approach](controls.md#flying-the-approach-again) is off while it is linked to X-Plane. BeyondATC follows
+X-Plane's aircraft and keeps its own idea of how far along the flight is, and nothing can tell it that the aircraft was moved. Go
+around and ask for vectors instead, or practice the approach without the link.
