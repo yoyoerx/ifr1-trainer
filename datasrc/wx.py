@@ -237,6 +237,21 @@ class Metar:
         )
 
 
+def visibility_sm(raw: str) -> float | None:
+    """Prevailing visibility of a raw METAR in statute miles; ``None`` when it gives none in miles."""
+    m = re.search(r"\s([PM]?)(?:(\d+)\s)?(\d+)(?:/(\d+))?SM\b", raw.split(" RMK")[0])
+    if m is None:
+        return None
+    whole = float(m[2] or 0) if m[4] else 0.0          # "270 10SM": the first number was another group
+    return whole + float(m[3]) / float(m[4] or 1)
+
+
+def ceiling_ft(raw: str) -> int | None:
+    """Lowest BKN / OVC / VV layer of a raw METAR, feet AGL."""
+    hits = [int(h) * 100 for h in re.findall(r"\s(?:BKN|OVC|VV)(\d{3})", raw.split(" RMK")[0])]
+    return min(hits, default=None)
+
+
 @dataclass(frozen=True, slots=True)
 class Taf:
     station: str

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from dataclasses import dataclass, field, replace
 from datetime import date
 from enum import Enum
@@ -2904,6 +2905,21 @@ class GpsNav(GuidePages):
         if self.fpl.waypoints:
             return great_circle_nm(pos, self.fpl.waypoints[-1].pos)
         return None
+
+    def landing_target(self) -> tuple[object, str]:
+        """``(airport, runway ident)`` this flight is going to land at: an off-plan Direct-To airport, the loaded
+        approach's, or the last one of the plan. ``(None, "")`` without one; no runway for a circling approach."""
+        if self.dto is not None and self.dto.fpl_index < 0:
+            return self.db.airport(self.dto.target.ident), ""
+        wps = self.fpl.waypoints
+        if self._approach_active:
+            apt = self.db.airport(self._proc_airport)
+            legs = [w for w in wps if w.proc_kind == "approach"]
+            if apt is not None and legs:
+                m = re.match(r"[A-Z](\d\d[LRC]?)", legs[0].proc_ident)
+                name = f"RW{m[1]}" if m else ""
+                return apt, name if name in apt.runways else ""
+        return (self.db.airport(wps[-1].ident) if wps else None), ""
 
     def _dist_to_departure(self, pos: Point) -> float | None:
         """Great-circle nm to the first plan waypoint (the departure airport).

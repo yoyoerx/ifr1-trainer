@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, replace
 
 import config
+from breakout import parse_range
 
 from .route import PlanError
 
@@ -20,6 +21,7 @@ XPLANE_MODES = (("takeover", "Follow X-Plane until I press F12"), ("drive", "Fly
                 ("follow", "Only follow X-Plane"))
 
 
+_MILES = r"\d{1,2}(\.\d{1,2}|/[1-9]\d?)?"
 FAILURE_GROUP = "Failures allowed in the next flight"
 
 
@@ -61,6 +63,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("ap_course", "Controls", "HSI course pointer", "select",
            (("manual", "As I set it"), ("auto", "Follows the course"))),
     Option("altitude", "Flight", "Starting altitude (ft)", "number", hint="Blank starts at the cruise altitude.", limits=(0, 60000)),
+    Option("ceiling", "Flight", "Ceiling at the destination (ft)", "text", pattern=r"\d{1,5}(-\d{1,5})?", wanted="type feet, such as 300 or 200-600",
+           hint="Blank is its METAR. A range such as 200-600 picks one you are not told."),
+    Option("visibility", "Flight", "Visibility at the destination (miles)", "text", hint="Blank is its METAR. For example 1/2, or 0.5-2.",
+           pattern=rf"{_MILES}(-{_MILES})?", wanted="type miles, such as 1/2 or 0.5-2"),
     Option("time_warp", "Flight", "Time warp", "select", (("1", "Normal"), ("5", "5 times"), ("10", "10 times"), ("20", "20 times"))),
     Option("wx_auto_refresh", "Flight", "Keep METARs and TAFs up to date"),
     Option("flight_log", "Flight", "Keep a flight log", on="--flight-log"),
@@ -135,6 +141,11 @@ def clean(raw: dict | None, file_cfg: dict | None = None) -> dict:
                 raise PlanError(f"{o.label}: {o.wanted}, or leave it blank.")
             if o.key == "failure_window" and "-" in text and int(text.split("-")[0]) > int(text.split("-")[1]):
                 raise PlanError(f"{o.label}: put the smaller number first.")
+            if o.key in ("ceiling", "visibility"):
+                try:
+                    parse_range(text, o.label)
+                except ValueError as exc:
+                    raise PlanError(f"{exc}.") from None
             out[o.key] = text
     return out
 

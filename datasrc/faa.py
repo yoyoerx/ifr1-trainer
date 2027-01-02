@@ -68,6 +68,7 @@ NASR_KEEP = {
     "NAV_BASE.csv",
     "APT_BASE.csv",
     "APT_RWY.csv",
+    "APT_RWY_END.csv",
     "ILS_BASE.csv",
     "FRQ.csv",
     "FIX_BASE.csv",

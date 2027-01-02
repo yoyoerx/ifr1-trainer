@@ -135,8 +135,14 @@ def merge_runways(db: NavDatabase, data_dir: Path) -> int:
             continue
         surf = _SURFACE.get(row.get("SURFACE_TYPE_CODE", "").strip().upper().split("-")[0].split("/")[0], "Unknown")
         by_faa.setdefault(apt, {})[rid] = (surf, _LIGHTS.get(row.get("RWY_LGT_CODE", "").strip().upper(), "Unknown"))
+    lights: dict[str, dict[str, str]] = {}
+    ends = Path(data_dir) / "APT_RWY_END.csv"          # not kept before F150
+    for row in _rows(ends) if ends.exists() else ():
+        lights.setdefault(row.get("ARPT_ID", "").strip(), {})[row.get("RWY_END_ID", "").strip()] = \
+            (row.get("APCH_LGT_SYSTEM_CODE") or "").strip().upper()
     updated = 0
     for apt in db.airports.values():
+        apt.approach_lights = lights.get(apt.ident) or lights.get(icao_to_faa.get(apt.ident, "")) or {}
         info = by_faa.get(apt.ident) or by_faa.get(icao_to_faa.get(apt.ident, ""))
         if info:
             apt.rwy_info = dict(info)

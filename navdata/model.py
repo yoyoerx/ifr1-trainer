@@ -129,6 +129,8 @@ class Airport:
     comms: dict[str, list[float]] = field(default_factory=dict)  # "TWR"/"GND"/"ATIS"/... -> MHz
     # NASR APT_RWY: runway pair ("08/26", "18L/36R") -> (surface, lighting) as the GNS words them
     rwy_info: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # NASR APT_RWY_END: runway end ("08") -> its approach light system ("MALSR", "" = none); empty when NASR has no row
+    approach_lights: dict[str, str] = field(default_factory=dict)
     # NASR APT_BASE: "FREDERICK MD", "Public" / "Private" / "Military", and the fuel sold as the GNS words it
     city: str = ""
     use: str = ""
