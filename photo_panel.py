@@ -73,6 +73,9 @@ STRIPS = {
 _STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
 KNOBS = ((569, 550, 31), (931, 560, 38))
+# the alternator's circuit breakers (centre): the output's 60 amps and the field's 5
+BREAKERS = {"gen": (759, 1174), "amp": (843, 1174)}
+_BREAKER_CAP = (0, 9, 17)              # its push button: offset from the centre, radius
 BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
@@ -942,6 +945,24 @@ class PhotoPanel:
                 pygame.draw.rect(dst, c, m)
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
 
+    # -- circuit breakers -------------------------------------------------
+    def draw_breakers(self, dst, out) -> None:
+        """Those in ``out`` have popped: the button stands out of its collar, showing a white band."""
+        k = self.k
+        for name in out:
+            dx, dy, r = _BREAKER_CAP
+            x, y, q = (BREAKERS[name][0] + dx) * k, (BREAKERS[name][1] + dy) * k, max(3, round(r * k))
+            tx, ty = x - 11 * k, y + 13 * k            # toward the eye, as the fuses next to it stand out
+            big, c = pygame.Surface((32 * q, 32 * q), pygame.SRCALPHA), 16 * q          # drawn at 4x and smoothed
+            pygame.draw.circle(big, (0, 0, 0, 120), (c + 4 * (tx - x - 7 * k), c + 4 * (ty - y + 6 * k)), 4.6 * q)
+            for i in range(33):
+                pygame.draw.circle(big, (232, 230, 222) if i > 2 else (60, 58, 54), (c + (tx - x) * i / 8, c + (ty - y) * i / 8), 3.9 * q)
+            dst.blit(pygame.transform.smoothscale(big, (8 * q, 8 * q)), (x - 4 * q, y - 4 * q))
+            cap = pygame.Surface((2 * q, 2 * q), pygame.SRCALPHA)
+            cap.blit(self.bg, (0, 0), pygame.Rect(round(x) - q, round(y) - q, 2 * q, 2 * q))
+            cap.blit(self._mask(q), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            dst.blit(cap, (round(tx) - q, round(ty) - q))
+
     # -- the simulator-action button ---------------------------------------
     def _button(self, label: str) -> pygame.Surface:
         """The button with ``label`` lit ("" for none), at window size."""
@@ -1004,5 +1025,6 @@ class PhotoPanel:
         else:
             self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
                              function=controls.xpdr_function(g("pressure_alt_ft")))
+            self.draw_breakers(dst, controls.breakers_out)
             controls.draw_lit(dst, self)
             controls.draw_next(dst, self)

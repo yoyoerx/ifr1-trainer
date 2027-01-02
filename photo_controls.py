@@ -83,6 +83,7 @@ CONTROLS = {
     # have the simulator side taxi, take off or land (only there when linked to one)
     "next": ("r", *photo_panel.BUTTON),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
+    **{f"cb:{k}": ("c", x, y, 34) for k, (x, y) in photo_panel.BREAKERS.items()},
     "fuel:l": ("r", 2529, 668, 146, 72), "fuel:r": ("r", 2858, 668, 153, 72),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -164,6 +165,7 @@ class PhotoControls:
         self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
         self.dg_error = 0.0                   # heading indicator minus magnetic heading; it starts out set
         self.dg_drift = random.choice((-1, 1)) * random.uniform(*DG_DRIFT)
+        self.breakers_out: set[str] = set()   # "gen", "amp": those that have popped
         self.fuel = Fuel(fuel_gph)             # full, on the left tank
         self._hours_t = w.t
         self._hours_file = Path(hours_file) if hours_file else None
@@ -349,6 +351,8 @@ class PhotoControls:
             w.press_sim_action()
         elif unit == "turn":
             w.turn_by_hand(_TURN_DPS[key])
+        elif unit == "cb":                     # push to reset
+            self.breakers_out.discard(key)
         elif unit == "fuel":
             self.fuel.select(key)
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
@@ -550,6 +554,9 @@ class PhotoControls:
             hint = {"TAXI": "click when ATC has cleared you", "TAKEOFF": "click when ATC has cleared you",
                     "LAND": "click: it flies the approach and lands"}[what]
             return {"TAXI": "Taxi", "TAKEOFF": "Take off", "LAND": "Land"}[what], wait or hint
+        if unit == "cb":
+            what = "Generator breaker, 60 amps (output)" if key == "gen" else "Amp breaker, 5 amps (field)"
+            return (what + ": popped", "click: push it back in") if key in self.breakers_out else (what, "in")
         if unit == "fuel":
             side = "Left" if key == "l" else "Right"
             used = f"in use, {self.fuel.gph:.1f} gal/hr" if key == self.fuel.tank else "not in use"

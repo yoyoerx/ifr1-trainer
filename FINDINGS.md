@@ -2172,6 +2172,13 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F140 - N7153W's alternator breakers
+
+Reported by the user 2027-01-01: the two fuses left of the cigar lighter are really circuit breakers, labeled generator and amp. The
+control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
+with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
+output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
+
 ---
 
 ## Not applicable to this trainer

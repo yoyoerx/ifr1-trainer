@@ -162,6 +162,8 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
   follows the plan again.
 
+- **Circuit breakers** (GENERATOR and AMP, left of the cigar lighter): click one that has popped to push it back in. GENERATOR
+  is the alternator's 60 amp output and AMP its 5 amp field.
 - **Fuel gauges**: the left gauge is the left tank. Click a gauge to switch to that tank. Each flight starts with 25 gallons
   a side, on the left tank, and only the tank in use runs down. The wheel over a gauge adds or drains a gallon (5 with Shift). The
   cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the
