@@ -2210,7 +2210,7 @@ master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430
 
 Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
 An option could be turned on in the settings file but not off on the command line, so an unticked box would have done nothing; each on/off
-option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`). F117 to F129 belong to other work of the same day.
+option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`).
 
 ### F135 - Saved flights of the planner in the Flight Plan Catalog
 

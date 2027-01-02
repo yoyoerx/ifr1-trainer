@@ -71,10 +71,10 @@ OPTIONS: tuple[Option, ...] = (
     Option("xplane_host", "Tablet and X-Plane", "X-Plane's PC", "text", hint="Blank is this PC."),
     Option("failures", FAILURE_GROUP, "", "many"),
     Option("failure_count", FAILURE_GROUP, "How many of them happen", "number", hint="Blank is one.", limits=(1, 20)),
-    Option("failure_window", FAILURE_GROUP, "When, minutes into the flight", "text", hint="Blank is 5-45.",
-           pattern=r"\d{1,3}-\d{1,3}", wanted="type two numbers, such as 5-45"),
+    Option("failure_window", FAILURE_GROUP, "When, minutes into the flight", "text", hint="Blank is 5-45. One number is that minute, 0 is at once.",
+           pattern=r"\d{1,3}(-\d{1,3})?", wanted="type two numbers, such as 5-45, or one"),
     Option("failure_alert", FAILURE_GROUP, "Name it and open its checklist", "select",
-           (("late", "After a minute without the right action"), ("now", "At once"), ("never", "Never"))),
+           (("late", "Once I have had time to notice"), ("now", "At once"), ("never", "Never"))),
 )
 
 
@@ -133,6 +133,8 @@ def clean(raw: dict | None, file_cfg: dict | None = None) -> dict:
             text = str(v).strip()
             if text and not re.fullmatch(o.pattern, text):
                 raise PlanError(f"{o.label}: {o.wanted}, or leave it blank.")
+            if o.key == "failure_window" and "-" in text and int(text.split("-")[0]) > int(text.split("-")[1]):
+                raise PlanError(f"{o.label}: put the smaller number first.")
             out[o.key] = text
     return out
 
