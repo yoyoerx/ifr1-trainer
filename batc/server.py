@@ -27,7 +27,8 @@ from fuel import LB_PER_GAL
 from gpsnav import CATALOG_SIZE, VARIANT_430
 from planner_plans import FILE_NAME as TRAINER_PLANS
 
-from . import mora, ofp, route
+from . import launch, mora, ofp, route
+from .launch import PANELS
 from .route import PlanError
 from .weather import ManualWinds, Weather, to_cli, wind_points
 
@@ -46,13 +47,23 @@ AIRCRAFT = [dict(zip(_FIELDS, row)) for row in (
 )]
 
 
-PANELS = ("n7153w",)       # trainer dashboards made for one aircraft; "" is the standard one
-
-
 def with_speeds(rows: list[dict]) -> list[dict]:
     """Aircraft saved before the planner had Vy, Vref and a dashboard get starting values."""
     typical = {a["type"]: {k: a[k] for k in ("vy", "vref")} for a in AIRCRAFT}
     return [typical.get(r.get("type"), {}) | {"panel": default_panel(r.get("reg"))} | r for r in rows]
+
+
+def panel_for(aircraft: dict) -> str:
+    """The dashboard this aircraft opens in; "" for the standard one."""
+    panel = aircraft.get("panel", default_panel(aircraft.get("reg")))
+    return panel if panel in PANELS else ""
+
+
+def approaches(db, airport: str) -> list[dict]:
+    """The approaches to offer, named as the GPS names them."""
+    from gns430_screen import approach_name       # only here: it loads pygame
+    return [{"ident": p.ident, "name": approach_name(p.ident)[0], "trans": list(p.transition_names())}
+            for p in sorted(db.approaches(airport), key=lambda p: p.ident)]
 
 
 def default_panel(reg) -> str:
@@ -201,17 +212,33 @@ class App:
         return {"active": self.store.load("active-info.json", None), "cycle": self.db.cycle,
                 "link": time.time() - link.get("beat", 0) < 15, "fetched": link.get("fetched") or 0}
 
+    def approach_args(self, p) -> list[str]:
+        """``--approach`` for the approach picked in the planner. Like Load on the unit's own
+        approach page: it is added to the plan, and the pilot activates it."""
+        ident = str(p.form.get("appr") or "").strip().upper()
+        if not ident:
+            return []
+        proc = next((x for x in self.db.approaches(p.arr.ident) if x.ident == ident), None)
+        if proc is None:
+            raise PlanError(f"{p.arr.ident} has no approach {ident} in this cycle. Pick it again.")
+        trans = str(p.form.get("appr_trans") or "").strip().upper()
+        if trans and trans not in proc.transition_names():
+            raise PlanError(f"{ident} at {p.arr.ident} has no transition {trans}. Pick it again.")
+        return ["--approach", " ".join(x for x in (p.arr.ident, ident, trans) if x)]
+
     def fly_in_trainer(self, p, winds, *, xplane: bool = False) -> dict:
         """Start ``main.py`` on this route, with the planner's winds. ``xplane``
         links it to a running X-Plane: it follows the sim until F12."""
         if self.trainer is not None and self.trainer.poll() is None:
             raise PlanError("The IFR trainer is already running. Close it first.")
         form = p.form
-        cmd = [sys.executable, str(REPO / "main.py"), "--plan", " ".join(x.ident for x in p.points),
-               "--altitude", str(p.cruise_ft), "--tas", str(int(float(form["aircraft"]["tas"])))]
-        panel = form["aircraft"].get("panel", default_panel(form["aircraft"].get("reg")))
-        if panel in PANELS:
-            cmd += ["--layout", panel, "--unit", "430"]
+        chosen = launch.clean(self.store.load("launch.json", {}))
+        cmd = ["--plan", " ".join(x.ident for x in p.points),
+               "--altitude", chosen["altitude"] or str(p.cruise_ft), "--tas", str(int(float(form["aircraft"]["tas"])))]
+        cmd += self.approach_args(p)
+        aircraft_panel = panel_for(form["aircraft"])
+        cmd += launch.arguments(chosen, aircraft_panel=aircraft_panel, xplane=xplane)
+        if launch.panel_of(chosen, aircraft_panel) in PANELS:
             burn = float(form["aircraft"].get("burn") or 0)            # lb/hr; the gauges are in gallons
             if burn > 0:
                 cmd += ["--fuel-burn", f"{burn / LB_PER_GAL:.1f}"]
@@ -219,16 +246,15 @@ class App:
         if prof is not None:
             cmd += ["--winds-aloft", to_cli(prof)]
         if xplane:
-            if not xplane_answers():
+            if not xplane_answers(**({"host": chosen["xplane_host"]} if chosen["xplane_host"] else {})):
                 raise PlanError("X-Plane is not answering. Start X-Plane 12, load a flight, then try again.")
-            cmd += ["--xplane-feed", "--xplane-drive"]
         log = self.store.root / "trainer.log"
         with open(log, "wb") as f:
-            self.trainer = subprocess.Popen(cmd, cwd=REPO, stdout=f, stderr=subprocess.STDOUT)
+            self.trainer = subprocess.Popen([sys.executable, str(REPO / "main.py"), *cmd], cwd=REPO, stdout=f, stderr=subprocess.STDOUT)
         try:
             self.trainer.wait(timeout=4)
         except subprocess.TimeoutExpired:
-            return {"started": True}
+            return {"started": True, "command": "python main.py " + subprocess.list2cmdline(cmd)}
         tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:]
         raise PlanError("The IFR trainer closed straight away: " + (tail[0] if tail else "no message."))
 
@@ -240,6 +266,8 @@ class App:
             return self.flights()
         if path == "/api/aircraft":
             return with_speeds(self.store.load("aircraft.json", AIRCRAFT))
+        if path == "/api/launch":
+            return launch.describe(self.store.load("launch.json", {}))
         if path == "/api/airport":
             a = route.find_airport(self.db, q.get("id", ""))
             if a is None:
@@ -249,6 +277,7 @@ class App:
                 return {p.ident: sorted(route.split_transitions(p)[1]) for p in
                         sorted(self.db.procs(a.ident, kind), key=lambda p: p.ident)}
             return {"icao": a.ident, "name": a.name, "elev": a.elev_ft, "sids": procs("sid"), "stars": procs("star"),
+                    "approaches": approaches(self.db, a.ident),
                     "runways": [{"ident": r.number, "len": r.length_ft or 0}
                                 for r in sorted(a.runways.values(), key=lambda r: r.ident)]}
         return None
@@ -269,10 +298,14 @@ class App:
                 out["file"] = f"BATC_{p.dep.ident}{p.arr.ident}.fms"
                 (folder / out["file"]).write_text(ofp.fms_text(p, self.db.cycle), encoding="ascii", newline="\n")
             elif path in ("/api/trainer", "/api/trainer-xplane"):
-                self.fly_in_trainer(p, winds, xplane=path.endswith("-xplane"))
+                out |= self.fly_in_trainer(p, winds, xplane=path.endswith("-xplane"))
             return out
         if path == "/api/flights/gns":
             return self.mark_flight(str(b.get("name") or ""), bool(b.get("on")))
+        if path == "/api/launch/save":
+            chosen = launch.clean(b)
+            self.store.save("launch.json", chosen)
+            return {"values": chosen}
         for kind, file, key, default in (("flights", "flights.json", "name", []), ("aircraft", "aircraft.json", "id", AIRCRAFT)):
             if path not in (f"/api/{kind}/save", f"/api/{kind}/delete"):
                 continue

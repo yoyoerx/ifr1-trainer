@@ -36,7 +36,7 @@ python main.py --layout stack                      # everything on one page, wit
 python main.py --layout n7153w                     # photo panel of a Piper Cherokee
 python main.py --wx-station KBOS                   # fly a downloaded winds-aloft forecast
 python main.py --xplane-feed                       # follow X-Plane's aircraft
-python -m batc                                     # flight planner for BeyondATC
+python -m batc                                     # flight planner for BeyondATC, and tick boxes for these options
 ```
 
 ## Guides
