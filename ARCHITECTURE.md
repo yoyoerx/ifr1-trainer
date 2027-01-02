@@ -274,6 +274,9 @@ lines plus a 2-day, non-exportable, single-name certificate, all removed on exit
   `flights.json`, `active-plan.json` (what the link serves), `active-info.json`,
   `link-status.json` (link heartbeat + last fetch), `link-log.txt`, `trainer.log`,
   `hosts-backup.txt` (the hosts file before the link first changed it).
+- `launch.py` holds the one list of trainer options. The page draws its boxes from it, and `arguments` turns the choices
+  (`launch.json`) into `main.py` flags, leaving out what the trainer would do anyway. A new trainer option needs one line
+  there; a tick box also needs its `--no-` flag in `parse_args`. Failures come from the trainer's own `failures.py`, if it has one.
 - The API only answers requests whose Host (and Origin, if sent) is the planner itself.
 - Live winds: a calm-wind pass lays out the route, `weather.wind_points` picks whole-degree
   points about every 100 nm with their passing times, and each is an hourly

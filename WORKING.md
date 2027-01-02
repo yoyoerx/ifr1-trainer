@@ -55,6 +55,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F130: the planner has a "Fly in the trainer" section with the trainer's options as tick boxes and lists, and the
+  destination's approaches. It remembers them.
 - **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
   `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
 - **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's

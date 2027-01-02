@@ -8,6 +8,7 @@ import struct
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
@@ -15,7 +16,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 import main  # noqa: E402
-from batc import mora, ofp, route, server  # noqa: E402
+import config as config_mod  # noqa: E402
+from batc import launch, mora, ofp, route, server  # noqa: E402
 from batc.route import PlanError  # noqa: E402
 from batc.server import App  # noqa: E402
 from batc.weather import (ManualWinds, StationWinds, Weather, WindPoint, ceiling_ft, to_cli,  # noqa: E402
@@ -353,13 +355,13 @@ def test_xplane_button_links_the_trainer_to_a_running_sim(db, tmp_path, monkeypa
             raise server.subprocess.TimeoutExpired("main.py", timeout)
 
     monkeypatch.setattr(server.subprocess, "Popen", Trainer)
-    monkeypatch.setattr(server, "xplane_answers", lambda: False)
+    monkeypatch.setattr(server, "xplane_answers", lambda **kw: False)
     with pytest.raises(PlanError, match="X-Plane is not answering"):
         app.post("/api/trainer-xplane", _form())
     assert started == []
     app.post("/api/trainer", _form())                    # the plain button never needs X-Plane
     assert "--xplane-drive" not in started[0]
-    monkeypatch.setattr(server, "xplane_answers", lambda: True)
+    monkeypatch.setattr(server, "xplane_answers", lambda **kw: True)
     app.post("/api/trainer-xplane", _form())
     cfg = main.parse_args(started[1][2:])
     assert cfg.xplane_feed and cfg.xplane_drive and cfg.ap_course == "manual"
@@ -393,6 +395,125 @@ def test_aircraft_dashboard_reaches_the_trainer(db, tmp_path, monkeypatch):
     assert layout(panel="; rm")[0] == "gps"
     app.post("/api/aircraft/save", AC | {"reg": "N7153W"})
     assert app.get("/api/aircraft", {})[-1]["panel"] == "n7153w"
+
+
+@pytest.fixture
+def trainer(db, tmp_path, monkeypatch):
+    """``fly(form, xplane=False, **options)`` -> the trainer's own reading of the command it was started with."""
+    app, started = App(tmp_path, db=db, grid={}), []
+
+    class Trainer:
+        def __init__(self, cmd, **kw):
+            started.append(cmd)
+
+        def poll(self):
+            return 0
+
+        def wait(self, timeout):
+            raise server.subprocess.TimeoutExpired("main.py", timeout)
+
+    monkeypatch.setattr(server.subprocess, "Popen", Trainer)
+    monkeypatch.setattr(server, "xplane_answers", lambda **kw: True)
+    monkeypatch.setattr(config_mod, "find_config", lambda explicit=None: None)
+
+    def fly(form=None, *, xplane=False, **options):
+        app.post("/api/launch/save", options)
+        out = app.post("/api/trainer-xplane" if xplane else "/api/trainer", form or _form())
+        assert out["command"].startswith("python main.py --plan ")
+        return main.parse_args(started[-1][2:])
+    fly.app, fly.started = app, started
+    return fly
+
+
+def test_launch_options_reach_the_trainer(trainer):
+    plain = trainer()
+    assert (plain.layout, plain.unit, plain.altitude, plain.flight_log, plain.dual) == ("gps", "530", 6000, True, False)
+    assert not {"--terrain", "--layout", "--flight-log", "--no-flight-log"} & set(trainer.started[-1])
+    cfg = trainer(layout="steam", unit="530w", dual=True, terrain=True, no_device=True, manual=True, ap_test=True,
+                  ap_course="auto", altitude="3,500", time_warp="5", wx_auto_refresh=True, flight_log=False,
+                  gdl90=True, gdl90_discover=True, gdl90_host="192.168.1.20")
+    assert (cfg.layout, cfg.unit, cfg.altitude, cfg.time_warp, cfg.ap_course) == ("steam", "530w", 3500, 5, "auto")
+    assert cfg.dual and cfg.terrain and cfg.no_device and cfg.ap_test and cfg.wx_auto_refresh and cfg.gdl90 and cfg.gdl90_discover
+    assert not cfg.gps_follow and not cfg.flight_log and cfg.gdl90_host == "192.168.1.20"
+    assert trainer.app.get("/api/launch", {})["values"]["terrain"]                 # remembered
+
+
+def test_every_launch_option_is_one_the_trainer_has():
+    keys = {o.key for o in launch.OPTIONS} - {"xplane", *(o.key for o in launch.OPTIONS if o.group == launch.FAILURE_GROUP)}
+    assert keys <= set(config_mod.DEFAULTS)
+
+
+def test_launch_panel_overrules_the_aircrafts_own(trainer):
+    photo = _form(aircraft=AC | {"panel": "n7153w"})
+    cfg = trainer(photo)
+    assert (cfg.layout, cfg.unit, cfg.fuel_burn) == ("n7153w", "430", 11.5)
+    cfg = trainer(photo, layout="stack")
+    assert (cfg.layout, cfg.unit, cfg.fuel_burn) == ("stack", "530", 0)
+    assert trainer(layout="dual").dual                                            # the panel needs the second unit
+    with pytest.raises(PlanError, match="one GPS unit"):
+        trainer(photo, dual=True)
+
+
+def test_launch_rejects_what_the_trainer_cannot_use(trainer):
+    for bad in ({"altitude": "low"}, {"altitude": "99999"}, {"gdl90_host": "--config"}, {"xplane_host": "a b"}):
+        with pytest.raises(PlanError):
+            trainer(**bad)
+    assert trainer(layout="; rm", time_warp="7").layout == "gps"
+
+
+def test_unticked_boxes_turn_off_what_the_settings_file_turns_on(trainer, tmp_path, monkeypatch):
+    path = tmp_path / "octavi.json"
+    path.write_text(json.dumps({"terrain": True, "no_device": True, "flight_log": False, "xplane_feed": True,
+                                "gdl90_host": "10.0.0.5"}))
+    monkeypatch.setattr(config_mod, "find_config", lambda explicit=None: path)
+    shown = trainer.app.get("/api/launch", {})["values"]
+    assert shown["terrain"] and shown["no_device"] and not shown["flight_log"] and shown["gdl90_host"] == "10.0.0.5"
+    cfg = trainer()                                                               # nothing chosen: the file's settings
+    assert cfg.terrain and cfg.no_device and not cfg.flight_log
+    assert not cfg.xplane_feed                                                    # the plain button never links
+    cfg = trainer(terrain=False, no_device=False, flight_log=True, gdl90_host="")
+    assert not cfg.terrain and not cfg.no_device and cfg.flight_log and cfg.gdl90_host == "255.255.255.255"
+
+
+@pytest.mark.parametrize("mode, feed, drive", [("takeover", True, True), ("drive", False, True), ("follow", True, False)])
+def test_how_the_xplane_button_starts(trainer, mode, feed, drive):
+    cfg = trainer(xplane=True) if mode == "takeover" else None
+    if cfg is None:
+        trainer.app.post("/api/launch/save", {"xplane": mode})
+        trainer.app.post("/api/trainer-xplane", _form())
+        cfg = main.parse_args(trainer.started[-1][2:])
+    assert (cfg.xplane_feed, cfg.xplane_drive) == (feed, drive)
+
+
+def test_failure_boxes_come_from_the_trainers_list(monkeypatch):
+    monkeypatch.setattr(config_mod, "find_config", lambda explicit=None: None)
+    for key, value in {"failures": "", "failure_count": 1, "failure_window": "5-45", "failure_alert": "late"}.items():
+        monkeypatch.setitem(config_mod.DEFAULTS, key, value)
+    monkeypatch.setitem(sys.modules, "failures", None)                            # a trainer without failures
+    assert "failures" not in launch.describe({})["values"] and "failure_count" not in launch.describe({})["values"]
+    assert launch.arguments({"failures": ["vacuum"]}) == []
+    row = SimpleNamespace
+    monkeypatch.setitem(sys.modules, "failures", SimpleNamespace(FAILURES=(
+        row(id="alternator", label="Alternator", group="Electrical"), row(id="vacuum", label="Vacuum pump", group="Instruments"))))
+    shown = launch.describe({"failures": ["vacuum", "gone"]})
+    assert shown["values"]["failures"] == ["vacuum"]
+    assert launch.arguments({}) == launch.arguments({"failure_count": "2"}) == []
+    assert launch.arguments({"failures": ["vacuum", "alternator"], "failure_count": "2", "failure_window": "1-9", "failure_alert": "now"}) \
+        == ["--failures", "alternator,vacuum", "--failure-count", "2", "--failure-window", "1-9", "--failure-alert", "now"]
+    for bad in ({"failure_window": "soon"}, {"failure_count": "0"}):
+        with pytest.raises(PlanError):
+            launch.clean(bad)
+
+
+def test_the_picked_approach_is_loaded(trainer, db):
+    db.add_procedure(Procedure("KBBB", "I27", "approach", "I", {
+        "FIXCC": (_leg(10, "FIXCC", "IF"),), "": (_leg(20, "FIXBB", "IF"),)}))
+    assert trainer.app.get("/api/airport", {"id": "KBBB"})["approaches"] == [{"ident": "I27", "name": "ILS 27", "trans": ["FIXCC"]}]
+    assert trainer(_form(appr="I27", appr_trans="FIXCC")).approach == ["KBBB", "I27", "FIXCC"]
+    assert trainer(_form()).approach == []
+    for wrong in ({"appr": "I09"}, {"appr": "I27", "appr_trans": "NOPE"}):
+        with pytest.raises(PlanError, match="Pick it again"):
+            trainer(_form(**wrong))
 
 
 def test_xplane_answers_needs_a_position():

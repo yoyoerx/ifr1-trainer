@@ -2172,6 +2172,12 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F130 - Launching from the planner
+
+Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
+An option could be turned on in the settings file but not off on the command line, so an unticked box would have done nothing; each on/off
+option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`). F117 to F129 belong to other work of the same day.
+
 ---
 
 ## Not applicable to this trainer

@@ -251,6 +251,12 @@ def parse_args(argv=None) -> Config:
     p.add_argument("--time-warp", dest="time_warp", type=int, choices=TIME_WARP_LEVELS,
                    default=S, help="starting simulation speed multiplier "
                         "(1/5/10/20, keys 1-4 change it while running; default 1)")
+    # The opposites, for turning off what the settings file turns on. The planner uses them (batc/launch.py).
+    for key in ("wx_auto_refresh", "dual", "ap_test", "terrain", "manual", "xplane_feed", "xplane_drive",
+                "gdl90", "gdl90_discover"):
+        p.add_argument("--no-" + key.replace("_", "-"), dest=key, action="store_false", default=S, help=S)
+    p.add_argument("--device", dest="no_device", action="store_false", default=S, help=S)
+    p.add_argument("--flight-log", dest="flight_log", action="store_true", default=S, help=S)
     args = p.parse_args(argv)
     file_cfg = config_mod.load_config(getattr(args, "config", None))
     cli = {k: v for k, v in vars(args).items() if k != "config"}
