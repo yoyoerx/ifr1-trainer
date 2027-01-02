@@ -98,6 +98,7 @@ import config as config_mod
 import gns530 as gns530_mod
 import gns430 as gns430_mod
 import instruments as instr
+import performance
 import sim_model as simmod
 import windsaloft
 from autopilot import STD_RATE_DPS as _STD_RATE_DPS, Autopilot, Vert
@@ -283,6 +284,8 @@ def parse_args(argv=None) -> Config:
         merged["layout"] = "dual"          # --dual's own default, unless --layout overrides it
     if merged.get("layout") == "n7153w" and "unit" not in cli and "unit" not in file_cfg:
         merged["unit"] = "430"             # what the aircraft has
+    if merged.get("layout") == "n7153w" and "tas" not in cli and "tas" not in file_cfg:
+        merged["tas"] = 119.0              # a Cherokee 180 in cruise, as in the planner
     return Config(merged)
 
 
@@ -474,6 +477,7 @@ class World:
                                    tas_kt=cfg.tas, wind_from_deg=cfg.wind_from,
                                    wind_kt=cfg.wind_kt, winds_aloft=winds_aloft)
         self.sim.command(altitude=cfg.altitude, tas=cfg.tas)
+        self.sim.has_power_model = cfg.layout == "n7153w" and cfg.tas <= performance.MAX_TAS_KT
         # pseudo speed manager: an IAS set-point the pilot trims with the AP-mode
         # shifted inner knob (there is no throttle model). Not commanded until it
         # is first touched, so --tas still means "hold this TAS".
@@ -839,10 +843,14 @@ class World:
         held = self.ap.alt_hold_ft if self.ap.engaged else None
         return None if held is None else held - self.altimeter_error_ft
 
+    vsi = None                                # instruments.VerticalSpeed, from the first tick
+
     def _six_pack(self, st, dt: float):
+        self.vsi = self.vsi or instr.VerticalSpeed()
         sp = instr.six_pack(st, self.magvar, self.baro_inhg, self.pressure_inhg)
         return self.systems.indicate(
-            replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt)))
+            replace(sp, compass_deg=self.compass.update(sp.heading_deg, st.tas_kt, self.mag_dip, dt),
+                    vsi_fpm=self.vsi.update(sp.vsi_fpm, st.altitude_ft, dt)))
 
     winds_by_hand = False                     # changed in SETTINGS: a new forecast no longer replaces them
     ground = None                             # terrain.GroundGrid, the ground to hit

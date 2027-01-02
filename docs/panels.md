@@ -121,6 +121,15 @@ The heading indicator drifts like a real gyro, 1.5 to 3° every 15 minutes, left
 its knob to spin the card until it agrees with the compass, with the wings level and the speed steady. It starts
 each flight set correctly. The autopilot and the heading you steer use the true magnetic heading, not the card.
 
+The vertical speed indicator lags on every panel, as the real one does: the needle moves at once, and shows the rate 6 to 9
+seconds after it has settled. Use it for the trend first, and set the climb or descent with pitch and power.
+
+On this panel the speed, climb and tachometer depend on each other as in a Cherokee 180. Speed comes from power or from
+altitude: speeding up in level flight raises the RPM first, a descent at a steady speed lowers it, and a descent too steep
+for idle gains speed. Full throttle climbs about 750 fpm at sea level and less higher up, so a steeper climb costs speed,
+down to the best climb speed of 85 mph. The nose sits higher the slower you fly. A flight started faster than 140 knots, for
+another airplane, has none of this.
+
 The Hobbs meter's white last digit is tenths of an hour. The tachometer's hours and the Hobbs meter run with the
 flight, faster under time warp. The Hobbs runs at clock speed and the tach hours by engine speed (even at 2400 rpm).
 They start at the photo's readings and add up from one flight to the next, saved every 30 seconds and on exit in

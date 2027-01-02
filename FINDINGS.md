@@ -2173,6 +2173,30 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F117 - The vertical speed indicator had no lag
+
+Reported by the user 2027-01-01: the VSI was "very snappy". It showed the model's rate itself. A real one works through a calibrated leak: the
+needle shows the trend at once and the rate once it has settled, 6 to 9 seconds later (Pilot's Handbook of Aeronautical Knowledge,
+FAA-H-8083-25, p. 8-8; the Instrument Flying Handbook, FAA-H-8083-15B, pp. 6-6 and 7-4, describes the trend and the lag without a time). `instruments.VerticalSpeed` now lags the needle with a 2 second time constant, within 2% after 8 seconds. Only the needle lags: the
+autopilot, the terrain alerts and the landing report use the rate itself.
+
+### F118 - Speed, climb and RPM did not depend on each other
+
+Requested by the user 2027-01-01: if the speed goes up, either the altitude is coming down or the RPM has gone up. Checked on `n7153w`, where the
+tachometer was worked out from the speed and the vertical speed at that moment. Found wrong:
+- Speeding up in level flight, the RPM rose with the speed instead of before it; slowing down, it never dropped below the new cruise value.
+- Any climb held any speed: 1,000 fpm at cruise speed, where a Cherokee 180 climbs 750 at best, at 74 kt. A steep descent never gained speed.
+- In level flight the nose sat at the same height at 80 kt as at 120.
+
+`performance.py` now works out drag, thrust and propeller speed, and `SimModel` changes speed only with the thrust left over. The climb gives way
+before the speed drops below the best climb speed. This is an estimate fitted to the published figures (2,400 lb, 160 sq ft, 750 fpm at sea level,
+118 kt at 75%), not a handbook table. With an X-Plane feed the tachometer is still the old estimate. Other panels have no tachometer and hold
+any speed in any climb, since they stand for any airplane.
+
+Compared with the Instrument Flying Handbook, FAA-H-8083-15B: slowing in level flight takes power off, raises the nose, then puts some power
+back (p. 7-11); in a climb from cruise the speed falls to the climb speed and steadies (p. 7-14); on leveling off the VSI comes slowly to zero
+while the airspeed is already rising (p. 7-16); a turn needs more power for the same speed (p. 7-20). The trainer does all four.
+
 ### F120 - Failures in flight
 
 Requested by the user 2027-01-01: fail typical things, with their symptoms, alerts and remedies. `failures.Systems` runs in `World.tick`:
@@ -2181,13 +2205,6 @@ autopilot keep the truth. docs/failures.md has the list, the sources and the lim
 (pp. 9-10): the ammeter shows the alternator's load, so zero means no output; check the 5 amp field and 60 amp output breakers; else
 master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430 guide: INTEG (sec. 1), no airplane on the map (sec. 3.3),
 "Poor GPS coverage" (sec. 13). Guesses: N7153W has one master switch, and it has pitot heat and an alternate static source.
-
-### F140 - N7153W's alternator breakers
-
-Reported by the user 2027-01-01: the two fuses left of the cigar lighter are really circuit breakers, labeled generator and amp. The
-control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
-with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
-output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
 
 ### F130 - Launching from the planner
 
@@ -2201,6 +2218,13 @@ Requested by the user 2027-01-01. The limits are the real ones: 20 flight plans,
 31 waypoints in each" (430 guide sec. 5; the 530 guide says the same). The 430W guide gives 100 waypoints; the 530W is taken to have the
 same, where the trainer had 31 for every unit (`Variant.plan_max`). The units have no such link to a planner: a pilot would key the plans
 in. What happens when both sides change a plan (`planner_plans.py`) is therefore the trainer's own rule.
+
+### F140 - N7153W's alternator breakers
+
+Reported by the user 2027-01-01: the two fuses left of the cigar lighter are really circuit breakers, labeled generator and amp. The
+control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
+with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
+output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
 
 ---
 

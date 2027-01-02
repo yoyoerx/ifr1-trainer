@@ -46,12 +46,14 @@ as well, and the engine gauges show the failures. The other panels have no ammet
 
 Pitot heat and carburetor heat also prevent: that failure waits for as long as the heat is on.
 
-A full battery lasts a little under an hour with everything on, and about twice that with the lights and COM2 off. Switching the master
+A full battery lasts about 40 minutes with everything on, and about twice that with the lights and COM2 off. Switching the master
 off darkens all radios for as long as it is off.
 
 ### Where this comes from
 
 - The ammeter, the two breakers and the 30 seconds with the master off: the Cherokee owner's handbook (pp. 9-10).
+- The time the battery lasts, and the signs of vacuum, pitot and static failures: the FAA's Instrument Flying Handbook, FAA-H-8083-15B
+  (pp. 5-2, 5-3 and 11-4 to 11-8).
 - Carburetor ice, power loss, fuel and oil pressure: the emergency sections of the Cherokee 180 handbooks of 1969 and 1972.
 - INTEG, "Poor GPS coverage" and the missing airplane symbol: the GNS 430 Pilot's Guide.
 - The airspeed, altimeter and VSI errors are worked out from the pressures shut in the blocked lines.

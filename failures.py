@@ -100,7 +100,7 @@ SWITCHES = (("master", "MASTER"), ("lights", "LIGHTS"), ("pitot_heat", "PITOT HE
 # electrical: amps at 14 volts, and the lowest voltage each thing still works at (the Garmin radios need 11 V)
 _AMPS = {"instruments": 2.0, "audio": 0.5, "gns": 3.5, "com2": 0.6, "xpdr": 1.5, "lights": 9.0, "pitot_heat": 9.0, "boost_pump": 2.0}
 _MIN_VOLTS = {"gns": 11.0, "xpdr": 10.9, "ap": 10.8, "com2": 10.5, "turn": 10.2, "gauges": 10.0}
-_BATTERY_AH = 25.0
+_BATTERY_AH = 20.0                    # about 40 minutes with everything on (FAA-H-8083-15B p. 11-5)
 _CHARGE_AMPS = 2.0                    # into a full battery, in flight
 _RELAY_RESET_S = 30.0                 # the overvoltage relay lets go after this long with the master off
 _READ_S = 2.0                         # paging past a checklist is not reading it

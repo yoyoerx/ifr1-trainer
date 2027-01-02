@@ -31,7 +31,7 @@ octavi-trainer = "main:cli"
 py-modules = [
     "main", "config", "ifr1", "navmath", "gpsnav", "gns530", "gns430",
     "guide_extras", "guide_extras_screen", "user_waypoints", "stored_plans", "facility_search", "scheduler",
-    "unit_memory", "planner_plans", "unit_settings", "failures", "switches_window", "fuel",
+    "unit_memory", "planner_plans", "unit_settings", "failures", "switches_window", "fuel", "performance",
     "guide_pages", "gns430_screen", "gns430_map", "gns430_font", "gns430_bezel",
     "gns530_screen", "gns530_font", "gns530_bezel",
     "instruments", "sim_model", "radios", "autopilot", "render", "photo_panel", "photo_controls", "ident_audio",

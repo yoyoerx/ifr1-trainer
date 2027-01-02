@@ -1,0 +1,91 @@
+"""The N7153W panel's instruments agree with each other: speed, climb, pitch and tachometer (FINDINGS F117, F118)."""
+import pytest
+
+import performance as perf
+from instruments import VerticalSpeed
+from navmath import Point
+from sim_model import SimModel, density_ratio, tas_from_ias
+
+
+def cruise(ias=105.0):
+    s = SimModel(pos=Point(40.0, -74.0), heading_deg=90.0, altitude_ft=4000.0, tas_kt=tas_from_ias(ias, 4000.0))
+    s.has_power_model = True
+    s.command(altitude=4000.0, ias=ias)
+    fly(s, 20)
+    return s
+
+
+def fly(s, sec):
+    for _ in range(round(sec * 10)):
+        s.step(0.1)
+    return s.state
+
+
+def test_it_matches_the_published_figures():
+    assert perf.climb_at_full_throttle(74.0, 1.0) == pytest.approx(750, abs=40)
+    assert perf.climb_at_full_throttle(133.0, 1.0) == pytest.approx(0, abs=60)           # flat out
+    assert perf.full_throttle_rpm(132.0, 1.0) == pytest.approx(2700, abs=15)
+    assert 2300 < perf.rpm(118.0, density_ratio(7000), 0.0) < 2600                       # 75% cruise
+
+
+def test_speeding_up_level_raises_the_rpm_before_the_speed():
+    s = cruise()
+    rpm = s.rpm
+    s.command(ias=112.0)
+    st = fly(s, 2)
+    assert s.rpm > rpm + 80 and st.ias_kt < 107 and st.altitude_ft == pytest.approx(4000)
+    fly(s, 60)
+    assert s.state.ias_kt == pytest.approx(112, abs=.5) and rpm + 50 < s.rpm
+
+
+def test_slowing_down_level_takes_power_off_then_some_back_and_raises_the_nose():
+    s = cruise()
+    rpm, pitch = s.rpm, s.state.pitch_deg
+    s.command(ias=80.0)
+    fly(s, 5)
+    low = s.rpm
+    st = fly(s, 60)
+    assert low < s.rpm < rpm and st.ias_kt == pytest.approx(80, abs=.5) and st.pitch_deg > pitch + 3
+
+
+def test_a_descent_at_a_steady_speed_lowers_the_rpm():
+    s = cruise()
+    rpm = s.rpm
+    s.command(vs=-500.0)
+    st = fly(s, 20)
+    assert st.ias_kt == pytest.approx(105, abs=.5) and s.rpm < rpm - 150
+
+
+def test_a_descent_too_steep_for_idle_gains_speed():
+    s = cruise()
+    s.command(vs=-1600.0)
+    st = fly(s, 30)
+    assert st.ias_kt > 109 and s.rpm == pytest.approx(perf.idle_rpm(st.tas_kt), abs=2)
+
+
+def test_a_climb_too_steep_for_full_throttle_costs_speed_then_eases():
+    s = cruise()
+    s.command(vs=1600.0)
+    assert fly(s, 10).ias_kt < 100
+    st = fly(s, 80)
+    assert st.ias_kt == pytest.approx(perf.VY_IAS_KT, abs=1) and 350 < st.vs_fpm < 700
+    assert s.rpm == pytest.approx(perf.full_throttle_rpm(st.tas_kt, density_ratio(st.altitude_ft)), abs=2)
+
+
+@pytest.mark.parametrize("dt", [1 / 30, 0.5])
+def test_the_vsi_moves_at_once_and_settles_in_six_to_nine_seconds(dt):
+    v = VerticalSpeed()
+    v.update(0.0, 4000.0, dt)
+    t, shown = 0.0, []
+    while t < 9.0:
+        t += dt
+        shown.append((t, v.update(500.0, 4000.0, dt)))
+    assert 0 < shown[0][1] < 200                                        # the trend, not yet the rate
+    assert next(fpm for t, fpm in shown if t >= 3.0) < 420
+    assert next(fpm for t, fpm in shown if t >= 8.0) > 485
+
+
+def test_the_vsi_starts_afresh_after_a_reposition():
+    v = VerticalSpeed()
+    v.update(0.0, 4000.0, 0.1)
+    assert v.update(700.0, 9000.0, 0.1) == 700.0

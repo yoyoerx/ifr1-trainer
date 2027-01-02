@@ -595,7 +595,7 @@ def test_a_dry_tank_stops_the_engine_and_a_full_one_restarts_it(rig, coupled):
     st = w.sim.state
     assert st.ias_kt == pytest.approx(69.5, abs=.5) and -950 < st.vs_fpm < -700
     assert st.tas_kt * 101.27 / -st.vs_fpm == pytest.approx(9, abs=.2)
-    assert c.rpm(st.ias_kt, st.vs_fpm) < 1200
+    assert c.rpm() < 1200
     assert w.ap.roll_engaged is coupled and w.ap.vertical is autopilot.Vert.OFF
     press(c, "fuel:r")
     go(3)

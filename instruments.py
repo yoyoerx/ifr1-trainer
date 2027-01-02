@@ -208,7 +208,7 @@ class SixPack:
     bank_deg: float = 0.0
     altitude_ft: float = 0.0        # indicated: what the altimeter reads at its setting
     pressure_alt_ft: float = 0.0    # the altimeter at 29.92 (what the transponder reports)
-    vsi_fpm: float = 0.0
+    vsi_fpm: float = 0.0            # the rate itself from `six_pack`; `VerticalSpeed` adds the needle's lag
     heading_deg: float = 0.0        # magnetic
     turn_rate_dps: float = 0.0
     slip_skid: float = 0.0
@@ -530,6 +530,27 @@ class WetCompass:
             self._rate += (w * w * pull * err - 2.0 * self.DAMPING * w * self._rate) * dt
             self.offset = (self.offset + self._rate * dt + 180.0) % 360.0 - 180.0
         return norm360(heading_mag - self.offset)
+
+
+class VerticalSpeed:
+    """The VSI's calibrated leak: the needle starts to move at once (trend), and reads the rate once it has settled, 6 to
+    9 seconds later (FAA-H-8083-25, ch. 8). Stepped with the session's ``dt``, so time warp does not change it."""
+
+    LAG_S = 2.0             # the needle is within 2% of a steady rate after four of these
+    JUMP_FT = 300.0         # a bigger change of altitude in one step is a reposition, not flying
+
+    def __init__(self):
+        self.fpm: float | None = None
+        self._alt = 0.0
+
+    def update(self, vs_fpm: float, altitude_ft: float, dt: float) -> float:
+        """What the needle shows, fpm."""
+        if self.fpm is None or abs(altitude_ft - self._alt) > self.JUMP_FT:
+            self.fpm = vs_fpm
+        elif dt > 0.0:
+            self.fpm += (vs_fpm - self.fpm) * (1.0 - math.exp(-dt / self.LAG_S))
+        self._alt = altitude_ft
+        return self.fpm
 
 
 STD_INHG = 29.92

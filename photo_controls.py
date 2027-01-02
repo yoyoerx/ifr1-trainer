@@ -274,13 +274,17 @@ class PhotoControls:
                 self.w.sim.engine_out = False
             else:
                 self.w.set_engine(not stopped)
-        self.tach_hours += h * self.rpm(st.ias_kt, st.vs_fpm) / TACH_HOUR_RPM
+        self.tach_hours += h * self.rpm() / TACH_HOUR_RPM
         if self._clock() - self._hours_saved_at >= HOURS_SAVE_S:
             self.save_hours()
 
-    def rpm(self, ias_kt: float, vs_fpm: float) -> float:
-        out = self.w.sim.engine_out
-        return max(0.0, photo_panel.rpm_estimate(ias_kt, vs_fpm, windmilling=out) + (0.0 if out else self.w.systems.rpm_change(self.w.t)))
+    def rpm(self) -> float:
+        sim = self.w.sim
+        st = sim.state                         # a feed keeps this in step too
+        if sim.engine_out:
+            return photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm, windmilling=True)
+        own = sim.has_power_model and not self.w.feed_live
+        return max(0.0, (sim.rpm if own else photo_panel.rpm_estimate(st.ias_kt, st.vs_fpm)) + self.w.systems.rpm_change(self.w.t))
 
     @property
     def engine_strip(self) -> tuple[float, float, float]:

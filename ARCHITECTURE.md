@@ -91,7 +91,7 @@ driving X-Plane.
 | `radios.py` | COM, NAV, transponder, audio panel state, station reception, Morse keying. Pure. |
 | `ident_audio.py` | Plays the NAV idents `radios.py` keys and the autopilot's alert tone, on pygame's mixer. |
 | `autopilot.py` | S-TEC Fifty Five X style state machine. Emits commands for `SimModel`. Pure. |
-| `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, and the wet compass (`WetCompass`). Pure. |
+| `instruments.py` | CDI, HSI, bearing pointer, DME, marker and glideslope math into a `Panel`, the wet compass (`WetCompass`) and the VSI's lag (`VerticalSpeed`). Pure. |
 | `sim_model.py` | Point-mass aircraft: turns and climbs (eased into and out of), wind, IAS hold. |
 | `windsaloft.py` | Wind and temperature by altitude. Pure. |
 | `navmath.py` | Great-circle, cross-track, wind, turn, hold-entry and angle math. Pure. |
@@ -103,6 +103,7 @@ driving X-Plane.
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
 | `failures.py` | What can fail: the switches, electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |
 | `switches_window.py` | The `/` window: switches, system gauges, checklists, and what a click in it hit. |
+| `performance.py` | The `n7153w` panel's Cherokee: drag, thrust and propeller speed, so speed, climb and RPM agree. Pure. |
 | `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |
 | `photo_panel.py`, `photo_controls.py` | The `n7153w` photo panel, and its mouse controls. |
 
