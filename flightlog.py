@@ -73,6 +73,7 @@ class FlightLog:
         self._pending: dict[str, tuple[str, float]] = {}
         self._pos_t = -1e9
         self._messages: list[str] = []
+        self._graded = 0
         self._f = None
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -108,6 +109,7 @@ class FlightLog:
             else:
                 changed.append(k)
                 self._last[k] = v
+        self.grades(w)
         msgs = list(w.gns.messages)
         for m in msgs:
             if m not in self._messages:
@@ -121,6 +123,14 @@ class FlightLog:
             self._write(f"  at {o.pos.lat:.4f} {o.pos.lon:.4f}, {o.altitude_ft:.0f} ft, heading "
                         f"{_deg(o.heading_deg - w.magvar)}, track {_deg(o.track_deg - w.magvar)}, {o.gs_kt:.0f} kt"
                         + ("" if xtk is None else f", {abs(xtk):.2f} nm {'right' if xtk > 0 else 'left'} of course"))
+
+    def grades(self, w) -> None:
+        """Each approach's grade, once, as soon as it ends."""
+        results = getattr(getattr(w, "score", None), "results", [])
+        for r in results[self._graded:]:
+            for line in r.lines():
+                self._write(f"approach {line}" if line[0] != " " else line)
+        self._graded = len(results)
 
     def close(self) -> None:
         if self._f is not None:

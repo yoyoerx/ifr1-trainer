@@ -201,6 +201,7 @@ class Scene:
     systems: object = None           # failures.Systems: power, switches, what has failed
     ground_status: str = ""          # "" | "LANDED" | "CRASHED" - World._check_ground_contact
     touchdown: str = ""              # where and how it landed, see World._touchdown
+    score_lines: tuple = ()          # the grade of the approach that just ended (scoring.ApproachResult)
 
     # -- steam-panel extras (layout="steam") --
     layout: str = "gps"               # "gps" | "steam" | "dual"
@@ -323,10 +324,18 @@ class Renderer:
         shade.fill((0, 0, 0, 140))
         self.surf.blit(shade, (0, 0))
         pygame.draw.rect(self.surf, col, box, width=3)
+        if sc.score_lines:                   # enough text to need a plain background
+            lines = (sc.touchdown, *sc.score_lines)
+            bw = min(w - 12, max(self.f_sm.size(x)[0] for x in lines) + 40)
+            plate = pygame.Rect(w // 2 - bw // 2, h // 2 - 48, bw, 124 + 20 * len(sc.score_lines))
+            pygame.draw.rect(self.surf, (12, 16, 20), plate, border_radius=6)
+            pygame.draw.rect(self.surf, col, plate, width=1, border_radius=6)
         self._t(sc.ground_status, w // 2, h // 2 - 20, font=self.f_lg, color=col, center=True)
         if landed and sc.touchdown:
             self._t(sc.touchdown, w // 2, h // 2 + 12, font=self.f_sm, color=TEXT, center=True)
         self._t("simulation paused", w // 2, h // 2 + 36, font=self.f_sm, color=DIM, center=True)
+        for i, line in enumerate(sc.score_lines):
+            self._t(line, w // 2, h // 2 + 68 + 20 * i, font=self.f_sm, color=DIM if i else WHITE, center=True)
 
     # -- dual FMS layout (two stacked GNS units) ------------------------
     def _dual_layout(self, sc: Scene) -> None:

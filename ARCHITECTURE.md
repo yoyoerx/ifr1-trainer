@@ -98,7 +98,7 @@ driving X-Plane.
 | `landmap.py` | Reads the land map, `assets/basemap/land.bin`: tiles in three levels of detail, loaded as needed. |
 | `terrain.py` | The TERRAIN option: elevation grid, obstacles, colors, look-ahead and too-low alerts (`TerrainUnit`). Also `GroundGrid`, the ground to hit. |
 | `wmm.py` | World Magnetic Model 2025, for variation and dip at the aircraft. |
-| `scoring.py` | Grades the flying; printed on exit. Pure. |
+| `scoring.py` | Grades each final approach flown, from one `Sample` per tick (`World._score`). `new_attempt()` closes the current one when the airplane is repositioned. Pure. |
 | `flightlog.py` | Text log of modes, knobs and position in `data/logs/flights/` (newest 30 kept). |
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
 | `failures.py` | What can fail: the switches, electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |

@@ -57,6 +57,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F156: every approach flown gets its own grade, by the instrument rating's tolerances; parked time and vectors no
+  longer count. See `docs/scoring.md`.
 - **2027-01-01** — F120: `n7153w` has no alternate static source, so its remedy for a blocked static port is BREAK VSI GLASS.
 - **2027-01-01** — F121: the attitude indicator can fail alone (`attitude`), dead or spinning.
 - **2027-01-01** — F120: failures in flight (`--failures`), eleven to choose from, with switches and checklists on `/`. See `docs/failures.md`.

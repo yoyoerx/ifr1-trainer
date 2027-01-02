@@ -2232,6 +2232,15 @@ control yoke hides them in the photo, so the fuses were the image model's invent
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
 
+### F156 - A grade for each approach
+
+Requested by the user 2027-01-02. The score covered the whole flight: it also counted the time frozen on the runway after landing, and a
+needle at its stop on vectors, so a real flight could get 0. Now each final approach is graded by itself. The tolerances are from FAA-S-ACS-8C
+(November 2023): no more than 3/4-scale deflection of either needle from the final approach fix (IR.VI.A.S12, IR.VI.B.S12) and altitude
+within 100 ft (IR.VI.A.S9). The points, the weights (course 40, glidepath 40, altitudes 20), the forgiven 2 seconds and the end of grading
+200 ft above the runway are the trainer's own. The FAA data has no minimums, so the grade gives the lowest height flown and does not judge
+it. Airspeed (within 10 knots in the standard) is reported but not graded, because the trainer holds the speed by itself.
+
 ---
 
 ## Not applicable to this trainer

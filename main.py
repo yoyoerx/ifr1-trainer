@@ -507,7 +507,7 @@ class World:
         self.show_msg = False                 # Message page visible (MSG key / M)
         self.baro_inhg = instr.STD_INHG       # altimeter setting (COM2 shift knob)
         import scoring
-        self.score = scoring.ScoreTracker()   # grades the flying, printed on exit
+        self.score = scoring.ScoreTracker()   # grades each approach flown
         self.shift_latched = False            # knob-latched modifier for the current mode
         self._last_mode = None                # mode selector position (latch resets on change)
         self.ident_timer = 0.0               # seconds left on the transponder IDENT pulse
@@ -753,8 +753,7 @@ class World:
                                   st.altitude_ft, self.magvar)
             panel = self._panel(own_i, nav)
             sp = self._six_pack(st, dt)
-            self.score.sample(nav, st, panel, nav_head=n1,
-                              alt_target=self._held_altitude())
+            self._score(nav, st, panel, n1, dt)
             return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
         st = self.sim.state
@@ -810,8 +809,7 @@ class World:
                               st.altitude_ft, self.magvar)
         panel = self._panel(own_i, nav)
         sp = self._six_pack(st, dt)
-        self.score.sample(nav, st, panel, nav_head=n1,
-                          alt_target=self._held_altitude())
+        self._score(nav, st, panel, n1, dt)
         return Frame(st, nav, panel, n1, n2, sp, self._panel2(own_i))
 
     _xpdr_mode = ""                           # what the transponder goes back to when the power does
@@ -839,10 +837,51 @@ class World:
             self.ap.engaged = False
         self.sim.power = s.power_factor
 
-    def _held_altitude(self) -> float | None:
-        """The autopilot's held altitude as a true altitude, for the score."""
-        held = self.ap.alt_hold_ft if self.ap.engaged else None
-        return None if held is None else held - self.altimeter_error_ft
+    score_lines: tuple[str, ...] = ()         # the grade of the approach that ended the flight, for the LANDED screen
+    _graded = 0                               # how many of score.results have been announced
+    _final: tuple = ((), None)                # the loaded approach, and the flight plan it was worked out from
+
+    def _score(self, nav, st, panel, n1, dt: float) -> None:
+        """Feed the approach grader, and print the grade as soon as an approach ends."""
+        if self.paused and not self.ground_status:
+            return
+        import scoring
+        g, rx = self.gns, self.radios.nav1
+        plan = (getattr(g, "_proc_airport", ""), *g.fpl.waypoints)
+        if plan != self._final[0]:
+            from gns430_screen import approach_name
+            self._final = plan, scoring.loaded_final(g, lambda ident: approach_name(ident)[0])
+        final, to = self._final[1], g._active_index() if g.fpl.has_active_leg else -1
+        vloc = nav.cdi_source == "VLOC"
+        if final is not None:
+            flown = to <= final.map_index and to >= 0 and g.fpl.waypoints[to].proc_kind == "approach"
+            tuned = vloc and rx.is_localizer and rx.station_ident == g.approach_ref
+            if not (flown or tuned):
+                final = None
+        if final is None and vloc:
+            final = scoring.ils_final(rx)
+        cdi = panel.cdi
+        if vloc:
+            glide = n1.gs_deflection if n1.gs_valid and n1.is_localizer else None
+        else:
+            glide = cdi.vdev if cdi.vdev_valid else None
+        if self.feed_live:
+            steering = "by X-Plane"
+        elif self.ap.roll_engaged:
+            steering = "by autopilot"
+        else:
+            steering = "by GPS follow" if self.gps_follow else "by hand"
+        self.score.sample(scoring.Sample(
+            dt, st.pos, st.altitude_ft, st.track_deg, st.gs_kt, st.ias_kt, st.vs_fpm, to_index=to,
+            vectors=bool(g.dto is not None and g.dto.vtf), final=final, source=nav.cdi_source,
+            course=cdi.deflection if cdi.valid else None, glide=glide, steering=steering, ground=self.ground_status))
+        if not self.ground_status:
+            self.score_lines = ()
+        for result in self.score.results[self._graded:]:
+            print(result.headline())
+            if self.ground_status:
+                self.score_lines = (result.headline(), *result.details())
+        self._graded = len(self.score.results)
 
     vsi = None                                # instruments.VerticalSpeed, from the first tick
 
@@ -1522,7 +1561,8 @@ def run(cfg: Config) -> int:
             stack_tab=ui["stack_tab"], wind_from_deg=w.sim.current_wind()[0], wind_kt=w.sim.current_wind()[1],
             wind_aloft=w.sim.winds_aloft, wind_level=ui.get("wind_level"),
             plate_filter=ui["plate_filter"], panel2=fr.panel2,
-            systems=w.systems, ground_status=w.ground_status, touchdown=w.touchdown, gns_zoom=ui["gns_zoom"], photo=photo,
+            systems=w.systems, ground_status=w.ground_status, touchdown=w.touchdown,
+            score_lines=w.score_lines, gns_zoom=ui["gns_zoom"], photo=photo,
         ))
         pygame.display.flip()
 
@@ -1539,7 +1579,9 @@ def run(cfg: Config) -> int:
         device.close()
     if memory is not None:
         memory.save()
+    w.score.finish()
     if flight_log is not None:
+        flight_log.grades(w)
         flight_log.close()
     if w.feed is not None:
         w.feed.close()
@@ -1555,10 +1597,10 @@ def run(cfg: Config) -> int:
 
     for line in w.systems.debrief():
         print(line)
-    summary = w.score.summary()
-    if summary.scored:
-        for line in summary.lines():
-            print(line)
+    results = w.score.finish()
+    print(f"Approaches flown: {len(results)}" if results else "No approach flown to grade")
+    for result in results:
+        print("\n".join(result.lines()))
     return 0
 
 
