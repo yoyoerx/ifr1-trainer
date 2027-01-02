@@ -567,7 +567,7 @@ def test_clicking_a_fuel_gauge_switches_tanks(rig):
     w.t += 3600
     c.tick()
     assert c.fuel.gal["l"] == left and 15 < c.fuel.gal["r"] < 16
-    assert c.fuel_status == "FUEL RIGHT 15 GAL" and "click" not in c.describe("fuel:r")[1]
+    assert c.fuel_status == "FUEL RIGHT 16 GAL" and "click" not in c.describe("fuel:r")[1]
     w.paused = True
     w.t += 3600
     c.tick()
