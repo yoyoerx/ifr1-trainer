@@ -250,3 +250,16 @@ def test_the_trainer_grades_a_flight_and_shows_it_on_the_landed_screen():
     (r,) = w.score.results
     assert r.ending == "landed" and r.within and r.steering[0][0] == "by GPS follow"
     assert w.score_lines[0] == r.headline() and r.name == "KFDK RNAV 23Z"
+
+
+def test_restarting_keeps_the_grades_and_clears_the_landed_screen():
+    from test_render import _bare_world
+    g = _kfdk()
+    w = _bare_world(g.db)
+    w.gns = g
+    _fly(w.score)
+    _touch(w.score)
+    w.score_lines = ("old",)
+    w.score.new_attempt()
+    w.tick(0.1)
+    assert len(w.score.results) == 1 and w.score_lines == ()

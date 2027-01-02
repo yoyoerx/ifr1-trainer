@@ -103,6 +103,8 @@ driving X-Plane.
 | `render.py` | All pygame drawing except the photo panel. Works headless. |
 | `breakout.py` | What is in sight near the landing airport: in cloud, approach lights, runway. From cached METARs or `--ceiling` / `--visibility`. Stdlib and `navmath` only, no clock, no files. |
 | `failures.py` | What can fail: the switches (one per radio), electrical system, gyros, pitot-static lines and engine, when a failure starts, and the checklists. Stdlib only, no clock; the planner reads `FAILURES`. |
+| `restart.py` | Where the airplane goes to fly the loaded approach again (`\`): before the initial approach fix, or on a vector. Pure; `World.restart` moves it and counts `World.attempt`. |
+| `restart_window.py` | The `\` window and the line with the new heading and altitude. |
 | `switches_window.py` | The `/` window: switches, system gauges, checklists, and what a click in it hit. |
 | `performance.py` | The `n7153w` panel's Cherokee: drag, thrust and propeller speed, so speed, climb and RPM agree. Pure. |
 | `fuel.py` | The `n7153w` panel's two tanks, selector and burn rate. Pure. |

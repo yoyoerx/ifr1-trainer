@@ -2568,6 +2568,18 @@ class GpsNav(GuidePages):
         CDI needle remains off center until the aircraft is established on the final approach course" (sec. 6.5)."""
         wps = self.fpl.waypoints
         fix, pos = wps[faf].pos, self._pos or wps[faf].pos
+        course = self.final_course(faf)
+        back = destination(fix, reciprocal(course), max(5.0, great_circle_nm(pos, fix)))
+        self.direct_to(wps[faf], from_pos=back, vtf=True)
+        if self.variant.waas and along_track_nm(back, fix, pos) > great_circle_nm(back, fix):
+            # "If Vectors-to-Final is activated while on the FROM side of the FAF, automatic waypoint sequencing is
+            # suspended" and resumes on the TO side, within full-scale deflection (500W guide p. 118)
+            self._vtf_wait = self.suspended = True
+
+    def final_course(self, faf: int) -> float:
+        """The true final approach course at the FAF, ``faf`` in the flight plan."""
+        wps = self.fpl.waypoints
+        fix, pos = wps[faf].pos, self._pos or wps[faf].pos
         after = next((w.pos for w in wps[faf + 1:] if great_circle_nm(fix, w.pos) > 0.1), None)
         course = initial_bearing(fix, after) if after is not None else initial_bearing(pos, fix)
         before = wps[faf - 1]
@@ -2576,12 +2588,21 @@ class GpsNav(GuidePages):
             inbound = initial_bearing(before.pos, fix)     # the last leg before the FAF may be a few degrees off the final one
             if abs(angle_diff(inbound, course)) <= 30.0:
                 course = inbound
-        back = destination(fix, reciprocal(course), max(5.0, great_circle_nm(pos, fix)))
-        self.direct_to(wps[faf], from_pos=back, vtf=True)
-        if self.variant.waas and along_track_nm(back, fix, pos) > great_circle_nm(back, fix):
-            # "If Vectors-to-Final is activated while on the FROM side of the FAF, automatic waypoint sequencing is
-            # suspended" and resumes on the TO side, within full-scale deflection (500W guide p. 118)
-            self._vtf_wait = self.suspended = True
+        return course
+
+    def restart_approach(self, index: int, pos: Point, *, vtf: bool) -> None:
+        """The airplane was put at ``pos`` to fly the loaded approach again (F153): as after PROC's Activate, with what
+        the last attempt left behind cleared. ``index`` is the waypoint to go to."""
+        self._pos = pos
+        self.fpl.active = max(1, index)
+        self._susp_at = self._steep_key = self._restart_confirm = None
+        self.cdi_source, self._auto_vloc_done = "GPS", False
+        self._downgraded = self._aborted = False
+        self._cdi_scale_init = False                  # the scale for here at once, not ramped from there
+        if vtf:
+            self._vectors_to_final(index)
+        else:
+            self.direct_to(self.fpl.waypoints[index])
 
     # -- the per-loop update ----------------------------------------
     no_fix = False            # no position: no satellites received, or no power
