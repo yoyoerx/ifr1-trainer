@@ -56,7 +56,7 @@ FAILURES = (
         "Rises in a climb, falls in a descent: both are blocked",
         "Altimeter and VSI still work")),
     Failure("static", "Blocked static port", "Instruments", "ALTIMETER STUCK, VSI AT ZERO", (
-        "ALTERNATE STATIC open (without one: break the VSI glass)",
+        "ALTERNATE STATIC open",
         "Until then airspeed reads low above the altitude where it",
         "  blocked, and high below it: a trap in a descent",
         "With cabin air, altitude and airspeed read a little high"), 90.0),
@@ -103,6 +103,10 @@ ALERT_MODES = ("now", "late", "never")
 # (id, label) in the order of their number keys in the SWITCHES window
 SWITCHES = (("master", "MASTER"), ("lights", "LIGHTS"), ("pitot_heat", "PITOT HEAT"), ("com2", "COM2"), ("boost_pump", "BOOST PUMP"),
             ("carb_heat", "CARB HEAT"), ("alt_static", "ALTERNATE STATIC"), ("breakers", "RESET BREAKERS"))
+
+# an airplane without an alternate static source, such as N7153W: the VSI's glass is the way in for the cabin air
+_GLASS_SWITCH = ("vsi_glass", "BREAK VSI GLASS")
+_GLASS_FIRST, _GLASS_LAST = "No alternate static source: BREAK VSI GLASS", "With its glass broken the VSI is no use, disbelieve it"
 
 # electrical: amps at 14 volts, and the lowest voltage each thing still works at (the Garmin radios need 11 V)
 _AMPS = {"instruments": 2.0, "audio": 0.5, "gns": 3.5, "com2": 0.6, "xpdr": 1.5, "lights": 9.0, "pitot_heat": 9.0, "boost_pump": 2.0}
@@ -170,9 +174,10 @@ def _toward(x: float, target: float, step: float) -> float:
 class Systems:
     """The airplane's switches and what has failed. With nothing failed and nothing switched it changes nothing."""
 
-    def __init__(self, allowed=(), count: int = 1, window=(5.0, 45.0), alert: str = "late", rng=None):
+    def __init__(self, allowed=(), count: int = 1, window=(5.0, 45.0), alert: str = "late", rng=None, alt_static: bool = True):
         self.rng = rng or random.Random()
         self.alert_mode = alert
+        self.has_alt_static = alt_static
         picked = self.rng.sample(list(allowed), min(max(0, int(count)), len(allowed)))
         # id -> second of flight it starts at
         self.due = {i: 60.0 * self.rng.uniform(*window) for i in picked}
@@ -184,7 +189,7 @@ class Systems:
         self._page_s = 0.0
         self.variant: dict[str, str] = {}
         self.switch = {"master": True, "lights": True, "pitot_heat": False, "com2": True, "boost_pump": False,
-                       "carb_heat": False, "alt_static": False}
+                       "carb_heat": False, "alt_static": False, "vsi_glass": False}
         self.breakers_out: set[str] = set()       # "gen" (60 A output), "amp" (5 A field); the panel's buttons reset them
         self.window_open = False
         self.page: int | None = None              # the checklist that is open, an index into FAILURES
@@ -270,8 +275,10 @@ class Systems:
             return self._pitot <= 0.0 or self.switch["pitot_heat"]
         if fid == "carb_ice":
             return self.ice <= 0.0 or self.switch["carb_heat"]
-        if fid in ("static", "fuel_pump"):
-            return self.switch["alt_static" if fid == "static" else "boost_pump"]
+        if fid == "static":
+            return self.switch["alt_static"] or self.switch["vsi_glass"]
+        if fid == "fuel_pump":
+            return self.switch["boost_pump"]
         return fid in self.read
 
     @property
@@ -280,10 +287,22 @@ class Systems:
         todo = [i for i in self.began if i in self.named and i not in self.acted]
         return f"FAILED: {_BY_ID[todo[0]].label.upper()} ( / )" if todo else ""
 
+    @property
+    def switches(self) -> tuple[tuple[str, str], ...]:
+        """`SWITCHES`, as this airplane has them."""
+        return SWITCHES if self.has_alt_static else tuple(_GLASS_SWITCH if x[0] == "alt_static" else x for x in SWITCHES)
+
+    def steps(self, page: int) -> tuple[str, ...]:
+        """A checklist's lines, for this airplane."""
+        f = FAILURES[page]
+        return (_GLASS_FIRST, *f.steps[1:], _GLASS_LAST) if f.id == "static" and not self.has_alt_static else f.steps
+
     # -- the pilot's hands ------------------------------------------------
     def press(self, name: str) -> None:
         if name == "breakers":
             self.breakers_out.clear()
+        elif name == "vsi_glass":                 # no way back
+            self.switch[name] = True
         elif name in self.switch:
             self.switch[name] = not self.switch[name]
 
@@ -407,13 +426,16 @@ class Systems:
         """An `instruments.SixPack` as the failed systems show it. The wet compass and the ball need nothing."""
         new: dict[str, float] = {}
         static_ft, ias = sp.pressure_alt_ft, sp.airspeed_kt
-        if self.switch["alt_static"]:
+        glass = self.switch["vsi_glass"]
+        if self.switch["alt_static"] or (glass and self._static_held is not None):
             static_ft += _CABIN_STATIC_FT
             ias += _CABIN_STATIC_KT if ias > 30.0 else 0.0
         elif self._static_held is not None:
             static_ft = self._static_held
             new["vsi_fpm"] = 0.0
             ias = _ias_kt(_static_psf(sp.pressure_alt_ft) + _ram_psf(ias) - _static_psf(static_ft))
+        if glass:                                 # its case fills at once and its capsule through the leak: the wrong way round
+            new["vsi_fpm"] = -sp.vsi_fpm if self._static_held is not None else 0.0
         if self._pitot > 0.0:
             if self._ram_held is None:
                 ias *= 1.0 - self._pitot

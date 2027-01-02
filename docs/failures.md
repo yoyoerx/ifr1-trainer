@@ -23,6 +23,7 @@ what failed, when, and how long it took you to do the right thing. The flight lo
 Press `/` on any panel to open the window, and again (or `Esc`) to close it. While it is open:
 
 - `1` to `8`, or a click, work the switches: MASTER, LIGHTS, PITOT HEAT, COM2, BOOST PUMP, CARB HEAT, ALTERNATE STATIC, RESET BREAKERS.
+  On `n7153w` the seventh is BREAK VSI GLASS, as the airplane has no alternate static source. Broken is broken: it lasts the flight.
 - `Up` / `Down`, or a click, go through the checklists. They are listed by what you see, not by what has failed.
 - Below the switches are the gauges most panels lack: amps, vacuum, fuel and oil pressure, oil temperature.
 
@@ -37,7 +38,7 @@ as well, and the engine gauges show the failures. The other panels have no ammet
 | `vacuum` | Attitude and heading indicators drift off, slowly at first. Turn coordinator, compass and pitot-static instruments disagree | Partial panel, no-gyro vectors | Which way they drift |
 | `attitude` | Only the attitude indicator is wrong. Dead: it stops where it is, then sinks to one side over a minute and a half. Or it spins. Vacuum gauge, heading and all else are normal | Partial panel, but with the heading indicator | Dead or spinning, and which way |
 | `pitot` | Airspeed falls to zero, or acts like an altimeter: up in a climb, down in a descent | Pitot heat; fly a known power and attitude | Drain open, or blocked too |
-| `static` | Altimeter stuck, VSI at zero, airspeed low above that altitude and high below it | Alternate static source. Altitude and airspeed then read a little high | |
+| `static` | Altimeter stuck, VSI at zero, airspeed low above that altitude and high below it | Alternate static source, or on `n7153w` break the glass of the VSI. Altitude and airspeed then read a little high. With the glass broken the VSI is no use: it reads the wrong way round | |
 | `carb_ice` | RPM drops, airspeed follows, then roughness, and after about 10 minutes the engine stops | Full carburetor heat until it clears. It gets a little worse first | |
 | `fuel_pump` | Fuel pressure at zero, the engine stops seconds later | Boost pump on; the engine restarts in about 5 s | |
 | `oil` | Oil pressure falls to zero | Look at the temperature. Nearest airport either way | A leak: the temperature rises and the engine stops after 12 to 20 minutes. Or only the gauge |
@@ -55,6 +56,7 @@ off darkens all radios for as long as it is off.
 - The ammeter, the two breakers and the 30 seconds with the master off: the Cherokee owner's handbook (pp. 9-10).
 - The time the battery lasts, and the signs of vacuum, pitot and static failures: the FAA's Instrument Flying Handbook, FAA-H-8083-15B
   (pp. 5-2, 5-3 and 11-4 to 11-8).
+- Breaking the VSI glass: the same handbook (p. 11-8). That the needle then goes the wrong way is worked out from how a VSI is built.
 - Carburetor ice, power loss, fuel and oil pressure: the emergency sections of the Cherokee 180 handbooks of 1969 and 1972.
 - INTEG, "Poor GPS coverage" and the missing airplane symbol: the GNS 430 Pilot's Guide.
 - The airspeed, altimeter and VSI errors are worked out from the pressures shut in the blocked lines.

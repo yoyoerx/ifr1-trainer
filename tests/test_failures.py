@@ -138,6 +138,32 @@ def test_a_spinning_attitude_indicator_goes_all_the_way_round():
     assert max(map(abs, steps)) < 20 and s.vacuum_in == 5 and s.dg_offset == 0
 
 
+def test_without_an_alternate_static_source_the_vsi_glass_is_the_way_in():
+    s = systems("static", alt_static=False)
+    assert s.switches[6] == ("vsi_glass", "BREAK VSI GLASS") and "alt_static" not in dict(s.switches)
+    assert not any("ALTERNATE STATIC" in x for x in s.steps(failures.IDS.index("static")))
+    up = climbed(500)
+    run(s, 5)
+    assert s.indicate(up).altitude_ft == 5000 and s.indicate(up).vsi_fpm == 0 and s.indicate(up).airspeed_kt < 105
+    s.press("vsi_glass")
+    s.press("vsi_glass")                                     # it does not mend
+    run(s, 5)
+    assert s.indicate(up).altitude_ft == 5550 and s.indicate(up).airspeed_kt == 108 and s.indicate(up).vsi_fpm == -500
+    assert "static" in s.acted
+
+
+def test_glass_broken_for_nothing_costs_only_the_vsi():
+    s = systems(alt_static=False)
+    s.press("vsi_glass")
+    assert s.indicate(climbed(500)) == replace(climbed(500), vsi_fpm=0)
+
+
+def test_only_n7153w_lacks_the_alternate_static_source(rig):  # noqa: F811
+    for layout, name in (("steam", "alt_static"), ("n7153w", "vsi_glass")):
+        w = main_mod.World(main_mod.parse_args(["--layout", layout, "--no-device", "--plan", "ALFA BRAVO CHAR"]))
+        assert w.systems.switches[6][0] == name
+
+
 def test_the_attitude_failure_is_dealt_with_by_its_own_checklist():
     s = systems("attitude")
     for fid, done in (("vacuum", False), ("attitude", True)):
@@ -262,7 +288,8 @@ def test_every_checklist_fits_its_window():
     font = render._load_font("B612-Regular.ttf", 12, sysfallback="arial")
     room = switches_window.W - switches_window._LEFT_W - 36
     for f in failures.FAILURES:
-        assert max(font.size(s)[0] for s in f.steps) <= room, f.id
+        bare = failures.Systems(alt_static=False).steps(failures.IDS.index(f.id))
+        assert max(font.size(s)[0] for s in f.steps + bare) <= room and len(bare) < 10, f.id
         assert 34 + 26 + 20 * len(f.steps) <= switches_window.H - 27
     assert 34 + 21 * len(failures.FAILURES) <= switches_window.H - 8      # the list of them
 

@@ -483,7 +483,8 @@ class World:
         # is first touched, so --tas still means "hold this TAS".
         self.ias_target = round(simmod.ias_from_tas(cfg.tas, cfg.altitude))
         self._ias_managed = False
-        self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert)
+        self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert,
+                                        alt_static=cfg.layout != "n7153w")      # N7153W has none
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby
             self.radios.nav1.standby_mhz = self.gns.approach_freq
@@ -1867,8 +1868,8 @@ def _switches_key(k, systems) -> bool:
     if not systems.window_open:
         return False
     n = k - pygame.K_1 if pygame.K_1 <= k <= pygame.K_9 else k - pygame.K_KP1 if pygame.K_KP1 <= k <= pygame.K_KP9 else -1
-    if 0 <= n < len(failures.SWITCHES):
-        systems.press(failures.SWITCHES[n][0])
+    if 0 <= n < len(systems.switches):
+        systems.press(systems.switches[n][0])
     elif k in (pygame.K_UP, pygame.K_DOWN):
         systems.turn_page(-1 if k == pygame.K_UP else 1)
     else:

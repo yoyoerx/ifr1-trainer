@@ -2204,7 +2204,8 @@ it takes the power from the radios and the units, and `Systems.indicate` changes
 autopilot keep the truth. docs/failures.md has the list, the sources and the limits. The alternator follows the Cherokee owner's handbook
 (pp. 9-10): the ammeter shows the alternator's load, so zero means no output; check the 5 amp field and 60 amp output breakers; else
 master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430 guide: INTEG (sec. 1), no airplane on the map (sec. 3.3),
-"Poor GPS coverage" (sec. 13). Guesses: N7153W has one master switch, and it has pitot heat and an alternate static source.
+"Poor GPS coverage" (sec. 13). The user confirmed on 2027-01-01 that N7153W has one master
+switch and pitot heat, but no alternate static source: there the remedy is to break the VSI glass (FAA-H-8083-15B, p. 11-8).
 
 ### F121 - The attitude indicator failing alone
 
@@ -2229,7 +2230,7 @@ in. What happens when both sides change a plan (`planner_plans.py`) is therefore
 Reported by the user 2027-01-01: the two fuses left of the cigar lighter are really circuit breakers, labeled generator and amp. The
 control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
-output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
+output and AMP the field came from the handbook's wiring diagram; the user confirmed it on 2027-01-01.
 
 ---
 

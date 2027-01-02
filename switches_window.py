@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pygame
 
-from failures import BOOST_PSI, FAILURES, OIL_PSI, SWITCHES
+from failures import BOOST_PSI, FAILURES, OIL_PSI
 
 W, H = 640, 292
 _BG, _EDGE, _TEXT, _DIM = (18, 20, 23), (104, 110, 116), (236, 236, 228), (150, 156, 162)
@@ -44,7 +44,7 @@ def draw(surf: pygame.Surface, sc, fonts) -> dict[str, pygame.Rect]:
     x, y = box.x + 10, box.y + 8
     put("SWITCHES", x, y, _DIM, head)
     y += 22
-    for n, (name, label) in enumerate(SWITCHES, 1):
+    for n, (name, label) in enumerate(s.switches, 1):
         r = pygame.Rect(x, y, _LEFT_W, 19)
         pygame.draw.rect(surf, _ROW, r, border_radius=3)
         put(str(n), r.x + 5, y + 2, _DIM)
@@ -52,6 +52,8 @@ def draw(surf: pygame.Surface, sc, fonts) -> dict[str, pygame.Rect]:
         if name == "breakers":
             out = bool(s.breakers_out)
             put("POPPED" if out else "in", r.right - 6, y + 2, _AMBER if out else _DIM, right=True)
+        elif name == "vsi_glass":
+            put("BROKEN" if s.switch[name] else "intact", r.right - 6, y + 2, _AMBER if s.switch[name] else _DIM, right=True)
         else:
             on = s.switch[name]
             put("ON" if on else "OFF", r.right - 6, y + 2, _GREEN if on else _DIM, right=True)
@@ -83,7 +85,7 @@ def draw(surf: pygame.Surface, sc, fonts) -> dict[str, pygame.Rect]:
         f = FAILURES[s.page]
         put(f.sign, x, y, _AMBER, head)
         y += 26
-        for step in f.steps:
+        for step in s.steps(s.page):
             put(step, x, y)
             y += 20
         put(f"{f.label}  ({s.page + 1} of {len(FAILURES)})", x, box.bottom - 24, _DIM)

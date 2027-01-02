@@ -57,6 +57,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-01** — F120: `n7153w` has no alternate static source, so its remedy for a blocked static port is BREAK VSI GLASS.
 - **2027-01-01** — F121: the attitude indicator can fail alone (`attitude`), dead or spinning.
 - **2027-01-01** — F120: failures in flight (`--failures`), eleven to choose from, with switches and checklists on `/`. See `docs/failures.md`.
 - **2027-01-01** — F140: `n7153w` shows the alternator's two circuit breakers, GENERATOR and AMP, in place of two fuses.
