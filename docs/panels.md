@@ -142,11 +142,11 @@ button, and turn a knob with the wheel. On a double knob the cap is the small kn
 the large one (or hold Shift for the large one); click the cap to push it. A single knob also
 turns when you click its left or right half, and Shift turns it ten times as fast.
 
-- **GMA 340**: COM1/COM2 listen buttons, NAV1/NAV2 (the Morse ident), COM1/COM2 MIC, TEST. The other keys have nothing to act on.
+- **GMA 340**: COM1/COM2 listen buttons, NAV1/NAV2 (the Morse ident), COM1/COM2 MIC, TEST, and the PILOT knob: [power](failures.md#power-switches). The other keys have nothing to act on.
 - **GNS**: every key, both double knobs, the COM volume and the VLOC volume (push: ident tone
   on/off). The left knob tunes COM; push it for
   VLOC. Hold (or right-click) CLR for Default NAV and the COM flip-flop for 121.500.
-- **SL 40**: volume, flip-flop, tuning knob, EC, MON, MEM and RCL. The display shows the active
+- **SL 40**: volume (past zero: off), flip-flop, tuning knob, EC, MON, MEM and RCL. The display shows the active
   frequency, then `s` and the standby, with two decimals each, so 121.925 reads 121.92. The tooltips give all three.
 - **GTX 330**: every key. Type a squawk code with 0-7. FUNC shows pressure altitude, flight time or a
   count-up timer.
@@ -172,7 +172,7 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   follows the plan again.
 
 - **Circuit breakers** (GENERATOR and AMP, left of the cigar lighter): click one that has popped to push it back in. GENERATOR
-  is the alternator's 60 amp output and AMP its 5 amp field.
+  is the alternator's 60 amp output and AMP its 5 amp field. TXP and GPS/COM, below the timers, do the same for those two units.
 - **Fuel gauges**: the left gauge is the left tank. Click a gauge to switch to that tank. Each flight starts with 25 gallons
   a side, on the left tank, and only the tank in use runs down. The wheel over a gauge adds or drains a gallon (5 with Shift). The
   cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the

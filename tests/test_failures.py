@@ -10,7 +10,7 @@ import failures
 import main as main_mod
 import switches_window
 from instruments import SixPack
-from test_photo_controls import press, rig  # noqa: F401  (fixture)
+from test_photo_controls import press, rig, roll  # noqa: F401  (fixture)
 from test_render import db  # noqa: F401  (fixture)
 
 LEVEL = SixPack(airspeed_kt=105, pitch_deg=2, altitude_ft=5000, pressure_alt_ft=5000, heading_deg=90, turn_rate_dps=1)
@@ -140,7 +140,7 @@ def test_a_spinning_attitude_indicator_goes_all_the_way_round():
 
 def test_without_an_alternate_static_source_the_vsi_glass_is_the_way_in():
     s = systems("static", alt_static=False)
-    assert s.switches[6] == ("vsi_glass", "BREAK VSI GLASS") and "alt_static" not in dict(s.switches)
+    assert s.switches[6][:2] == ("vsi_glass", "BREAK VSI GLASS") and "alt_static" not in [x[0] for x in s.switches]
     assert not any("ALTERNATE STATIC" in x for x in s.steps(failures.IDS.index("static")))
     up = climbed(500)
     run(s, 5)
@@ -291,7 +291,10 @@ def test_every_checklist_fits_its_window():
         bare = failures.Systems(alt_static=False).steps(failures.IDS.index(f.id))
         assert max(font.size(s)[0] for s in f.steps + bare) <= room and len(bare) < 10, f.id
         assert 34 + 26 + 20 * len(f.steps) <= switches_window.H - 27
-    assert 34 + 21 * len(failures.FAILURES) <= switches_window.H - 8      # the list of them
+        assert font.size(f.sign)[0] <= (room - 6) // 2 - 10, f.id              # in the list, which has two columns
+    assert len(failures.FAILURES) <= 2 * switches_window._LIST_ROWS and 34 + 21 * switches_window._LIST_ROWS <= switches_window.H - 8
+    keys = [k for _, _, k in failures.Systems(gns2=True, ap=True).switches]
+    assert len(set(keys)) == len(keys) <= 2 * switches_window._ROWS
 
 
 # -- in the whole trainer ---------------------------------------------------------------------------
@@ -410,3 +413,226 @@ def test_every_panel_draws_every_failure_and_the_mouse_works_the_window(rig, mon
     w.systems.press("master")
     w.tick(.1)
     r.draw(sc)
+
+
+# -- the radios' own switches ------------------------------------------------------------------------
+def test_each_radio_has_a_switch_that_takes_its_load_off():
+    s = failures.Systems(gns2=True, ap=True)
+    for name, _, _ in s.switches:
+        if name in failures._AMPS and name not in ("pitot_heat", "boost_pump"):
+            before, what = s.amps, name
+            s.press(name)
+            assert s.amps == pytest.approx(before - failures._AMPS[name]), name
+            if what in failures._MIN_VOLTS:
+                assert not s.powered(what)
+            s.press(name)
+            assert s.amps == pytest.approx(before)
+    bare = failures.Systems()
+    assert not {"gns2", "ap"} & {n for n, _, _ in bare.switches} and bare.amps < s.amps
+    s.press("gns2")
+    assert not s.powered("com2") and "com2" not in [x[0] for x in s.switches]      # the second unit's own radio
+    assert bare.powered("gns2")                              # the NAV2 receiver, which then has no switch
+
+
+def test_the_switches_work_the_units(rig):  # noqa: F811
+    c, w, _ = rig
+    amps = w.systems.amps
+    w.radios.xpdr.set_mode("ALT")
+    w.tick(.1)
+    w.systems.press("xpdr")
+    w.tick(.1)
+    assert w.radios.xpdr.mode == "OFF" and w.systems.amps < amps
+    w.systems.press("xpdr")
+    w.tick(.1)
+    assert w.radios.xpdr.mode == "ALT"
+    press(c, "x:OFF")                                        # its own key is the same switch
+    w.tick(.1)
+    assert not w.systems.switch["xpdr"]
+    press(c, "x:SBY")
+    w.tick(.1)
+    assert w.systems.switch["xpdr"] and w.radios.xpdr.mode == "SBY"
+    w.systems.press("gns")
+    f = w.tick(.1)
+    assert not f.nav.valid and w.gns.no_fix and not w.gns.peek_messages()
+    press(c, "aud:pwr")
+    w.tick(.1)
+    a = w.radios.audio
+    assert a.hears("com1") and not a.hears("com2") and not a.powered
+
+
+def test_a_volume_knob_past_zero_switches_its_unit_off(rig, monkeypatch):  # noqa: F811
+    c, w, _ = rig
+    for knob, unit, vol in (("gns:comvol", "gns", "com1_vol"), ("sl:vol", "com2", "com2_vol")):
+        setattr(w.radios.audio, vol, .05)
+        roll(c, knob, -1, monkeypatch)
+        assert w.systems.switch[unit] and getattr(w.radios.audio, vol) == 0
+        roll(c, knob, -1, monkeypatch)
+        assert not w.systems.switch[unit] and "off" in c.describe(knob)[0]
+        roll(c, knob, 1, monkeypatch)
+        assert w.systems.switch[unit] and getattr(w.radios.audio, vol) == .05
+
+
+def test_every_switch_key_works_and_no_other_is_taken():
+    s = failures.Systems(gns2=True, ap=True)
+    assert not main_mod._switches_key(pygame.K_9, s)
+    s.open_window()
+    for name, key in (("gns", pygame.K_9), ("xpdr", pygame.K_KP0), ("audio", pygame.K_MINUS), ("gns2", pygame.K_LEFTBRACKET), ("master", pygame.K_KP1)):
+        assert main_mod._switches_key(key, s) and not s.switch[name], name
+    assert main_mod._switches_key(pygame.K_EQUALS, s) and s.mags == "L"
+    assert not main_mod._switches_key(pygame.K_n, s)
+
+
+# -- the other typical failures ----------------------------------------------------------------------
+def test_a_dead_heading_indicator_stays_put_and_a_spinning_one_goes_round():
+    s = systems("heading", "dead")
+    run(s, 5, heading_deg=90)
+    run(s, 5, heading_deg=300)
+    assert s.indicate(replace(LEVEL, heading_deg=300)).heading_deg == pytest.approx(90)
+    s = systems("heading", "spinning")
+    run(s, 1, heading_deg=90)
+    a = s.dg_offset
+    run(s, 2, heading_deg=90)
+    assert abs(abs(s.dg_offset - a) - 50) < 1 and s.vacuum_in == 5 and s.indicate(LEVEL).bank_deg == LEVEL.bank_deg
+
+
+def test_the_turn_coordinator_can_fail_alone():
+    s = systems("turn")
+    run(s, 1)
+    assert s.indicate(LEVEL).turn_rate_dps == 0 and s.powered("gauges") and s.amps > 0
+
+
+def test_the_good_magneto_runs_smooth():
+    s = systems("magneto", "L")
+    run(s, 1)
+    both = s.power_factor
+    assert s.rough and "ENGINE ROUGH" in s.symptoms and both < 1
+    s.press("mags")
+    run(s, 1)
+    assert s.mags == "L" and s.power_factor < both and "magneto" not in s.acted
+    s.press("mags")
+    run(s, 1)
+    assert s.mags == "R" and not s.rough and s.power_factor > both and "magneto" in s.acted
+    ok = systems()
+    ok.press("mags")
+    assert ok.rpm_change(1) == -75
+
+
+def test_an_engine_failed_for_good_does_not_restart():
+    s = systems("engine")
+    for name in ("boost_pump", "carb_heat", "mags"):
+        s.press(name)
+    run(s, 60)
+    assert not s.engine_ok and "engine" not in s.acted
+    s.window_open, s.page, s.squawk = True, failures.IDS.index("engine"), 7700
+    run(s, 5)
+    assert "engine" in s.acted
+
+
+def test_wing_ice_grows_until_the_airplane_leaves_it_and_takes_the_pitot_tube():
+    s = systems("airframe_ice")
+    run(s, 300)
+    assert .25 < s.air_ice < .4 and s.power_factor < .95 and "ICE ON THE WING" in s.symptoms
+    assert s.indicate(LEVEL).airspeed_kt < 5
+    s.press("pitot_heat")
+    run(s, 60)
+    assert s.indicate(LEVEL).airspeed_kt == 105 and "airframe_ice" not in s.acted
+    run(s, 400, pressure_alt_ft=3000)
+    assert s.air_ice == 0 and s.power_factor == 1 and "airframe_ice" in s.acted
+
+
+def test_lost_communications_need_the_other_radio_or_7600():
+    s = systems("com", "com1")
+    run(s, 1)
+    assert "ATC DOES NOT ANSWER" in s.symptoms and not s.acted
+    s.mic = "com2"
+    run(s, 1)
+    assert not s.symptoms and "com" in s.acted
+    s = systems("com", "both")
+    s.mic = "com2"
+    run(s, 1)
+    assert s.symptoms and not s.acted
+    s.squawk = 7600
+    run(s, 1)
+    assert "com" in s.acted
+
+
+@pytest.mark.parametrize("fid,unit", [("gns", "gns"), ("transponder", "xpdr")])
+def test_a_unit_comes_back_by_its_breaker_or_its_switch_or_not_at_all(fid, unit):
+    s = systems(fid, "breaker")
+    assert not s.powered(unit)
+    s.press("breakers")
+    assert s.powered(unit)
+    s = systems(fid, "hung")
+    s.press("breakers")
+    for wait, back in ((2, False), (6, True)):
+        s.press(unit)
+        run(s, wait)
+        s.press(unit)
+        assert s.powered(unit) is back
+    s = systems(fid, "dead")
+    s.press("breakers")
+    s.press(unit)
+    run(s, 10)
+    s.press(unit)
+    assert not s.powered(unit) and s.alternator_on
+
+
+def test_smoke_goes_with_the_master_and_comes_back_with_the_culprit():
+    s = systems("smoke", "com2")
+    run(s, 60)
+    assert "SMOKE IN THE CABIN" in s.symptoms
+    s.press("master")
+    run(s, 30)
+    assert not s.symptoms and "smoke" in s.acted
+    s.press("com2")
+    s.press("master")
+    run(s, 60)
+    assert not s.symptoms
+    s.press("com2")
+    run(s, 20)
+    assert "SMELL OF BURNING" in s.symptoms
+
+
+@pytest.mark.parametrize("how", ["roll left", "roll right", "pitch up", "pitch down"])
+def test_a_runaway_autopilot_lets_go_when_disconnected(rig, how):  # noqa: F811
+    _, w, _ = rig
+    w.systems = failures.Systems(("autopilot",), window=(0, 0), ap=True)
+    w.systems.rng.choice = lambda options: how if how in options else options[0]
+    for _ in range(20):
+        w.tick(.1)
+    assert not w.systems.began                               # nothing to go wrong with yet
+    w.ap.engage()
+    w.ap.press_hdg()
+    w.ap.press_alt()
+    w.gps_follow = False                                     # so that level flight by hand comes after it
+    w.ap.heading_bug = w.sim.heading - w.magvar
+    hdg, alt = w.sim.heading, w.sim.altitude
+    for _ in range(200):
+        w.tick(.1)
+    turned, climbed_ft = (w.sim.heading - hdg + 180) % 360 - 180, w.sim.altitude - alt
+    if "roll" in how:
+        assert turned * (1 if "right" in how else -1) > 30 and abs(climbed_ft) < 20
+    else:
+        assert climbed_ft * (1 if "up" in how else -1) > 100 and abs(turned) < 2 and w.ap.trim
+    w.ap.disconnect()
+    for _ in range(100):
+        w.tick(.1)
+    hdg, alt = w.sim.heading, w.sim.altitude
+    for _ in range(50):
+        w.tick(.1)
+    assert abs(w.sim.heading - hdg) < .5 and abs(w.sim.altitude - alt) < 2 and "autopilot" in w.systems.acted
+
+
+def test_integrity_is_lost_only_past_the_final_approach_fix(rig):  # noqa: F811
+    _, w, _ = rig
+    w.systems = failures.Systems(("raim",), window=(0, 0), alert="never")
+    w.tick(.1)
+    assert not w.systems.began and "did not come up" in w.systems.debrief()[0]
+    g = w.gns
+    g.fpl.waypoints = [replace(x, is_faf=i == 0, is_map=i == 2) for i, x in enumerate(g.fpl.waypoints)]
+    g._approach_active = True
+    f = w.tick(.1)
+    f = w.tick(.1)
+    assert "raim" in w.systems.began and not f.nav.valid and "RAIM position warning" in g.peek_messages()
+    w.systems.step(.1, pressure_alt_ft=w.pressure_alt_ft + 300)
+    assert "raim" in w.systems.acted

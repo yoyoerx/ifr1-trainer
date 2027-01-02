@@ -2606,9 +2606,9 @@ class GpsNav(GuidePages):
     # -- the per-loop update ----------------------------------------
     no_fix = False            # no position: no satellites received, or no power
 
-    def set_no_fix(self, lost: bool, powered: bool = True) -> None:
+    def set_no_fix(self, lost: bool, powered: bool = True, message: str = "Poor GPS coverage") -> None:
         if lost and powered and not self.no_fix:
-            self.messages.append("Poor GPS coverage")
+            self.messages.append(message)
         self.no_fix = lost
 
     def update(self, pos: Point, track_deg: float, gs_kt: float,
