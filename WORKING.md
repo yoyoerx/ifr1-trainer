@@ -40,8 +40,6 @@ Built and tested by the test suite, but not yet confirmed in use:
 ## Known gaps
 
 **GNS**
-- [ ] A Direct-To or "Activate Approach?" to a fix with a hold in lieu of a procedure turn (DALAC on the KLNS ILS 8) goes straight on
-      past the fix instead of flying the hold
 - [ ] 530W: no DPRT or OCN modes, LOW ALT, yellow LPV downgrade message, Data Field Configuration page, COM presets or arrival alarm
 - [ ] Several AUX items are greyed out, such as Density Alt / TAS / Winds and RAIM Prediction
 
@@ -61,6 +59,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F159: a Direct-To or "Activate Approach?" to a fix with a hold in lieu of a procedure turn flies the hold.
 - **2027-01-02** — F148: a GNS that is switched on again goes through its startup pages, self-test and satellite search, and its active plan
   is gone. `--gns-startup` begins a flight that way. See `docs/panels.md`.
 - **2027-01-02** — F146, F147: the Fuel Planning and Checklists pages. F145: SUSP comes when the missed approach point is crossed. F149: no

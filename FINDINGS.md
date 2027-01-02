@@ -2309,6 +2309,14 @@ within 100 ft (IR.VI.A.S9). The points, the weights (course 40, glidepath 40, al
 200 ft above the runway are the trainer's own. The FAA data has no minimums, so the grade gives the lowest height flown and does not judge
 it. Airspeed (within 10 knots in the standard) is reported but not graded, because the trainer holds the speed by itself.
 
+### F159 - Direct-To skipped the hold at the fix it went to
+
+Reported by the user 2027-01-02: going direct to DALAC on the KLNS ILS 8 went straight on past it. Only a leg of the plan ended in its hold; a
+Direct-To went on to the next waypoint, and "Activate Approach?" is a Direct-To as well. The guide flies exactly this case: the approach
+is activated at BODRY, and the hold there follows (430 guide p. 6-10 to 6-12). Now a Direct-To to a fix of the plan ends as that leg would: in
+the hold, or in SUSP at the missed approach point. The entry follows from the course flown to the fix; begun over the fix, from the track.
+Vectors-To-Final still goes straight in.
+
 ---
 
 ## Not applicable to this trainer

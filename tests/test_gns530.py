@@ -5,6 +5,7 @@ Geometry is hand-placed on the -74 deg meridian so desired tracks are ~0 deg
 course" == east == +xtk.
 """
 
+import dataclasses
 import math
 import os
 import sys
@@ -311,6 +312,63 @@ def _hold_procedure(db):
     g.load_procedure("KTST", "I36")
     g.fpl.activate_leg(g.fpl.index_of("CHAR"))
     return g
+
+
+@pytest.mark.parametrize("how", ["direct-to", "activate approach"])
+def test_going_direct_to_a_hold_in_lieu_of_pt_flies_it(db, how):
+    """F159: DALAC on the KLNS ILS 8. 430 guide p. 6-10: the approach is activated with the holding fix as its IAF."""
+    g = _hold_procedure(db)
+    start = Point(40.7, -74.0)
+    g.update(start, 0.0, 120.0)
+    if how == "direct-to":
+        assert g.direct_to("CHAR")
+    else:
+        g._activate_approach(vtf=False)
+    assert g.dto is not None and g.dto.target.hold
+    seen = _fly_needle(g, start)
+    modes = [ns.mode for ns in seen]
+    assert modes[0] == "DTO" and "HOLD" in modes and modes[-1] == "LEG"
+    assert g.fpl.to_wp.ident == "DELT2" and g.dto is None and not g.suspended
+    g.direct_to("CHAR")                                  # and back to it: the hold again
+    c = next(w for w in g.fpl.waypoints if w.hold)
+    g.update(destination(c.pos, 180.0, 0.1), 0.0, 120.0)
+    assert g._hold_state is not None
+
+
+def test_direct_to_over_the_holding_fix_enters_from_the_track_flown(db):
+    g = _hold_procedure(db)
+    c = next(w for w in g.fpl.waypoints if w.hold)
+    past = destination(c.pos, 0.0, 0.1)                  # the course back to the fix would be 180
+    g.update(past, 0.0, 120.0)
+    g._hold_state, g.suspended = None, False
+    g.direct_to("CHAR")
+    g.update(past, 0.0, 120.0)
+    assert g._hold_state["entry"] == "direct"
+
+
+def test_vectors_to_final_goes_past_a_hold_at_the_faf(db):
+    g = _hold_procedure(db)
+    i = next(i for i, w in enumerate(g.fpl.waypoints) if w.hold)
+    c = g.fpl.waypoints[i]
+    g.update(destination(c.pos, 180.0, 5.0), 0.0, 120.0)
+    g._vectors_to_final(i)
+    g.update(destination(c.pos, g.dto.course, 0.05), 0.0, 120.0)
+    assert g._hold_state is None and g.dto is None and g.fpl.active == i + 1
+
+
+def test_direct_to_the_missed_approach_point_suspends_there(db):
+    g = _hold_procedure(db)
+    i = next(i for i, w in enumerate(g.fpl.waypoints) if w.hold)
+    c = g.fpl.waypoints[i] = dataclasses.replace(g.fpl.waypoints[i], hold=False, is_map=True)
+    g.update(destination(c.pos, 180.0, 5.0), 0.0, 120.0)
+    g.direct_to("CHAR")
+    g.update(destination(c.pos, 180.0, 0.1), 0.0, 120.0)
+    assert not g.suspended
+    g.update(destination(c.pos, 0.0, 0.1), 0.0, 120.0)
+    assert g.suspended and g.nav.to_ident == "CHAR" and g.nav.to_from == "FROM"
+    g.toggle_suspend()
+    g.update(destination(c.pos, 0.0, 0.2), 0.0, 120.0)
+    assert not g.suspended and g.fpl.to_wp.ident == "DELT2"
 
 
 # --------------------------------------------------------------------------- #

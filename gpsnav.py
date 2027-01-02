@@ -1297,6 +1297,7 @@ class GpsNav(GuidePages):
         self.suspended = False
         self.obs_active = False
         self._hold_state = None           # Direct-To abandons any hold in progress
+        self._susp_at = None              # and a hold or missed approach point it goes back to counts again
         return True
 
     def cancel_direct_to(self) -> None:
@@ -2750,13 +2751,19 @@ class GpsNav(GuidePages):
         # Uses the same (capped) anticip as _should_sequence below so this check
         # always wins the race and short-circuits it via self.suspended.
         # The (active, ident) latch means un-suspending doesn't immediately re-trip.
-        to_wp = self.fpl.to_wp if (not is_dto and self.fpl.has_active_leg) else None
+        # A Direct-To (or "Activate Approach?") to such a fix of the plan stops there too (F159), except Vectors-To-Final,
+        # which is for going straight in.
+        if is_dto:
+            row = -1 if self.dto.vtf else self.dto.fpl_index
+            to_wp = self.fpl.waypoints[row] if 0 <= row < len(self.fpl) else None
+        else:
+            row, to_wp = self.fpl.active, self.fpl.to_wp if self.fpl.has_active_leg else None
         if to_wp is not None and to_wp.stop_here:
             # a fly-TO fix by definition - no turn-anticipation corner cut (a
             # hold's "next leg" is a ~180 deg reversal that would otherwise cut
             # it many miles early). Overrun still sequences once un-suspended
             # (pilot commits to the miss) or after a hold's circuit completes.
-            key = (self.fpl.active, to_wp.ident)
+            key = (row, to_wp.ident)
             # The missed approach point is reached when it is crossed: the decision is made there, and the course and
             # the distance must hold up to it. Other fixes count as reached a little early, as elsewhere.
             at_map = to_wp.is_map and not to_wp.hold
@@ -2764,7 +2771,11 @@ class GpsNav(GuidePages):
                 if not self.suspended and self._susp_at != key:
                     self._susp_at = key
                     if to_wp.hold:
-                        self._start_hold(to_wp, dtk, self._gs)
+                        # a Direct-To begun over the fix has no course to speak of: what counts is where the airplane is heading
+                        arrival = self._track if is_dto and leg_len <= _FIX_CAPTURE_NM else dtk
+                        self.fpl.active, self.dto = row, None       # the plan goes on from here after the hold
+                        self._start_hold(to_wp, arrival, self._gs)
+                        return self._update_core(pos, track_deg, gs_kt, dt)
                     else:
                         self.suspended = True
             seq_now = not self.suspended and (self._susp_at == key or not at_map) and \
@@ -2773,7 +2784,7 @@ class GpsNav(GuidePages):
             seq_now = not self.suspended and self._should_sequence(along, leg_len, dtg, anticip, nxt)
         if seq_now:
             self._sequence(is_dto)
-            return self.update(pos, track_deg, gs_kt, dt)  # recompute on the new leg
+            return self._update_core(pos, track_deg, gs_kt, dt)  # recompute on the new leg
 
         past_map = self.suspended and to_wp is not None and to_wp.is_map and along > leg_len
         ends = not nxt or (to_wp is not None and to_wp.stop_here and not to_wp.hold)
@@ -2927,7 +2938,7 @@ class GpsNav(GuidePages):
                 past_cpa = dtg > hs["min_dist_to_fix"] + _HOLD_CPA_MARGIN_NM
                 if dtg <= _FIX_CAPTURE_NM or past_cpa:
                     self._complete_hold_lap()
-                    return self.update(pos, self._track, self._gs, dt)   # new lap, or resumed leg
+                    return self._update_core(pos, self._track, self._gs, dt)   # new lap, or resumed leg
             else:
                 dtg = great_circle_nm(pos, fix)
 
