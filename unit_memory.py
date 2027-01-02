@@ -27,7 +27,7 @@ def _pack(plan: FlightPlan | None) -> dict | None:
     for w in plan.waypoints:
         d = asdict(w)
         rows.append({k: v for k, v in d.items() if k in ("ident", "pos", "kind") or v != _FIELDS[k].default})
-    return {"comment": plan.comment, "waypoints": rows}
+    return {"comment": plan.comment, "waypoints": rows} | ({"source": plan.source} if plan.source else {})
 
 
 def _unpack(d, same_cycle: bool) -> FlightPlan | None:
@@ -43,7 +43,7 @@ def _unpack(d, same_cycle: bool) -> FlightPlan | None:
         w = PlanWaypoint(**r)
         if same_cycle or not w.proc_kind:
             wps.append(w)
-    return FlightPlan(wps, 1, comment=str(d.get("comment", "")))
+    return FlightPlan(wps, 1, comment=str(d.get("comment", "")), source=str(d.get("source", "")))
 
 
 class UnitMemory:
@@ -68,6 +68,7 @@ class UnitMemory:
                 same = d.get("cycle") == self.cycle
                 plans = [_unpack(p, same) for p in d.get("flight_plans", ())][:len(unit.fpl_catalog)]
                 unit.fpl_catalog[:len(plans)] = plans
+                unit.planner_seen = {str(k): {"saved": float(v["saved"]), "plan": v["plan"]} for k, v in (d.get("planner") or {}).items()}
                 unit_settings.restore(unit, d.get("settings", {}).get(unit.variant.name))
             except (AttributeError, TypeError, ValueError, KeyError) as exc:
                 print(f"note: could not read all of {self.path.name} ({exc})")
@@ -76,7 +77,7 @@ class UnitMemory:
         for unit, kept in zip(self.units, self._settings):
             kept[unit.variant.name] = {**kept.get(unit.variant.name, {}), **unit_settings.store(unit)}
         rows = [{"cycle": self.cycle, "user_waypoints": u.user_store(), "flight_plans": [_pack(p) for p in u.fpl_catalog],
-                 "settings": kept} for u, kept in zip(self.units, self._settings)]
+                 "planner": u.planner_seen, "settings": kept} for u, kept in zip(self.units, self._settings)]
         return json.dumps({"units": rows + self._others}, indent=1)
 
     def save(self) -> None:

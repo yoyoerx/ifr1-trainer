@@ -269,6 +269,12 @@ def parse_args(argv=None) -> Config:
     p.add_argument("--time-warp", dest="time_warp", type=int, choices=TIME_WARP_LEVELS,
                    default=S, help="starting simulation speed multiplier "
                         "(1/5/10/20, keys 1-4 change it while running; default 1)")
+    # The opposites, for turning off what the settings file turns on. The planner uses them (batc/launch.py).
+    for key in ("wx_auto_refresh", "dual", "ap_test", "terrain", "manual", "xplane_feed", "xplane_drive",
+                "gdl90", "gdl90_discover"):
+        p.add_argument("--no-" + key.replace("_", "-"), dest=key, action="store_false", default=S, help=S)
+    p.add_argument("--device", dest="no_device", action="store_false", default=S, help=S)
+    p.add_argument("--flight-log", dest="flight_log", action="store_true", default=S, help=S)
     args = p.parse_args(argv)
     file_cfg = config_mod.load_config(getattr(args, "config", None))
     cli = {k: v for k, v in vars(args).items() if k != "config"}
@@ -1094,6 +1100,7 @@ _FMS_BEZEL = {"AP": "CDI", "HDG": "OBS", "NAV": "MSG",
 _BARO_MIN, _BARO_MAX = 28.00, 31.00
 _METAR_MAX_AGE_MIN = 180.0      # an older METAR says nothing about the pressure now
 _METAR_MAX_NM = 100.0
+_PLANNER_POLL_S = 2.0         # how often to look for flights saved in the planner
 _MEMORY_SAVE_S = 20.0          # how often changed settings, user waypoints and stored plans go to disk
 _METAR_REREAD_S = 60.0
 _PRESSURE_SLEW = 0.0005         # inHg per second: 30 ft/min on the altimeter
@@ -1369,11 +1376,15 @@ def run(cfg: Config) -> int:
     last_layout = ui["layout"]
 
     memory, memory_at = None, 0.0
+    planner, planner_at = None, 0.0
     if not cfg.headless:
         import unit_memory
         from datasrc.wx import default_data_root
         memory = unit_memory.UnitMemory(default_data_root() / unit_memory.FILE_NAME, (w.gns, w.gns2), getattr(w.db, "cycle", "") or "")
         ui["map_range"] = w.gns.map_range_nm
+        import planner_plans
+        planner = planner_plans.PlannerPlans(default_data_root() / "batc" / planner_plans.FILE_NAME, (w.gns, w.gns2))
+        planner.poll()
     if cfg.layout == "n7153w" and not w.gns.sched_seeded:        # N7153W's own unit has this message in its Scheduler
         w.gns.sched_seeded = w.gns.add_reminder("SWITCH TANKS", "Periodic", 30 * 60)
 
@@ -1441,6 +1452,9 @@ def run(cfg: Config) -> int:
 
         if flight_log is not None:
             flight_log.sample(w, fr)
+        if planner is not None and now - planner_at >= _PLANNER_POLL_S:
+            planner_at = now
+            planner.poll()
         if memory is not None and w.t - memory_at >= _MEMORY_SAVE_S:
             memory_at = w.t
             memory.save()

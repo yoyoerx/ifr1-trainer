@@ -45,18 +45,45 @@ your own; their figures are rough starting points, except that Vy and Vref of th
 stored with the aircraft; the plan itself does not use them. **Saved flights** stores the whole form
 under a name.
 
+### Fly in the trainer
+
+This section starts the trainer on the planned route, at the planned altitude and the aircraft's speed, with one wind profile
+from the middle of the route. The tick boxes and lists are the trainer's [options](../README.md#options), so there is no command line to
+remember. They are kept for the next start.
+
+- **Approach to load** lists the destination's approaches. It is loaded, not activated, as with *Load* on the GPS: it follows the
+  destination in the flight plan, and you activate it from PROC when ATC clears you.
+- **Panel** overrules the aircraft's own dashboard, which *The aircraft's own* goes back to.
+- **Fly in IFR trainer** starts it. Close a trainer started this way before starting another.
+- **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can follow the flight. Load a flight in
+  X-Plane first. Unless you pick another way to start, the trainer follows X-Plane until you take off and press `F12` in the trainer
+  window (see [Flying X-Plane's aircraft](#flying-x-planes-aircraft)).
+- **Command line of the last start** shows what was run, to copy or to put in a script.
+- If the trainer can simulate failures, a tick box for each says which ones may happen in the flight.
+
+A settings file (`octavi.toml`) sets how the boxes start out. After that, the boxes win for flights started here.
+
+### Saved flights in the trainer's GNS
+
+A flight you save in the planner is also a stored flight plan in the trainer. Press `FPL`, turn to
+**Flight Plan Catalog**, pick it by name and choose "Activate Flight Plan?" from the menu. A flight saved while the
+trainer runs appears there within a few seconds.
+
+- The catalog holds 19 plans, as on the real units. **Keep this flight in the trainer's GNS** chooses which ones;
+  a new flight is ticked while there is room. Plans you store on the unit itself take places too, and if it is full it says
+  FLIGHT PLAN CATALOG FULL.
+- The name is cut to the unit's 16 characters. The plan has the whole route, airways, SID and STAR included, as
+  waypoints. Load the approach in the trainer as usual.
+- A 430 or 530 holds 31 waypoints in a plan, a 530W 100. From a longer route the fixes that change its shape least are left out.
+- Editing or deleting a plan on the unit does not change the planner. Save the flight again in the planner to get it back.
+  Deleting it in the planner also takes it off the unit, unless you edited it there.
+
 ### Other buttons
 
 - **Save .fms for X-Plane** writes `BATC_<from><to>.fms` to X-Plane's `Output/FMS plans`.
-- **Fly in IFR trainer** starts the trainer on the same route, altitude and cruise speed. It
-  uses one wind profile, from the middle of the route. Close a trainer started this way
-  before starting another.
 - **Fuel (lb/hr)**, under **Edit aircraft**, also sets how fast the `n7153w` panel burns fuel.
 - **Dashboard in the IFR trainer**, under **Edit aircraft**, picks the panel an aircraft opens in
   the trainer. An aircraft with tail number N7153W starts with its own.
-- **Fly in trainer + X-Plane** does the same, linked to a running X-Plane 12 so BeyondATC can
-  follow the flight. Load a flight in X-Plane first. The trainer follows X-Plane until you
-  take off and press `F12` in the trainer window (see [Flying X-Plane's aircraft](#flying-x-planes-aircraft)).
 
 ### Live winds
 
@@ -76,7 +103,7 @@ port 443, so it stops with a message if another program such as IIS or Docker is
 ### Settings and files
 
 These are in `data/batc/` (not in git). `config.json` holds `xplane` (the
-X-Plane 12 folder, for .fms files) and `port` (default 8765). If something fails, look at
+X-Plane 12 folder, for .fms files) and `port` (default 8765). `launch.json` holds the trainer options. If something fails, look at
 `link-log.txt` for the link and `trainer.log` for a trainer started from the planner.
 
 Fuel, weights and times are estimates. NOTAMs, SIGMETs, takeoff and landing performance and

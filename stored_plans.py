@@ -7,7 +7,6 @@ inherits both mixins, so this is part of the one state machine. No I/O.
 from __future__ import annotations
 
 COMMENT_CELLS = 16
-PLAN_MAX = 31                        # "does not allow more than 31 waypoints per flight plan" (sec. 14)
 _COMMENT_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-."
 
 # what a crossfill can send: (key, the words on the page)
@@ -60,7 +59,7 @@ class StoredPlans:
 
     def _stored_insert(self, ident: str) -> None:
         st, plan = self.stored, self.stored_plan()
-        if len(plan.waypoints) >= PLAN_MAX:
+        if len(plan.waypoints) >= self.variant.plan_max:
             self.messages.append("FPL is full - remove unnecessary waypoints")
             return
         row = st["row"]
@@ -272,4 +271,4 @@ class Crossfill:
         self.partner._xfill_seen = key
 
 
-__all__ = ["COMMENT_CELLS", "PLAN_MAX", "TRANSFERS", "StoredPlans", "Crossfill", "auto_comment"]
+__all__ = ["COMMENT_CELLS", "TRANSFERS", "StoredPlans", "Crossfill", "auto_comment"]

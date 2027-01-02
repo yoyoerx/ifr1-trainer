@@ -2189,6 +2189,19 @@ control yoke hides them in the photo, so the fuses were the image model's invent
 with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
 output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
 
+### F130 - Launching from the planner
+
+Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
+An option could be turned on in the settings file but not off on the command line, so an unticked box would have done nothing; each on/off
+option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`). F117 to F129 belong to other work of the same day.
+
+### F135 - Saved flights of the planner in the Flight Plan Catalog
+
+Requested by the user 2027-01-01. The limits are the real ones: 20 flight plans, of which 00 is the active one, so 19 stored, "with up to
+31 waypoints in each" (430 guide sec. 5; the 530 guide says the same). The 430W guide gives 100 waypoints; the 530W is taken to have the
+same, where the trainer had 31 for every unit (`Variant.plan_max`). The units have no such link to a planner: a pilot would key the plans
+in. What happens when both sides change a plan (`planner_plans.py`) is therefore the trainer's own rule.
+
 ---
 
 ## Not applicable to this trainer
