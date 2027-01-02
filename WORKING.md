@@ -29,6 +29,7 @@ Built and tested by the test suite, but not yet confirmed in use:
       says 7.0° and 3400 ft), that an ILS tunes and captures, and that a non-US airport still lists procedures
 - [ ] The autopilot's alert tone and power-up test (`--ap-test`): how fast it beeps, the test's timing and the order of the test are guesses to compare with
       a real unit
+- [ ] Failures: how fast each one develops, and which of the switches N7153W really has
 - [ ] Two units with `--dual`: crossfill, and a stored plan activated from its own page
 - [ ] Flights saved in the planner, recalled from the trainer's Flight Plan Catalog
 - [ ] Planner: the Baron 58 and Boeing 737 Vy and Vref are typical values, not from a handbook
@@ -49,7 +50,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Ideas
 
-- Failure injection (VOR out, loss of GPS) for partial-panel practice
+- More failures: the list at the end of `docs/failures.md`
 - Record and replay an IFR-1 session for regression tests
 - GTN 650 variant
 - Coverage outside the US, through a paid Navigraph API
@@ -59,6 +60,8 @@ Built and tested by the test suite, but not yet confirmed in use:
 - **2027-01-02** — F130: the planner has a "Fly in the trainer" section with the trainer's options as tick boxes and lists, and the
   destination's approaches. It remembers them.
 - **2027-01-01** — F135: flights saved in the planner are in the trainer's Flight Plan Catalog, up to the unit's 19 plans.
+- **2027-01-01** — F120: failures in flight (`--failures`), ten to choose from, with switches and checklists on `/`. See `docs/failures.md`.
+- **2027-01-01** — F140: `n7153w` shows the alternator's two circuit breakers, GENERATOR and AMP, in place of two fuses.
 - **2027-01-01** — F114 to F116: the trainer's own map draws Vectors-To-Final as a fixed course; two units with `--dual` are equally wide on
   `stack` and `dual`; a tuned ILS no longer arms GS while the CDI is on GPS. LANDED now says where and how the airplane touched down.
 - **2027-01-01** — F113: the autopilot's alert is a high-pitched beep, fast for a disconnect and slow for TRIM. `n7153w`: the SL 40's

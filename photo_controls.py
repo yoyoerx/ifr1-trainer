@@ -83,6 +83,7 @@ CONTROLS = {
     # have the simulator side taxi, take off or land (only there when linked to one)
     "next": ("r", *photo_panel.BUTTON),
     "ias": ("c", 507, 427, 140), "alt": ("c", 503, 792, 133), "hdg": ("c", 1436, 440, 141),
+    **{f"cb:{k}": ("c", x, y, 34) for k, (x, y) in photo_panel.BREAKERS.items()},
     "fuel:l": ("r", 2529, 668, 146, 72), "fuel:r": ("r", 2858, 668, 153, 72),
 }
 LCDS = ((1753, 982, 138, 108), (1965, 979, 138, 106), (2184, 974, 140, 106))
@@ -164,6 +165,7 @@ class PhotoControls:
         self.tach_hours, self.hobbs_hours = photo_panel.TACH_HOURS, photo_panel.HOBBS_HOURS
         self.dg_error = 0.0                   # heading indicator minus magnetic heading; it starts out set
         self.dg_drift = random.choice((-1, 1)) * random.uniform(*DG_DRIFT)
+        self.breakers_out = w.systems.breakers_out         # "gen", "amp": those that have popped
         self.fuel = Fuel(fuel_gph)             # full, on the left tank
         self._hours_t = w.t
         self._hours_file = Path(hours_file) if hours_file else None
@@ -264,9 +266,9 @@ class PhotoControls:
         h = (t - was) / 3600.0
         self.hobbs_hours += h
         self._turn_dg(self.dg_drift * h)
-        if self.ui.get("layout", "n7153w") == "n7153w":    # no fuel to manage on a panel without these gauges
+        if self.ui.get("layout", "n7153w") == "n7153w" and self.w.systems.engine_ok:    # no fuel to manage on a panel without these gauges
             self.fuel.burn(h, st.ias_kt, st.vs_fpm)
-        stopped = not self.fuel.running and not self.w.feed_live       # X-Plane runs its own engine
+        stopped = not (self.fuel.running and self.w.systems.engine_ok) and not self.w.feed_live       # X-Plane runs its own engine
         if stopped != self.w.sim.engine_out:
             if self.w.feed_live:
                 self.w.sim.engine_out = False
@@ -277,7 +279,14 @@ class PhotoControls:
             self.save_hours()
 
     def rpm(self, ias_kt: float, vs_fpm: float) -> float:
-        return photo_panel.rpm_estimate(ias_kt, vs_fpm, windmilling=self.w.sim.engine_out)
+        out = self.w.sim.engine_out
+        return max(0.0, photo_panel.rpm_estimate(ias_kt, vs_fpm, windmilling=out) + (0.0 if out else self.w.systems.rpm_change(self.w.t)))
+
+    @property
+    def engine_strip(self) -> tuple[float, float, float]:
+        """Oil pressure, amps and oil temperature, each 0..1 on its scale; the temperature gauge is electric."""
+        s = self.w.systems
+        return s.oil_psi / 100, min(1.05, s.amps / 40), .45 + .55 * s.oil_hot if s.powered("gauges") else 0.0
 
     def _turn_dg(self, deg: float) -> None:
         self.dg_error = (self.dg_error + deg + 180.0) % 360.0 - 180.0
@@ -349,6 +358,8 @@ class PhotoControls:
             w.press_sim_action()
         elif unit == "turn":
             w.turn_by_hand(_TURN_DPS[key])
+        elif unit == "cb":                     # push to reset
+            self.breakers_out.discard(key)
         elif unit == "fuel":
             self.fuel.select(key)
         elif pos is not None:                  # a knob or dial without a push: left half down, right half up
@@ -550,6 +561,9 @@ class PhotoControls:
             hint = {"TAXI": "click when ATC has cleared you", "TAKEOFF": "click when ATC has cleared you",
                     "LAND": "click: it flies the approach and lands"}[what]
             return {"TAXI": "Taxi", "TAKEOFF": "Take off", "LAND": "Land"}[what], wait or hint
+        if unit == "cb":
+            what = "Generator breaker, 60 amps (output)" if key == "gen" else "Amp breaker, 5 amps (field)"
+            return (what + ": popped", "click: push it back in") if key in self.breakers_out else (what, "in")
         if unit == "fuel":
             side = "Left" if key == "l" else "Right"
             used = f"in use, {self.fuel.gph:.1f} gal/hr" if key == self.fuel.tank else "not in use"
@@ -569,7 +583,7 @@ class PhotoControls:
         if name == "obs":
             return f"Course {r.nav1.obs_deg:03.0f}", f"{turn}   Shift: x10"
         if name == "dg":
-            shown = round(w.sim.state.heading_deg - w.magvar + self.dg_error) % 360 or 360
+            shown = round(w.sim.state.heading_deg - w.magvar + self.dg_error + w.systems.dg_offset) % 360 or 360
             return f"Heading indicator {shown:03d}", \
                 f"{turn}: set it to the compass, wings level   Shift: x10"
         if name == "hdg" and (w.ap.roll_engaged or w.gps_follow):

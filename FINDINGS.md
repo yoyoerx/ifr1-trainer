@@ -35,6 +35,7 @@ reuse or renumber them.
 | Radios, idents and localizers | F40, F41, F48, F74, F75, F81, F89, F90, F95 |
 | `stack` layout | F29-F32, F35, F37, F72, F95 |
 | Charts, X-Plane data and planner | F97, F105, F106 |
+| Failures, electrical and engine | F109, F112, F120, F140 |
 | Winds, ground contact, performance | F37, F39, F68, F71, F91 |
 
 ---
@@ -2172,11 +2173,20 @@ Seen in the user's flight logs of 2027-01-01: with the CDI on GPS, NAV APR and A
 glideslope to the autopilot whatever the CDI key said, and the autopilot took it for a WAAS glidepath. On a unit without WAAS it could
 have descended on it. It now reaches the autopilot only with the CDI on VLOC, as the needle does.
 
+### F120 - Failures in flight
+
+Requested by the user 2027-01-01: fail typical things, with their symptoms, alerts and remedies. `failures.Systems` runs in `World.tick`:
+it takes the power from the radios and the units, and `Systems.indicate` changes what the six-pack shows, so the flight model and the
+autopilot keep the truth. docs/failures.md has the list, the sources and the limits. The alternator follows the Cherokee owner's handbook
+(pp. 9-10): the ammeter shows the alternator's load, so zero means no output; check the 5 amp field and 60 amp output breakers; else
+master off for 30 seconds resets the overvoltage relay. GPS loss follows the 430 guide: INTEG (sec. 1), no airplane on the map (sec. 3.3),
+"Poor GPS coverage" (sec. 13). Guesses: N7153W has one master switch, and it has pitot heat and an alternate static source.
+
 ### F130 - Launching from the planner
 
 Requested by the user 2027-01-02: the command line has more options than one remembers. The planner now offers them as tick boxes and lists.
 An option could be turned on in the settings file but not off on the command line, so an unticked box would have done nothing; each on/off
-option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`). F117 to F129 belong to other work of the same day.
+option now has an opposite (`--no-terrain` and so on, `--device`, `--flight-log`).
 
 ### F135 - Saved flights of the planner in the Flight Plan Catalog
 
@@ -2184,6 +2194,13 @@ Requested by the user 2027-01-01. The limits are the real ones: 20 flight plans,
 31 waypoints in each" (430 guide sec. 5; the 530 guide says the same). The 430W guide gives 100 waypoints; the 530W is taken to have the
 same, where the trainer had 31 for every unit (`Variant.plan_max`). The units have no such link to a planner: a pilot would key the plans
 in. What happens when both sides change a plan (`planner_plans.py`) is therefore the trainer's own rule.
+
+### F140 - N7153W's alternator breakers
+
+Reported by the user 2027-01-01: the two fuses left of the cigar lighter are really circuit breakers, labeled generator and amp. The
+control yoke hides them in the photo, so the fuses were the image model's invention. The artwork now shows two push-to-reset breakers
+with those labels. Their ratings come from the owner's handbook (p.10: a 5 amp field and a 60 amp output breaker). That GENERATOR is the
+output and AMP the field is an assumption, from the handbook's wiring diagram calling the output breaker the generator's.
 
 ---
 

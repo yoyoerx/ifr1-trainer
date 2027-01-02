@@ -59,7 +59,8 @@ remember. They are kept for the next start.
   X-Plane first. Unless you pick another way to start, the trainer follows X-Plane until you take off and press `F12` in the trainer
   window (see [Flying X-Plane's aircraft](#flying-x-planes-aircraft)).
 - **Command line of the last start** shows what was run, to copy or to put in a script.
-- If the trainer can simulate failures, a tick box for each says which ones may happen in the flight.
+- **Failures allowed in the next flight** has a tick box for each of the trainer's [failures](failures.md), how many of the ticked ones
+  happen, when, and when the trainer names them. The ticks stay for the next start: **None** clears them.
 
 A settings file (`octavi.toml`) sets how the boxes start out. After that, the boxes win for flights started here.
 

@@ -45,6 +45,7 @@ python -m batc                                     # flight planner for BeyondAT
 |---|---|
 | [Controls](docs/controls.md) | IFR-1 controls, every keyboard key, Morse idents, autopilot, time warp |
 | [Panels](docs/panels.md) | The five panels, the GPS units, two units at once, the mouse |
+| [Failures](docs/failures.md) | What can fail in flight, the switches and the checklists |
 | [Nav data and charts](docs/nav-data.md) | FAA downloads, automatic updates, approach plates |
 | [Wind and weather](docs/weather.md) | Winds aloft, METAR and TAF, automatic refresh |
 | [X-Plane and tablets](docs/xplane-and-tablet.md) | Following X-Plane, current nav data in X-Plane, ForeFlight |
@@ -82,6 +83,8 @@ a text log of the last 30 flights in `data/logs/flights/`.
 | `--time-warp 1\|5\|10\|20` | 1 | Starting [speed](docs/controls.md#time-warp) |
 | `--no-device` | off | Do not look for an IFR-1 |
 | `--fuel-burn GPH` | 10 | [Fuel burn](docs/panels.md) in cruise on the `n7153w` panel, gal/hr |
+| `--failures "ID,ID"` | none | What may [fail in flight](docs/failures.md), e.g. `"alternator,vacuum"` |
+| `--failure-count N`, `--failure-window MIN-MAX`, `--failure-alert now\|late\|never` | 1, 5-45, late | How many fail, when, and whether the trainer names them |
 | `--wind DIR/SPD` | calm | One wind for all altitudes |
 | `--winds-aloft "ALT:DIR/SPD[/TEMPC] ..."` | | [Wind by altitude](docs/weather.md) |
 | `--wx-station IDENT` | | Fly the downloaded forecast for a station |

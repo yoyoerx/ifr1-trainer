@@ -107,7 +107,7 @@ is in the airplane. It uses a GNS 430 unless `--unit` says otherwise, and the wi
 screen. The GNS 430 is as small as the real one, so press `Z` or click its screen to show it
 enlarged over the engine gauges. The top bar shows the autopilot, which the airplane doesn't have.
 The airspeed dial reads **mph** outside and knots inside, as the real one does. The engine
-gauges are for looks: the trainer has no engine model. The fuel gauges run. There is no NAV2 or DME indicator.
+gauges follow an estimate, as the trainer has no engine model, and show [failures](failures.md). The fuel gauges run. There is no NAV2 or DME indicator.
 
 The magnetic compass has the errors of a real one, sized by the magnetic dip where you are:
 
@@ -162,6 +162,8 @@ turns when you click its left or right half, and Shift turns it ten times as fas
   so it disconnects the autopilot and stops following the flight plan; the climb or altitude being flown stays. `N`
   follows the plan again.
 
+- **Circuit breakers** (GENERATOR and AMP, left of the cigar lighter): click one that has popped to push it back in. GENERATOR
+  is the alternator's 60 amp output and AMP its 5 amp field.
 - **Fuel gauges**: the left gauge is the left tank. Click a gauge to switch to that tank. Each flight starts with 25 gallons
   a side, on the left tank, and only the tank in use runs down. The wheel over a gauge adds or drains a gallon (5 with Shift). The
   cruise burn is 10 gal/hr, the handbook's figure for 75% power; `--fuel-burn` changes it, and the

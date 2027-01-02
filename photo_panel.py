@@ -73,6 +73,9 @@ STRIPS = {
 _STRIP_DIVIDERS = (.303, .683)
 # knobs that stick out over a dial: repainted from the photo after the dial
 KNOBS = ((569, 550, 31), (931, 560, 38))
+# the alternator's circuit breakers (centre): the output's 60 amps and the field's 5
+BREAKERS = {"gen": (759, 1174), "amp": (843, 1174)}
+_BREAKER_CAP = (0, 9, 17)              # its push button: offset from the centre, radius
 BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
@@ -419,6 +422,15 @@ class PhotoPanel:
         if self._fuel is None or self._fuel[0] != at:
             self._fuel = at, *self._strip("fuel", at)
         dst.blit(*self._fuel[1:])
+
+    _engine = None
+
+    def draw_engine(self, dst, oil_psi, amps, oil_temp):
+        """Oil pressure, generator amps and oil temperature, 0..1 on their scales."""
+        at = tuple(round(v, 2) for v in (oil_psi, amps, oil_temp))
+        if self._engine is None or self._engine[0] != at:
+            self._engine = at, *self._strip("oil", at)
+        dst.blit(*self._engine[1:])
 
     # -- faces that never move --------------------------------------------
     def _static(self, name, art_dirs) -> pygame.Surface:
@@ -913,10 +925,10 @@ class PhotoPanel:
                         pygame.draw.ellipse(s, (255, 138, 40), (x0 + c * pitch, y0 + r * dot, math.ceil(pitch * .96), math.ceil(dot * .96)))
         return pygame.transform.smoothscale(s, size)
 
-    def draw_radios(self, dst, radios, markers, t, *, code=None, function=None):
+    def draw_radios(self, dst, radios, markers, t, *, code=None, function=None, com2_on=True):
         """``code``: a squawk being typed. ``function``: (label, value) for the GTX 330's right side."""
         q = self.rect(SCREENS["com2"])
-        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None else ""
+        line = sl40_line(radios.com2.active_mhz, radios.com2.standby_mhz) if radios is not None and com2_on else ""
         if self._com2 is None or self._com2[0] != (line, q.size):
             self._com2 = (line, q.size), self._sl40(line, q.size)
         dst.blit(self._com2[1], q)
@@ -941,6 +953,24 @@ class PhotoPanel:
                 m, (c, lab) = self.rect(MARKERS[name]), lamp[name]
                 pygame.draw.rect(dst, c, m)
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
+
+    # -- circuit breakers -------------------------------------------------
+    def draw_breakers(self, dst, out) -> None:
+        """Those in ``out`` have popped: the button stands out of its collar, showing a white band."""
+        k = self.k
+        for name in out:
+            dx, dy, r = _BREAKER_CAP
+            x, y, q = (BREAKERS[name][0] + dx) * k, (BREAKERS[name][1] + dy) * k, max(3, round(r * k))
+            tx, ty = x - 11 * k, y + 13 * k            # toward the eye, as the fuses next to it stand out
+            big, c = pygame.Surface((32 * q, 32 * q), pygame.SRCALPHA), 16 * q          # drawn at 4x and smoothed
+            pygame.draw.circle(big, (0, 0, 0, 120), (c + 4 * (tx - x - 7 * k), c + 4 * (ty - y + 6 * k)), 4.6 * q)
+            for i in range(33):
+                pygame.draw.circle(big, (232, 230, 222) if i > 2 else (60, 58, 54), (c + (tx - x) * i / 8, c + (ty - y) * i / 8), 3.9 * q)
+            dst.blit(pygame.transform.smoothscale(big, (8 * q, 8 * q)), (x - 4 * q, y - 4 * q))
+            cap = pygame.Surface((2 * q, 2 * q), pygame.SRCALPHA)
+            cap.blit(self.bg, (0, 0), pygame.Rect(round(x) - q, round(y) - q, 2 * q, 2 * q))
+            cap.blit(self._mask(q), (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            dst.blit(cap, (round(tx) - q, round(ty) - q))
 
     # -- the simulator-action button ---------------------------------------
     def _button(self, label: str) -> pygame.Surface:
@@ -996,13 +1026,17 @@ class PhotoPanel:
         self.draw_hobbs(dst, c.hobbs_hours if c else HOBBS_HOURS)
         self.draw_egt(dst)
         if c is not None:
-            self.draw_fuel(dst, c.fuel.gal["l"], c.fuel.gal["r"], c.fuel.press_psi)
+            s = c.w.systems
+            on = s.powered("gauges")                       # the tanks' gauges are electric
+            self.draw_fuel(dst, *(c.fuel.gal[t] if on else 0.0 for t in "lr"), s.fuel_psi(c.fuel.press_psi))
+            self.draw_engine(dst, *c.engine_strip)
         for cut, pos in self._knobs:
             dst.blit(cut, pos)
         if controls is None:
             self.draw_radios(dst, radios, markers, t)
         else:
-            self.draw_radios(dst, radios, markers, t, code=controls.xpdr_text(),
+            self.draw_radios(dst, radios, markers, t, com2_on=controls.w.systems.powered("com2"), code=controls.xpdr_text(),
                              function=controls.xpdr_function(g("pressure_alt_ft")))
+            self.draw_breakers(dst, controls.breakers_out)
             controls.draw_lit(dst, self)
             controls.draw_next(dst, self)

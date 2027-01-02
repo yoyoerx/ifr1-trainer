@@ -2583,10 +2583,22 @@ class GpsNav(GuidePages):
             self._vtf_wait = self.suspended = True
 
     # -- the per-loop update ----------------------------------------
+    no_fix = False            # no position: no satellites received, or no power
+
+    def set_no_fix(self, lost: bool, powered: bool = True) -> None:
+        if lost and powered and not self.no_fix:
+            self.messages.append("Poor GPS coverage")
+        self.no_fix = lost
+
     def update(self, pos: Point, track_deg: float, gs_kt: float,
                dt: float | None = None) -> NavState:
         self._xfill_auto_send()
         self.update_scheduler(dt)
+        if self.no_fix:                             # the last position stays; nothing is computed from it
+            self._nav = NavState(cdi_source=self.cdi_source, annunciators=("INTEG", *self._annunciators(False)))
+            if self.terrain is not None:
+                self.terrain.lose_position()
+            return self._nav
         nav = self._update_core(pos, track_deg, gs_kt, dt)
         self._check_airspace_alerts(pos, track_deg, gs_kt)
         if self.variant.waas:

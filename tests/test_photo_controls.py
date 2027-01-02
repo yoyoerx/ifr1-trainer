@@ -616,3 +616,21 @@ def test_fuel_is_only_used_while_its_gauges_are_on_the_screen(rig):
     w.t += 20000
     c.tick()
     assert c.fuel.gal["l"] == 25 and not w.sim.engine_out
+
+
+def test_a_popped_breaker_shows_and_pushes_back_in(rig):
+    c, w, ui = rig
+    size = (round(pp.MASTER_W * K), round(pp.MASTER_H * K))
+    panel = pp.PhotoPanel(size, _FONT_DIR)
+
+    def shot():
+        s = pygame.Surface(size)
+        panel.draw_breakers(s, c.breakers_out)
+        return pygame.image.tobytes(s, "RGB")
+    flush = shot()
+    for name, label in (("gen", "Generator"), ("amp", "Amp")):
+        assert label in c.describe(f"cb:{name}")[0] and "popped" not in c.describe(f"cb:{name}")[0]
+        c.breakers_out.add(name)
+        assert shot() != flush and "popped" in c.describe(f"cb:{name}")[0]
+        press(c, f"cb:{name}")
+        assert not c.breakers_out and shot() == flush

@@ -536,9 +536,17 @@ def test_failure_boxes_come_from_the_trainers_list(monkeypatch):
     assert launch.arguments({}) == launch.arguments({"failure_count": "2"}) == []
     assert launch.arguments({"failures": ["vacuum", "alternator"], "failure_count": "2", "failure_window": "1-9", "failure_alert": "now"}) \
         == ["--failures", "alternator,vacuum", "--failure-count", "2", "--failure-window", "1-9", "--failure-alert", "now"]
-    for bad in ({"failure_window": "soon"}, {"failure_count": "0"}):
+    for bad in ({"failure_window": "soon"}, {"failure_window": "9-1"}, {"failure_count": "0"}):
         with pytest.raises(PlanError):
             launch.clean(bad)
+
+
+def test_the_trainer_accepts_the_failures_ticked(trainer):
+    assert trainer().failures == ()
+    shown = trainer.app.get("/api/launch", {})["options"]
+    ids = [c[0] for c in next(o for o in shown if o["key"] == "failures")["choices"]]
+    cfg = trainer(failures=ids, failure_count="3", failure_window="0", failure_alert="never")
+    assert (cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert) == (tuple(ids), 3, (0.0, 0.0), "never")
 
 
 def test_the_picked_approach_is_loaded(trainer, db):

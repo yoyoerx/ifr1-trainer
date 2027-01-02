@@ -383,9 +383,13 @@ class Screen430(MapPages, ExtraPages):
         pygame.draw.rect(s, BLACK, (0, 120, W, 8))
         pygame.draw.line(s, CYAN, (0, 119), (W, 119))
         gps = getattr(nav, "cdi_source", "GPS") == "GPS"
-        self.label("GPS" if gps else "VLOC", 9 if gps else 5, 121, GREEN if gps else WHITE)
+        if gps and sc.gns.no_fix:
+            pygame.draw.rect(s, YELLOW, (1, 120, 28, 8))
+            self.label("INTEG", 15, 121, BLACK, "c")
+        else:
+            self.label("GPS" if gps else "VLOC", 9 if gps else 5, 121, GREEN if gps else WHITE)
         anns = getattr(nav, "annunciators", ()) or ()
-        self.label("SUSP" if "SUSP" in anns else ("OBS" if "OBS" in anns else ""), 55, 121, GREEN)
+        self.label("SUSP" if "SUSP" in anns else ("OBS" if "OBS" in anns else "INTEG" if sc.gns.no_fix and not gps else ""), 55, 121, GREEN)
         if sc.messages and (sc.show_messages or self.blink):
             self.label("MSG", 110, 121, YELLOW)
         pygame.draw.line(s, CYAN, (142, 119), (142, 127))
@@ -731,7 +735,7 @@ class Screen430(MapPages, ExtraPages):
             self.text("B", t[1:].strip(), x + (71 if step == 12 else 80), y + step * i, GREEN, "r")
 
     def _satellites(self, sc) -> None:
-        """The trainer has no GPS receiver: a slowly turning made-up constellation, always with a good fix."""
+        """The trainer has no GPS receiver: a slowly turning made-up constellation, with a good fix unless the signals are lost."""
         s = self.s
         self.box(58, 0, 146, 74)
         pygame.draw.circle(s, GREEN, (102, 37), 34, 1)
@@ -745,14 +749,15 @@ class Screen430(MapPages, ExtraPages):
             x, y = round(102 + r * math.sin(a)), round(37 - r * math.cos(a))
             pygame.draw.rect(s, CYAN, (x - 7, y - 4, 14, 9))
             self.label(f"{prn:02d}", x, y - 3, BLACK, "c")
-            h = 26 - r // 3 + prn % 4
+            h = 0 if sc.gns.no_fix else 26 - r // 3 + prn % 4
             bx = 62 + 18 * i
             pygame.draw.rect(s, CYAN, (bx, 107 - h, 12, h))
             self.label(f"{prn:02d}", bx + 7, 109, GREEN, "c")
         self.label("STATUS", 151, 2)
         self.box(149, 11, 239, 26)
-        self.text("B", "3D Navigation", 152, 14)
+        self.text("B", "Searching Sky" if sc.gns.no_fix else "3D Navigation", 152, 14)
         for i, (n, v, u) in enumerate((("EPE", "0.02", "nm"), ("DOP", "1.1", ""), ("HUL", "0.07", "nm"))):
+            v = "__._" if sc.gns.no_fix else v
             y = 30 + 15 * i
             self.label(n, 151, y + 4)
             self.box(180, y, 224, y + 15)
@@ -972,7 +977,7 @@ class Screen430(MapPages, ExtraPages):
             self._name(ent.ident, x, y, WHITE, taken, rect, size=g.map_text[kind])
         if nearby:
             self._land_names(g, rect, taken)
-        if own:
+        if own and not g.no_fix:                   # "the present position symbol does not appear" (430 guide sec. 3.3)
             x, y = proj(sc.own.pos)
             a = math.radians(getattr(sc.own, "track_deg", 0.0) - up)
             turn = lambda p: (round(x + p[0] * math.cos(a) - p[1] * math.sin(a)),       # noqa: E731
