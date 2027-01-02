@@ -2197,6 +2197,25 @@ Compared with the Instrument Flying Handbook, FAA-H-8083-15B: slowing in level f
 back (p. 7-11); in a climb from cruise the speed falls to the climb speed and steadies (p. 7-14); on leveling off the VSI comes slowly to zero
 while the airspeed is already rising (p. 7-16); a turn needs more power for the same speed (p. 7-20). The trainer does all four.
 
+### F119 - N7153W's speed, climb and RPM against the handbook charts
+
+Requested by the user 2027-01-02, until there are readings from the airplane. The figures of F118 were fitted to a few numbers in the text. Now they
+are fitted to the charts themselves: true airspeed and RPM against density altitude (Cherokee C owner's handbook p. 25, the same lines in the
+Cherokee E's, p. 40), rate of climb (C p. 22: 750 fpm at sea level, none at 19,000 ft) and the type certificate's static RPM, 2275 to 2450
+(2A13). F118 read 30 to 70 rpm low in cruise. Chart readings, good to about 1 mph and 10 rpm, against the trainer:
+
+| Density altitude | Power | True airspeed | RPM, chart | RPM, F118 | RPM now |
+|---|---|---|---|---|---|
+| Sea level | 75% | 134 mph | 2490 | 2422 | 2453 |
+| Sea level | 55% | 118 mph | 2240 | 2205 | 2238 |
+| 6,000 ft | 75% | 141 mph | 2615 | 2582 | 2616 |
+| 6,000 ft | 65% | 131 mph | 2484 | 2440 | 2475 |
+| 6,000 ft | 55% | 120 mph | 2364 | 2311 | 2349 |
+
+Top speed is within 4 mph of the chart up to 11,000 ft, and the climb within 65 fpm up to 12,000 ft; above that the trainer climbs less. The
+drag gives a 9.2:1 glide at 80 mph, which supports the 9:1 estimated in F112. Still estimates, since no chart has them: RPM in climbs and descents, at idle and
+below 55% power, and the nose attitude. The climb in the trainer is best at about 100 mph, not the handbook's 85, but differs by only 65 fpm.
+
 ### F120 - Failures in flight
 
 Requested by the user 2027-01-01: fail typical things, with their symptoms, alerts and remedies. `failures.Systems` runs in `World.tick`:

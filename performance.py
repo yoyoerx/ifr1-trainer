@@ -1,8 +1,8 @@
 """Power, drag and propeller speed of a Cherokee 180, for the N7153W panel. Pure: no I/O, no clock.
 
 It ties the speed, the vertical speed and the tachometer together (FINDINGS F118): thrust not used by drag either climbs
-the airplane or speeds it up. Estimates, fitted to the owner's handbook: 2400 lb, 132 kt flat out at sea level, 750 fpm
-best climb at 74 kt indicated, a fixed-pitch propeller that turns 2700 rpm flat out and about 2325 standing still.
+the airplane or speeds it up. The coefficients are fitted to the charts of Piper's handbooks for the PA-28-180 at 2400 lb
+(FINDINGS F119): cruise rpm and true airspeed by density altitude, top speed and climb.
 """
 from __future__ import annotations
 
@@ -15,11 +15,12 @@ _KT = 6076.115 / 3600.0
 _G = 32.174
 _RHO0 = 0.0023769
 _LB, _S = 2400.0, 160.0
-_CD0, _K = 0.0327, 0.0755              # drag coefficient = CD0 + K * lift coefficient squared
+_CD0, _K = 0.0321, 0.0806              # drag coefficient = CD0 + K * lift coefficient squared
 _D = 76.0 / 12.0                       # propeller, ft
-_CT0, _CT1 = 0.0930, 0.0768            # thrust coefficient = CT0 - CT1 * J^2, J = V / (n D)
-_CP0, _CP1 = 0.0606, 0.0256            # power coefficient, the same way
+_CT0, _CT1 = 0.0911, 0.0777            # thrust coefficient = CT0 - CT1 * J^2, J = V / (n D)
+_CP0, _CP1 = 0.0565, 0.0203            # power coefficient, the same way
 _WORK = 180.0 * 550.0 / 45.0           # ft-lb each turn of the propeller at full throttle, sea level
+_LAPSE = 0.073                         # full throttle loses this much more than the air does
 _IDLE_J = 1.15                         # closed throttle: the airflow keeps the propeller near zero thrust
 _IDLE_RPM = 700.0
 _LIFT_PER_DEG, _CRUISE_IAS_KT = 0.0733, 105.0
@@ -41,7 +42,7 @@ def _thrust(rpm: float, tas_kt: float, sigma: float) -> float:
 
 def full_throttle_rpm(tas_kt: float, sigma: float) -> float:
     v = max(tas_kt, 30.0) * _KT
-    work = _WORK * max(0.0, 1.132 * sigma - 0.132)           # an unsupercharged engine loses a little more than the air does
+    work = _WORK * max(0.0, sigma - _LAPSE * (1.0 - sigma))
     n2 = (work / (_RHO0 * sigma * _D ** 5) + _CP1 * (v / _D) ** 2) / _CP0
     return min(REDLINE_RPM, 60.0 * math.sqrt(n2))
 

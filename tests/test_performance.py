@@ -4,7 +4,7 @@ import pytest
 import performance as perf
 from instruments import VerticalSpeed
 from navmath import Point
-from sim_model import SimModel, density_ratio, tas_from_ias
+from sim_model import _GLIDE_RATIO, GLIDE_IAS_KT, SimModel, density_ratio, tas_from_ias
 
 
 def cruise(ias=105.0):
@@ -21,11 +21,34 @@ def fly(s, sec):
     return s.state
 
 
-def test_it_matches_the_published_figures():
-    assert perf.climb_at_full_throttle(74.0, 1.0) == pytest.approx(750, abs=40)
-    assert perf.climb_at_full_throttle(133.0, 1.0) == pytest.approx(0, abs=60)           # flat out
-    assert perf.full_throttle_rpm(132.0, 1.0) == pytest.approx(2700, abs=15)
-    assert 2300 < perf.rpm(118.0, density_ratio(7000), 0.0) < 2600                       # 75% cruise
+MPH = 1 / 1.15078
+
+
+@pytest.mark.parametrize("alt, mph, rpm", [                 # read off "True Airspeed and RPM vs Density Altitude", 2400 lb
+    (0, 117.7, 2240), (0, 125.8, 2362), (0, 133.6, 2490), (3000, 127, 2395), (6000, 120.5, 2364), (6000, 130.9, 2484),
+    (6000, 141.4, 2615), (7500, 126.8, 2457), (7500, 137, 2576)])
+def test_cruise_rpm_is_the_handbook_charts(alt, mph, rpm):
+    assert perf.rpm(mph * MPH, density_ratio(alt), 0.0) == pytest.approx(rpm, abs=45)
+
+
+@pytest.mark.parametrize("alt, mph", [(0, 151.7), (4000, 150.0), (7800, 143.9), (10800, 135.0)])
+def test_top_speed_is_the_handbook_charts(alt, mph):
+    s = density_ratio(alt)
+    top = max(v / 10 for v in range(900, 1500) if perf.climb_at_full_throttle(v / 10, s) > 0)
+    assert top / MPH == pytest.approx(mph, abs=4)
+
+
+@pytest.mark.parametrize("alt, fpm", [(0, 750), (4000, 592), (8000, 434), (12000, 276)])
+def test_climb_is_the_handbook_charts(alt, fpm):
+    assert perf.climb_at_full_throttle(tas_from_ias(74, alt), density_ratio(alt)) == pytest.approx(fpm, abs=70)
+
+
+def test_full_throttle_standing_still_is_within_the_type_certificate():
+    assert 2275 <= perf.full_throttle_rpm(0.0, 1.0) <= 2450
+
+
+def test_the_drag_agrees_with_the_engine_out_glide():
+    assert perf._LB / perf.drag_lb(GLIDE_IAS_KT, 1.0) == pytest.approx(_GLIDE_RATIO, abs=.5)
 
 
 def test_speeding_up_level_raises_the_rpm_before_the_speed():

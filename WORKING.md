@@ -59,6 +59,7 @@ Built and tested by the test suite, but not yet confirmed in use:
 
 ## Recent changes
 
+- **2027-01-02** — F119: `n7153w`: RPM, speed and climb follow the Cherokee 180 handbook charts.
 - **2027-01-02** — F159: a Direct-To or "Activate Approach?" to a fix with a hold in lieu of a procedure turn flies the hold.
 - **2027-01-02** — F148: a GNS that is switched on again goes through its startup pages, self-test and satellite search, and its active plan
   is gone. `--gns-startup` begins a flight that way. See `docs/panels.md`.
