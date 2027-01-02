@@ -76,6 +76,13 @@ KNOBS = ((569, 550, 31), (931, 560, 38))
 # circuit breakers (centre): the alternator's output (60 amps) and field (5), and the transponder's and the GNS's (5 each)
 BREAKERS = {"gen": (759, 1174), "amp": (843, 1174), "xpdr": (2111, 1270), "gns": (2187, 1274)}
 _BREAKER_CAP = (0, 9, 17)              # its push button: offset from the centre, radius
+# the toggle switches under the timers: collar centre, the lever's pivot height, its outline in the photo, where all three are off (down)
+TOGGLES = {
+    "avionics1": ((1818, 1267), 1270, ((1803, 1262), (1828, 1262), (1826, 1300), (1821, 1323), (1813, 1332), (1801, 1332), (1794, 1323), (1797, 1295))),
+    "avionics2": ((1890, 1267), 1267, ((1877, 1261), (1898, 1261), (1901, 1300), (1902, 1315), (1894, 1322), (1884, 1322), (1878, 1314), (1879, 1300))),
+    "pitot_heat": ((1963, 1268), 1272, ((1955, 1267), (1971, 1267), (1975, 1300), (1977, 1315), (1970, 1326), (1960, 1326), (1954, 1318), (1954, 1300))),
+}
+_COLLAR_R = 32
 BUTTON = (2886, 1218, 196, 90)         # the simulator-action button, only drawn when linked to one
 ZOOM = (2376, 600, 780, 732)          # the enlarged GNS screen, over the engine gauges
 
@@ -232,7 +239,9 @@ class PhotoPanel:
         self.bg = pygame.Surface(size)
         if art is not None:
             self.bg.blit(pygame.transform.smoothscale(art, size), (0, 0))
+            self._levers_up = {n: self._lever_up(art, *t) for n, t in TOGGLES.items()}
         else:
+            self._levers_up = {}
             self._plain_background()
         self._hobbs = self._tach_face = None           # the same for the hour meters
         self._digits = _find_art("digits", art_dirs)
@@ -954,6 +963,46 @@ class PhotoPanel:
                 pygame.draw.rect(dst, c, m)
                 self.text(dst, lab, *m.center, m.h * .9, (10, 10, 12))
 
+    # -- toggle switches --------------------------------------------------
+    def _lever_up(self, art, centre, pivot, lever):
+        """A toggle switched on, which the photo does not show: the lever wiped off and put back pointing up. -> (image, where)"""
+        (cx, cy), q = centre, 70
+        left, top = cx - q, cy - q
+        old = pygame.Surface((2 * q, 2 * q))
+        old.blit(art, (0, 0), (left * art.get_width() // MASTER_W, top * art.get_height() // MASTER_H, 2 * q, 2 * q))
+        big = pygame.Surface((8 * q, 8 * q), pygame.SRCALPHA)
+        pygame.draw.polygon(big, (255, 255, 255), [(4 * (x - left), 4 * (y - top)) for x, y in lever])
+        mask = pygame.transform.smoothscale(big, (2 * q, 2 * q))
+        new = old.copy()
+        for y in range(2 * q):
+            on = [x for x in range(2 * q) if mask.get_at((x, y))[3] > 8]
+            if not on or y < q:
+                continue
+            a, b = max(0, on[0] - 5), min(2 * q - 1, on[-1] + 5)
+            for x in range(a, b + 1):
+                if math.hypot(x - q, y - q) <= _COLLAR_R:             # the collar is the same above as below
+                    new.set_at((x, y), old.get_at((x, 2 * q - y)))
+                else:                                                  # the panel: from one side across to the other
+                    f = (x - a) / (b - a)
+                    new.set_at((x, y), [round(v * (1 - f) + w * f) for v, w in zip(old.get_at((a, y)), old.get_at((b, y)))])
+        cut = pygame.Surface((2 * q, 2 * q), pygame.SRCALPHA)
+        cut.blit(old, (0, 0))
+        cut.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        new.blit(pygame.transform.flip(cut, False, True), (0, 2 * (pivot - cy)))
+        at = self.rect((left, top, 2 * q, 2 * q))
+        return pygame.transform.smoothscale(new, at.size), at
+
+    def draw_toggles(self, dst, switch) -> None:
+        for name, (img, at) in self._levers_up.items():
+            if switch[name]:
+                dst.blit(img.subsurface(self._toggle_box(img)), at.move(self._toggle_box(img).topleft))
+
+    @staticmethod
+    def _toggle_box(img) -> pygame.Rect:
+        """The middle of the picture, clear of the neighbours."""
+        w, h = img.get_size()
+        return pygame.Rect(round(w * .24), 0, round(w * .5), h)
+
     # -- circuit breakers -------------------------------------------------
     def draw_breakers(self, dst, out) -> None:
         """Those in ``out`` have popped: the button stands out of its collar, showing a white band."""
@@ -1038,5 +1087,6 @@ class PhotoPanel:
             self.draw_radios(dst, radios, markers, t, com2_on=controls.w.systems.powered("com2"), code=controls.xpdr_text(),
                              function=controls.xpdr_function(g("pressure_alt_ft")))
             self.draw_breakers(dst, controls.breakers_out)
+            self.draw_toggles(dst, controls.w.systems.switch)
             controls.draw_lit(dst, self)
             controls.draw_next(dst, self)

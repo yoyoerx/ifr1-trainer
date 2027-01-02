@@ -2218,6 +2218,9 @@ Requested by the user 2027-01-02. Every unit now has its own switch and load (`f
 GNS's switch is its COM volume knob (430W guide: "COM power/volume knob"). Without power the audio panel leaves COM1 on the
 pilot's headset. NAV2 and COM2 belong to the second GNS with `--dual`, and are radios of their own without it.
 
+The user on 2027-01-02: of the three toggles under N7153W's timers, left and center are avionics and right is pitot heat. The photo shows all
+three off; the panel draws the levers up when on (`photo_panel._lever_up`). Which radios each avionics switch feeds (`_AVIONICS`) is a guess.
+
 ### F123 - Eleven more failures
 
 Requested by the user 2027-01-02: those docs/failures.md listed as not simulated. `heading`, `turn`, `magneto`, `engine`, `airframe_ice`,

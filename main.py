@@ -510,7 +510,7 @@ class World:
         self._ias_managed = False
         self.systems = failures.Systems(cfg.failures, cfg.failure_count, cfg.failure_window, cfg.failure_alert,
                                         alt_static=cfg.layout != "n7153w", ap=cfg.layout != "n7153w",   # N7153W has neither
-                                        gns2=self.gns2 is not None)
+                                        gns2=self.gns2 is not None, avionics=cfg.layout == "n7153w")
         self.lookout = Lookout(cfg.ceiling, cfg.visibility)
         self.radios = RadioStack()
         if self.gns.approach_freq:            # GNS loads the ILS/VOR freq to standby

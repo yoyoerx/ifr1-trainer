@@ -25,6 +25,7 @@ Press `/` on any panel to open the window, and again (or `Esc`) to close it. Whi
 - The key in front of each switch, or a click, works it: `1` MASTER, `2` LIGHTS, `3` PITOT HEAT, `4` COM2, `5` BOOST PUMP, `6` CARB HEAT,
   `7` ALTERNATE STATIC, `8` RESET BREAKERS, `9` GNS, `0` TRANSPONDER, `-` AUDIO PANEL, `=` MAGNETOS (BOTH, L, R), and on the panels
   that have them `[` GNS 2 and `]` AUTOPILOT. With `--dual`, COM2 is part of GNS 2 and goes with it.
+- `n7153w` has neither of the last two. There `[` is AVIONICS LEFT and `]` AVIONICS CENTER, two of the toggles under the timers.
 - On `n7153w` the seventh is BREAK VSI GLASS, as the airplane has no alternate static source. Broken is broken: it lasts the flight.
 - `Up` / `Down`, or a click, go through the checklists. They are listed by what you see, not by what has failed.
 - Below the switches are the gauges most panels lack: amps, vacuum, fuel and oil pressure, oil temperature.
@@ -74,7 +75,11 @@ transponder 1.5, COM2 0.6, audio panel 0.5, autopilot 1.5, pitot heat 9, lights 
 receivers with it. With the audio panel off you hear COM1 only, as its fail-safe wiring does, and no idents.
 
 On `n7153w` the units' own controls do the same: turn the GNS's or the SL 40's volume knob down past zero, press the transponder's OFF,
-SBY, ON or ALT key, or click the audio panel's PILOT knob. The TXP and GPS/COM breakers pop out on the panel; click to reset.
+SBY, ON or ALT key, or click the audio panel's PILOT knob. Of the three toggles
+under the timers, the left and center ones are avionics switches and the right one is pitot heat; click one to flip it, up is on. That the
+left one feeds the GNS and the audio panel, and the center one COM2 and the transponder, is a guess.
+
+The TXP and GPS/COM breakers pop out on the panel; click to reset.
 
 ### Where this comes from
 

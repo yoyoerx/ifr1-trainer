@@ -636,3 +636,52 @@ def test_integrity_is_lost_only_past_the_final_approach_fix(rig):  # noqa: F811
     assert "raim" in w.systems.began and not f.nav.valid and "RAIM position warning" in g.peek_messages()
     w.systems.step(.1, pressure_alt_ft=w.pressure_alt_ft + 300)
     assert "raim" in w.systems.acted
+
+
+def test_n7153ws_toggles_feed_the_avionics_and_the_pitot_heat(rig):  # noqa: F811
+    c, w, _ = rig
+    s = w.systems
+    assert [x[:2] for x in s.switches[-2:]] == [("avionics1", "AVIONICS LEFT"), ("avionics2", "AVIONICS CENTER")]
+    keys = [k for _, _, k in s.switches]
+    assert len(set(keys)) == len(keys) <= 2 * switches_window._ROWS
+    amps = s.amps
+    press(c, "sw:avionics1")
+    w.tick(.1)
+    assert not s.powered("gns") and not s.powered("audio") and s.powered("com2") and s.powered("xpdr") and w.gns.no_fix
+    assert s.switch["gns"] and s.amps == pytest.approx(amps - 4.0) and "off" in c.describe("sw:avionics1")[0]
+    press(c, "sw:avionics1")
+    press(c, "sw:avionics2")
+    w.tick(.1)
+    assert s.powered("gns") and not s.powered("com2") and w.radios.xpdr.mode == "OFF" and s.switch["xpdr"]
+    press(c, "sw:avionics2")
+    w.tick(.1)
+    assert w.radios.xpdr.mode != "OFF" and s.amps == pytest.approx(amps)
+    press(c, "sw:pitot_heat")
+    assert s.switch["pitot_heat"] and s.amps == pytest.approx(amps + 9)
+    assert "avionics1" not in [x[0] for x in failures.Systems().switches]
+
+
+def test_an_avionics_switch_stops_the_smoke_and_restarts_a_hung_unit():
+    s = systems("smoke", "com2", avionics=True)
+    s.press("avionics2")
+    run(s, 1)
+    assert "smoke" in s.acted
+    s = systems("gns", "hung", avionics=True)
+    s.press("avionics1")
+    run(s, 6)
+    s.press("avionics1")
+    assert s.powered("gns")
+
+
+def test_the_levers_move_on_the_panel():
+    import photo_panel
+    import render
+    pp = photo_panel.PhotoPanel((1584, 672), render._FONT_DIR)
+    if not pp.has_art:
+        pytest.skip("no panel art")
+    off, on = pp.bg.copy(), pp.bg.copy()
+    pp.draw_toggles(off, dict.fromkeys(photo_panel.TOGGLES, False))
+    pp.draw_toggles(on, dict.fromkeys(photo_panel.TOGGLES, True))
+    for (x, y), _, _ in photo_panel.TOGGLES.values():
+        tip = (x // 2, (y - 45) // 2)
+        assert off.get_at(tip) == pp.bg.get_at(tip) and on.get_at(tip) != off.get_at(tip)
